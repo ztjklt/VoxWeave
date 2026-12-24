@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
+import { setupGuide } from '../server/setupGuide.js'
 import { build, preview } from 'vite'
 
 const shots = process.env.UI_SHOTS
@@ -13,6 +14,7 @@ const filter = new RegExp(process.env.UI_FLOW || '.')
 const windows = (process.env.UI_WINDOWS || '1360x840,900x600,390x780,812x375').split(',')
 const providers = ['deepseek', 'openai', 'gemini', 'aliyun']
 const status = {
+  setup: setupGuide({}),
   speakers: true,
   whisper: true,
   deepseek: true,
@@ -277,6 +279,7 @@ async function inspect(browser, server, size) {
     assert.notEqual(await el('.budget-total strong').innerText(), total)
     await screen('cost', '.ai-window')
     await click('默认模型')
+    await p.getByText(status.setup.dataFlow.summary, { exact: true }).waitFor()
     await screen('routes', '.ai-window')
     await click('API 密钥')
     for (const provider of ['OpenAI', 'Gemini', '阿里百炼', 'DeepSeek']) await click(provider)

@@ -33,6 +33,9 @@ test('Local HTTP + WebSocket gateway with mock upstream, no real API calls', asy
   assert.equal(enabled.openai, false)
   assert.equal(enabled.gemini, true)
   assert.equal(typeof enabled.whisper, 'boolean')
+  assert.match(enabled.setup.dataFlow.summary, /云端转写.*音频/)
+  assert.match(enabled.setup.dataFlow.summary, /纪要.*发言人.*原文/)
+  assert.ok(!JSON.stringify(enabled.setup).includes(process.env.GEMINI_API_KEY))
   assert.equal((await post('status', {}, 'https://example.org')).status, 403)
   assert.equal((await post('outline', { provider: 'openai' })).status, 409)
   const secret = 'test-only-secret-value'

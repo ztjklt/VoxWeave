@@ -84,3 +84,18 @@ test('setupGuide 汇总四块，且不含任何密钥或提示词', () => {
   const text = JSON.stringify(guide)
   assert.ok(!/api[_-]?key|secret|apikey|password/i.test(text))
 })
+
+test('云端转写和纪要逐项披露音频与逐段原文，覆盖全部可选纪要服务', () => {
+  const { summary, items } = dataFlow()
+  assert.doesNotMatch(summary, /只有公开|不落盘/)
+  assert.match(summary, /云端转写.*音频/)
+  assert.match(summary, /纪要.*发言人.*原文/)
+  for (const id of ['openai', 'gemini', 'aliyun']) {
+    assert.match(items.find((item) => item.id === id).sends, /音频/)
+  }
+  for (const id of ['openai', 'gemini', 'deepseek']) {
+    const item = items.find((it) => it.id === id)
+    assert.ok(item.leavesDevice)
+    assert.match(item.sends, /纪要.*标题.*发言人.*原文/)
+  }
+})

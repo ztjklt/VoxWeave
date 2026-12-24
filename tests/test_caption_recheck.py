@@ -22,7 +22,19 @@ class CaptionRecheck(unittest.TestCase):
         self.assertEqual(recheck(engine, None, convert, '举办讲座'), ('举办讲座', None))
 
     def test_punctuation_only_hallucinations_are_dropped(self):
-        for value in ('!!!', '???', '…', '◆?◆?◆?', '❖?❖?♡3❖?', '   ', ''):
+        for value in ('!!!', '???', '…', '◆?◆?◆?', '❖?❖?♡3❖?', '❖?❖?♡A❖?', '   ', ''):
             self.assertFalse(meaningful(value))
         for value in ('好', 'OK', '2026年', '第一点'):
             self.assertTrue(meaningful(value))
+
+    def test_short_replies_survive_the_noise_filter(self):
+        for value in ('7', ' 1。', 'A', 'X！', '3%', '３％', '５', '１２', '-5', '1.5%', 'B。'):
+            with self.subTest(value=value):
+                self.assertTrue(meaningful(value))
+
+    def test_short_replies_survive_caption_recheck(self):
+        engine = Mock()
+        convert = Mock()
+        convert.convert.side_effect = lambda s: s
+        engine.transcribe.return_value = ([SimpleNamespace(text='3%', avg_logprob=-0.2)], None)
+        self.assertEqual(recheck(engine, None, convert, '中文字幕志愿者'), ('', '3%'))

@@ -107,11 +107,15 @@ def suspect_caption(text):
         r'(?:中文|文)?字幕志愿者(?:[一-龥]{2,5})?|字幕由Amaraorg社区提供|优优独播剧场YoYoTelevisionSeriesExclusive)+',
         letters, flags=re.I))
 
-# Silence and non-speech audio can decode to punctuation or symbol runs such as
-# "!!!" or "???". Require Han text or an alphanumeric word, not stray symbols
-# and isolated digits left over from mojibake.
+# Keep short answers such as "A." and "7%", but not a stray character
+# embedded in a run of corrupt symbols. Preserve the recognizer's wording.
 def meaningful(text):
-    return bool(re.search(r'[一-龥]|[0-9A-Za-z]{2}', text))
+    if re.search(r'[\u3400-\u4dbf\u4e00-\u9fff]|[^\W_]{2}', text):
+        return True
+    answer = text.strip(' \t\r\n.,!?，。！？、…')
+    if len(answer) == 1 and answer.isalpha():
+        return True
+    return bool(re.fullmatch(r'[+−-]?\d+(?:[.．]\d+)?\s*[%％‰]?', answer))
 
 def recheck(engine, audio, simplify, original):
     if not suspect_caption(original):
