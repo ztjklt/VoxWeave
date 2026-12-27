@@ -5,7 +5,7 @@ export function transcribeFile(
   hints,
   report,
   finish,
-  { review = false, trial = false, animation = false } = {},
+  { review = false, trial = false, animation = false, title = '', speakers = [] } = {},
 ) {
   let pacing
   let closed = false,
@@ -19,7 +19,8 @@ export function transcribeFile(
     finish(error)
   }
   async function run() {
-    if (!service.startsWith('whisper')) return close('录音导入仅支持本机听写')
+    if (!/^(?:whisper(?:-speakers)?|aliyun)$/.test(service))
+      return close('录音导入仅支持本机 Whisper 或百炼 Fun-ASR')
     if (file.size > 100 * 1024 * 1024) return close('单个录音最大 100 MB')
     try {
       const decoder = new OfflineAudioContext(1, 1, 24000)
@@ -35,7 +36,9 @@ export function transcribeFile(
           '&live=' +
           (trial ? '1' : '0') +
           '&review=' +
-          (review ? '1' : '0'),
+          (review ? '1' : '0') +
+          (title ? '&title=' + encodeURIComponent(title.slice(0, 40)) : '') +
+          (speakers.length ? '&speakers=' + encodeURIComponent(speakers.join(',')) : ''),
       )
       socket.onopen = () => {
         socket.send(hints || ' ')
@@ -116,10 +119,15 @@ export function microphoneLink({
         '/api/forma/listen?provider=' +
         service +
         '&live=1&review=' +
-        (review ? '1' : '0') + (clauses && review && service === 'aliyun' ? '&clauses=1' : ''),
+        (review ? '1' : '0') +
+        (clauses && review && service === 'aliyun' ? '&clauses=1' : '') +
+        (title ? '&title=' + encodeURIComponent(title.slice(0, 40)) : '') +
+        (speakers.length ? '&speakers=' + encodeURIComponent(speakers.join(',')) : ''),
     ),
   delays = [350, 1000, 2500],
   animation = false,
+  title = '',
+  speakers = [],
 }) {
   const local = service === 'whisper' || service === 'whisper-speakers'
   let socket, timer, drainTimer, overload

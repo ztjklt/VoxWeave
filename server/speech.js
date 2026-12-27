@@ -7,6 +7,7 @@ import { connectFun } from './funAsr.js'
 import { recognize } from './providers.js'
 import { buildAsrContext, parseContextFrame } from './asrContext.js'
 import { disambiguate, findAmbiguity } from './disambiguate.js'
+import { detectRepair } from './asrRepair.js'
 import { animationPlan } from './animation.js'
 import { createDirector, shouldWait, WAIT_AFTER_MS } from './animationDirector.js'
 
@@ -127,8 +128,30 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
     finishing = false,
     queue = Promise.resolve(),
     done = false
+  let finalCount = 0
+  const recentFinals = []
+  // Flag false starts without ever rewriting or dropping the spoken text.
+  const annotateFinal = (msg) => {
+    if (typeof msg?.final !== 'string' || !msg.final || msg.replayed) return msg
+    const repair = detectRepair(msg.final, recentFinals)
+    recentFinals.push(msg.final)
+    if (recentFinals.length > 8) recentFinals.shift()
+    return {
+      ...msg,
+      ...(repair ? { repair } : {}),
+      ...(!msg.speaker ? { speakerNote } : {}),
+    }
+  }
   const send = (data) => {
-    if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(data))
+    if (client.readyState !== WebSocket.OPEN) return
+    client.send(JSON.stringify(data))
+    // Keep the canvas in step with finalized turns during long sessions.
+    // A progress frame is advisory only: it never carries or replaces text.
+    if (typeof data?.final === 'string' && data.final && !data.replayed) {
+      finalCount++
+      if (finalCount % 3 === 0)
+        client.send(JSON.stringify({ progress: { finals: finalCount, at: clock / 10, pending } }))
+    }
   }
   const fail = (message, code) => {
     if (done) return
@@ -137,8 +160,16 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
     client.close()
   }
   let timeout = setTimeout(() => fail('语音服务连接超时'), 15000)
+  const startedAt = new Date().toISOString()
+  const speakerMode = provider === 'whisper-speakers' ? 'voice-separated' : 'not-separated'
+  const speakerNote = speakerMode === 'voice-separated' ? '按声纹区分发言人' : '未区分发言人'
+  const metaSpeakers = (Array.isArray(options.speakers) ? options.speakers : []).slice(0, 8)
+  const sessionTitle = String(options.title || '').trim().slice(0, 40)
   const ready = () => {
     clearTimeout(timeout)
+    send({
+      meta: { title: sessionTitle, startedAt, speakerMode, speakers: metaSpeakers, speakerNote },
+    })
     send({ ready: true })
   }
   const end = () => {
@@ -209,8 +240,9 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   }
   const result = (text, id, speaker, at, details, snapshot = context) => {
     const clean = text.trim()
-    send({ final: clean, id, speaker, at, ...details })
-    scheduleAnimation(clean, id, at, details, snapshot)
+    const msg = annotateFinal({ final: clean, id, speaker, at, ...details })
+    send(msg)
+    if (!msg.repair) scheduleAnimation(clean, id, at, details, snapshot)
     pending--
     if (offline && backpressure && pending <= 2) {
       backpressure = false
@@ -242,8 +274,9 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   const emitFinal = (item) => {
     const emit = (msg) => {
       if (done) return
-      send(msg)
-      scheduleAnimation(msg.final, msg.id, msg.at, msg, context)
+      const out = annotateFinal(msg)
+      send(out)
+      if (!out.repair) scheduleAnimation(out.final, out.id, out.at, out, context)
     }
     if (!item?.final || !findAmbiguity(item.final)) {
       emit(item)
@@ -620,7 +653,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
       dash?.frame(buf)
       if (!dash || options.review) {
         input.frame(buf)
-        extra.frame(buf)
+        extra.frame(buf, clock / 10)
       }
       clock++
       if ((options.preview || options.review) && clock % 10 === 0) {
@@ -637,7 +670,12 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
       }
     } else if (!binary && (buf.toString() === 'animation:1' || buf.toString() === 'animation:0')) {
       animationOn = buf.toString() === 'animation:1'
-    } else if (local && !binary && buf.toString() === 'pace') queue.then(() => send({ more: true }))
+    } else if (!binary && buf.toString() === 'pace') {
+      // File import paces frames with `pace` for both local Whisper and the
+      // Fun-ASR fallback; cloud live streams are pushed continuously.
+      if (local) queue.then(() => send({ more: true }))
+      else if (dash) send({ more: true })
+    }
     else if (!binary && buf.toString() === 'stop') {
       if (options.preview || options.review) send({ elapsed: clock / 10 })
       input.finish()

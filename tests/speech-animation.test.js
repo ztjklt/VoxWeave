@@ -109,10 +109,20 @@ test('sidecar emits one ordered beat per finalized sentence and never delays fin
   const client = new Socket()
   const closed = new Promise((resolve) => client.on('close', resolve))
   const seen = []
+  const lines = ['CPI同比上涨9.3%', 'PPI同比下降2.1%']
+  let idx = 0
+  const variants = (hints, group, ready) => {
+    ready()
+    return {
+      setContext() {},
+      stop() {},
+      run: async () => ({ text: lines[Math.min(idx++, lines.length - 1)] }),
+    }
+  }
   connectSpeech(client, {}, 'whisper', '', undefined, {
     preview: true,
     animation: true,
-    worker: localWorker('CPI同比上涨9.3%'),
+    worker: variants,
     planAnimation: async (_env, text) => {
       seen.push(text)
       return planned

@@ -174,10 +174,17 @@ export function keyStore(base, entries) {
         signal: AbortSignal.timeout(10000),
       })
       if (!res.ok)
-        throw Error(
-          res.status === 401 || res.status === 403
-            ? '密钥无效或权限不足，请检查服务商和密钥'
-            : '连接测试未通过，请检查网络或账户状态',
+        throw Object.assign(
+          Error(
+            res.status === 401 || res.status === 403
+              ? '密钥无效或权限不足（' + res.status + '），请检查服务商和密钥'
+              : res.status === 429
+                ? '服务商限流（429），请求过于频繁，请稍后再测试连接'
+                : res.status === 402
+                  ? '账户余额不足（402），请检查服务商余额'
+                  : '连接测试未通过（' + res.status + '），请检查网络或账户状态',
+          ),
+          { status: res.status, rateLimited: res.status === 429 },
         )
       const data = await res.json()
       if (p === 'aliyun') {

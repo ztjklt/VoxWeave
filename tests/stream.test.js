@@ -133,7 +133,7 @@ test('Fun-ASR streams PCM, ignores heartbeats, replaces drafts and drains one fi
   assert.equal(s.readyState, 1)
   emit('task-finished')
   assert.equal(s.data.filter((i) => i.final).length, 1)
-  assert.equal(s.data[1].replace, true)
+  assert.equal(s.data.find((i) => i.partial)?.replace, true)
   assert.equal(s.data.at(-2).at, 0.1)
   assert.ok(s.data.at(-1).end)
 })

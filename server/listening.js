@@ -3,7 +3,8 @@
 export function listening({ run, send, enqueue, preview, review, active }) {
   let draft = [],
     generation = 0,
-    rendering = false
+    rendering = false,
+    at = 0
   let group = [],
     duration = 0,
     firstAt = 0,
@@ -22,11 +23,14 @@ export function listening({ run, send, enqueue, preview, review, active }) {
     })
   }
   return {
-    frame(buf) {
+    frame(buf, now) {
       if (!preview) return
+      if (Number.isFinite(now)) at = now
       draft.push(buf)
       // At most one speculative decode. A final always invalidates it.
-      if (draft.length < 14 || (draft.length - 14) % 10 || rendering) return
+      // Start at 0.8s and refresh every 0.8s so short phrases also get a
+      // live partial before their final commit clears the draft window.
+      if (draft.length < 8 || (draft.length - 8) % 8 || rendering) return
       rendering = true
       const id = generation,
         pcm = Buffer.concat(draft)
@@ -35,7 +39,7 @@ export function listening({ run, send, enqueue, preview, review, active }) {
           if (id !== generation || !active()) return
           const { text } = await run(pcm, 'draft')
           if (id === generation && active() && text?.trim())
-            send({ partial: text.trim(), replace: true, id: 'local-' + id })
+            send({ partial: text.trim(), replace: true, id: 'local-' + id, at })
         } finally {
           rendering = false
         }

@@ -21,6 +21,9 @@ const verbRe =
   /(?:发布|上线|推出|表示|认为|提出|召开|举行|增长|下降|保持|实现|完成|进行|通过|批准|决定|讨论|介绍|说明|指出|强调|提到|关注|支持|反对)/u
 const latinRe = /[A-Za-z][A-Za-z0-9·._+-]{1,23}|[A-Za-z0-9]{2,8}[\p{Script=Han}]{1,6}|[\p{Script=Han}]{1,6}[A-Za-z0-9]{2,8}/gu
 const quotedRe = /[「《『]([^」》』]{2,14})[」》』]/gu
+// "外交部发言人郭嘉昆表示" carries a 2-4 character name that suffix rules miss.
+const speakerRe = /([\p{Script=Han}]{2,6})发言人([\p{Script=Han}]{2,4})?(?:表示|指出|强调|说|称|介绍|回答|透露|声明|敦促)/gu
+const nameVerbRe = /(?:^|[，。；：、\s])([\p{Script=Han}]{2,4})(?:表示|指出|强调|说|称|介绍|回答|透露|声明|敦促)/gu
 
 export const clean = (s) =>
   String(s ?? '')
@@ -59,6 +62,13 @@ export function extractTerms(texts = []) {
       const at = m[0].search(verbRe)
       add(at >= 2 ? m[0].slice(0, at) : m[0])
     }
+    for (const m of text.matchAll(speakerRe)) {
+      add(m[1] + '发言人')
+      if (m[2]) add(m[2])
+    }
+    for (const m of text.matchAll(nameVerbRe))
+      if (!/^(?:我们|大家|他们|她们|双方|各方|这个|那个|目前|今天|记者|现场|以上|下面|中方|美方)$/.test(m[1]))
+        add(m[1])
   }
   return [...counts.entries()]
     .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
@@ -73,6 +83,7 @@ export function parseContextFrame(raw) {
     const data = JSON.parse(raw.slice(8))
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null
     const hints = typeof data.hints === 'string' ? data.hints.slice(0, MAX_HINTS) : ''
+    const custom = typeof data.custom === 'string' ? data.custom.slice(0, MAX_HINTS) : ''
     const recent = Array.isArray(data.recent)
       ? data.recent
           .filter(publicRow)
@@ -94,14 +105,14 @@ export function parseContextFrame(raw) {
       : []
     const preset = typeof data.preset === 'string' && termPresets[data.preset] ? data.preset : ''
     const theme = typeof data.theme === 'string' && /^[a-z]{2,16}$/.test(data.theme) ? data.theme : ''
-    return { hints, recent, outline, preset, theme }
+    return { hints, custom, recent, outline, preset, theme }
   } catch {
     return null
   }
 }
 
-export function buildAsrContext({ hints = '', recent = [], outline = [], preset = '' } = {}) {
-  const explicit = glossary(hints)
+export function buildAsrContext({ hints = '', custom = '', recent = [], outline = [], preset = '' } = {}) {
+  const explicit = glossary([hints, custom].filter(Boolean).join(',').slice(0, MAX_HINTS))
   const domain = presetTerms(preset)
   const rows = (Array.isArray(recent) ? recent : []).filter(publicRow).slice(-MAX_RECENT)
   const recentText = rows.map((r) => clean(r.text).slice(0, 120))
@@ -117,7 +128,9 @@ export function buildAsrContext({ hints = '', recent = [], outline = [], preset 
   const auto = extractTerms([...recentText, ...labels, ...points])
   const terms = []
   let used = 0
-  for (const candidate of [...explicit.names, ...domain, ...labels, ...auto]) {
+  // Explicit user terms and names extracted from live context outrank generic
+  // domain lists: a preset must never crowd out the speaker's actual names.
+  for (const candidate of [...explicit.names, ...auto, ...labels, ...domain]) {
     const term = clean(candidate)
     if (!term || term.length > 24 || terms.includes(term)) continue
     if (terms.length >= MAX_TERMS || used + term.length > MAX_TERM_CHARS) continue

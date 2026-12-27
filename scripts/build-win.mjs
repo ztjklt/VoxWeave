@@ -107,7 +107,7 @@ try {
     include('src/' + name + '.js')
   for (const name of [
     'archive', 'architecture', 'relationReview', 'backend', 'visualStrategy', 'credentials', 'funAsr',
-    'asrContext', 'disambiguate', 'railway',
+    'asrContext', 'asrRepair', 'disambiguate', 'railway',
     'fieldProposals', 'fieldDraft', 'shortClauses', 'mapRoom', 'mapProtocol', 'mapViewer', 'formulaReview',
     'enrichment', 'secondPass', 'illustration', 'listening', 'local', 'minutes', 'providers', 'remote',
     'setupGuide', 'speech', 'usage', 'topicEvents', 'animation', 'animationDirector',

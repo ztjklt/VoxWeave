@@ -12,6 +12,8 @@ test('Home selects on-device speech and DeepSeek, audio uploads never inherit a 
   assert.equal(routesFor(status, 'voice', { speech: 'openai' }).speech, 'openai')
   assert.equal(routesFor(status, 'file', { speech: 'openai' }).speech, 'whisper-speakers')
   assert.equal(routesFor({ openai: true }, 'file').speech, '')
+  assert.equal(routesFor({ aliyun: true }, 'file').speech, 'aliyun', '无本机 Whisper 时导入录音回退百炼 Fun-ASR')
+  assert.equal(routesFor({ aliyun: true }, 'file', { fileSpeech: 'aliyun' }).speech, 'aliyun')
   assert.deepEqual(routesFor({}, 'text'), { speech: 'local', writer: 'excerpt' })
 })
 test('Home creates a local structured canvas and preserves editable source rows without any provider', async () => {
