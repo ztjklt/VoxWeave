@@ -70,11 +70,12 @@ test('Local HTTP + WebSocket gateway with mock upstream, no real API calls', asy
   })
   socket.send('中文')
   await closed
-  assert.equal(events[1].final, '一叶小舟')
+  const final = events.find((e) => e.final)
+  assert.equal(final.final, '一叶小舟')
   const result = await post('outline', {
     title: '访谈',
     provider: 'gemini',
-    text: events[1].final,
+    text: final.final,
     previous: [],
   })
   assert.deepEqual(await result.json(), { outline: [{ label: '主题', points: ['一叶小舟'] }] })

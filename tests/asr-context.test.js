@@ -240,3 +240,22 @@ test('term sheet helpers merge aliases and parse CSV without duplicates', () => 
   assert.equal(parseTermFile('术语,标准名,误听\n废止=废纸,定金=订金'), '废止=废纸,定金=订金')
   assert.equal(mergeHints('甲', '乙').length, 3)
 })
+
+test('上下文抽词识别三字人名与发言主语，并支持自定义术语/别名', () => {
+  const frame = parseContextFrame(
+    'context:' +
+      JSON.stringify({
+        preset: 'diplomacy',
+        custom: '郭嘉昆=臭气,春日书展',
+        recent: [{ text: '外交部发言人郭嘉昆表示，双方同意继续磋商。' }],
+      }),
+  )
+  assert.equal(frame.custom, '郭嘉昆=臭气,春日书展')
+  const built = buildAsrContext(frame)
+  assert.ok(built.terms.includes('郭嘉昆'), '三字人名进入提示词')
+  assert.ok(built.terms.includes('外交部发言人'))
+  assert.ok(built.terms.includes('春日书展'))
+  assert.equal(built.correct('臭气表示同意'), '郭嘉昆表示同意')
+  assert.ok(!built.prompt.includes('臭气'), '误听形式不进入解码提示')
+  assert.ok(buildAsrContext({ preset: 'event' }).terms.includes('花园小径'))
+})

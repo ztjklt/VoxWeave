@@ -14,6 +14,11 @@ export const homophoneGroups = Object.freeze([
   Object.freeze(['界限', '界线']),
   Object.freeze(['对价', '对家']),
   Object.freeze(['增值', '增殖']),
+  Object.freeze(['声明', '申明']),
+  Object.freeze(['会晤', '会务']),
+  Object.freeze(['磋商', '搓商']),
+  Object.freeze(['部署', '布署']),
+  Object.freeze(['妨碍', '防碍']),
 ])
 
 const protectedTokens = (s) =>

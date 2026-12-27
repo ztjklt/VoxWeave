@@ -113,11 +113,12 @@ function Protocol({ status, choose, provider, update }) {
         ok: true,
         checks: next.checks,
         text:
-          action === 'save'
+          next.notice ||
+          (action === 'save'
             ? '已保存，立即生效'
             : action === 'test'
               ? '已连接，仅查询了模型列表。实际调用还需对应权限和余额。'
-              : '已移除本次配置',
+              : '已移除本次配置'),
       })
     } catch (e) {
       show({ text: e.message })

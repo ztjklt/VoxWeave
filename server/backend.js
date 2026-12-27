@@ -260,9 +260,16 @@ export async function createBackend(
       if (req.url === '/credentials') {
         try {
           const checks = await vault.change(input)
-          return reply(200, { ...(await status()), checks })
+          const state = await status()
+          const item = state.credentials?.[input.provider]
+          const labels = { keychain: '系统钥匙串', env: '环境变量', memory: '本次临时密钥' }
+          const notice =
+            input.action === 'test'
+              ? `连接测试通过：生效密钥来自${labels[item?.source] || '当前配置'}${item?.tail ? '（尾号 ' + item.tail + '）' : ''}，已核对 ${checks.length} 项服务模型。`
+              : undefined
+          return reply(200, { ...state, checks, ...(notice ? { notice } : {}) })
         } catch (e) {
-          return reply(400, {
+          return reply(e.rateLimited ? 429 : 400, {
             error: /^[一-龥]/u.test(e.message) ? e.message : '连接失败，请检查网络或重试',
           })
         }
@@ -295,11 +302,12 @@ export async function createBackend(
         })
       return reply(400, { error: '无法处理该请求' })
     } catch (e) {
-      return reply(502, {
+      return reply(e.rateLimited ? 429 : 502, {
         error:
           /[\u4e00-\u9fa5]/.test(e.message) && !(e instanceof SyntaxError)
             ? e.message
             : '生成未完成，请检查网络或重试',
+        ...(e.rateLimited ? { retryAfterMs: e.retryAfterMs || 0 } : {}),
       })
     }
   }
@@ -341,6 +349,12 @@ export async function createBackend(
           preview: url.searchParams.get('live') === '1',
           review: supported.whisper && url.searchParams.get('review') === '1',
           clauses: url.searchParams.get('clauses') === '1',
+          title: (url.searchParams.get('title') || '').slice(0, 40),
+          speakers: (url.searchParams.get('speakers') || '')
+            .split(/[,，]/)
+            .map((s) => s.trim().slice(0, 24))
+            .filter(Boolean)
+            .slice(0, 8),
         })
       })
     })

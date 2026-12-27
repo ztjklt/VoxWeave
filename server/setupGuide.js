@@ -69,14 +69,21 @@ export function dataFlow() {
 // Turn "未配置（禁用）" into a reason plus an actionable way to enable it.
 // A disabled local model is an environment result, not a program fault.
 export function localStatus(status = {}) {
+  const check = status.whisperCheck
+  const missing = Array.isArray(check?.missing) ? check.missing : []
   const whisper = {
     available: !!status.whisper,
     label: status.whisper ? '已就绪' : '未配置（禁用）',
+    missing,
     reason: status.whisper
       ? '已找到本机 Python 环境与 Whisper 模型。'
-      : '未找到本机 Python 环境或 Whisper 模型，本机听写不可用。',
-    howToEnable: '放置 .venv 与 .models/whisper（含 model.bin、tokenizer.json、config.json），或设置 ZHIYU_SPEECH_HOME / FORMA_ASR_PATH 指向已有环境。',
-    impact: '不影响云端转写或文字输入；这是环境探测结果，不是程序故障。',
+      : '本机听写环境缺少：' + (missing.length ? missing.join('；') : 'Python 环境或 Whisper 模型') + '。',
+    howToEnable:
+      '运行 scripts/setup-whisper-win.mjs 一键安装，或放置 .venv 与 .models/whisper（含 model.bin、tokenizer.json、config.json），或设置 ZHIYU_SPEECH_HOME / FORMA_ASR_PATH 指向已有环境。',
+    impact: '不影响云端转写、导入录音回退或文字输入；这是环境探测结果，不是程序故障。',
+    fallback: status.aliyun
+      ? '已配置百炼 Fun-ASR，导入录音会自动改用云端转写。'
+      : '可配置百炼 Fun-ASR 作为导入录音的云端回退，或使用文字输入。',
   }
   const speakers = {
     available: !!status.speakers,

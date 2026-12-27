@@ -71,6 +71,21 @@ test('Whisper 禁用时给出原因与启用指引，且说明不是程序故障
   assert.ok(local.whisper.impact.includes('不是程序故障'))
 })
 
+test('Whisper 禁用时列出具体缺失项，并说明 Fun-ASR 云端回退', () => {
+  const local = localStatus({
+    whisper: false,
+    whisperCheck: {
+      ready: false,
+      missing: ['本机 Python 虚拟环境', 'Whisper 模型目录'],
+    },
+    aliyun: true,
+  })
+  assert.deepEqual(local.whisper.missing, ['本机 Python 虚拟环境', 'Whisper 模型目录'])
+  assert.match(local.whisper.reason, /本机 Python 虚拟环境；Whisper 模型目录/)
+  assert.ok(local.whisper.howToEnable.includes('setup-whisper-win.mjs'))
+  assert.match(local.whisper.fallback, /Fun-ASR/)
+})
+
 test('Whisper 就绪时标记已就绪并保留普通听写不受分人影响', () => {
   const local = localStatus({ whisper: true, speakers: false, qwen: false })
   assert.equal(local.whisper.label, '已就绪')

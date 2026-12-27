@@ -1,6 +1,6 @@
 import { glossary, creditLine } from '../src/terms.js'
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, statfsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -31,10 +31,34 @@ function modelDir() {
     (p) => p && ['model.bin', 'tokenizer.json', 'config.json'].every((file) => existsSync(join(p, file))),
   )
 }
-export const localSupport = () => ({
-  whisper: !!modelDir() && existsSync(python),
-  speakers: existsSync(embedding),
-})
+export function localWhisperCheck() {
+  const pyOk = existsSync(python)
+  const model = modelDir()
+  const missing = []
+  if (!pyOk) missing.push('本机 Python 虚拟环境（.venv/Scripts/python.exe 或 .venv/bin/python）')
+  if (!model) missing.push('Whisper 模型目录（需含 model.bin、tokenizer.json、config.json）')
+  let freeGb = null
+  try {
+    const stat = statfsSync(speechHome)
+    freeGb = Math.round(((stat.bavail * stat.bsize) / 1024 ** 3) * 10) / 10
+    if (freeGb < 2) missing.push('至少 2 GB 可用磁盘空间（当前 ' + freeGb + ' GB）')
+  } catch {}
+  return {
+    ready: !!model && pyOk,
+    python: pyOk ? python : '',
+    model: model || '',
+    missing,
+    freeGb,
+  }
+}
+export const localSupport = () => {
+  const check = localWhisperCheck()
+  return {
+    whisper: check.ready,
+    whisperCheck: check,
+    speakers: existsSync(embedding),
+  }
+}
 // JSON lines carry raw Chinese (ensure_ascii=False) and Node reads stdout as
 // UTF-8. Pin the child's encoding so Windows launches from Explorer (system
 // code page GBK, no PYTHONUTF8 in the environment) never turn words into U+FFFD.
@@ -92,7 +116,7 @@ export function createWorker(hints, groupSpeakers, onReady, onError) {
       }
       const correct = job.correct || terms.correct
       const corrected = correct(msg.text)
-      job.resolve(corrected === msg.text ? msg : { ...msg, text: corrected, heard: msg.text })
+      job.resolve(corrected === msg.text ? msg : { ...msg, text: corrected, heard: msg.heard || msg.text })
       job = null
     }
   })

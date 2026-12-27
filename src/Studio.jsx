@@ -409,7 +409,18 @@ export function StudioSetup({ close, enter }) {
   )
 }
 
-function microphone(service, hints, report, finish, meter, review, clauses, captions, contextPayload) {
+function microphone(
+  service,
+  hints,
+  report,
+  finish,
+  meter,
+  review,
+  clauses,
+  captions,
+  contextPayload,
+  meta = {},
+) {
   let context,
     stream,
     link,
@@ -469,6 +480,8 @@ function microphone(service, hints, report, finish, meter, review, clauses, capt
         hints,
         review,
         clauses,
+        title: meta.title,
+        speakers: meta.speakers,
         finish: close,
         report(item) {
           if (item.final && contextPayload) link?.updateContext(contextPayload())
@@ -1062,12 +1075,14 @@ export function useStudio({
     heard,
     wholeFile = false,
     original,
+    repair,
   ) {
     const s = current.current
     const record = {
       ...(auto ? { recorded: true } : {}),
       ...(heard ? { heard } : {}),
       ...(wholeFile ? { imported: true } : {}),
+      ...(repair ? { repair } : {}),
       ...(s.speech === 'whisper-speakers' && Object.hasOwn(speakerNotes, speakerReview)
         ? { speakerReview }
         : {}),
@@ -1091,6 +1106,12 @@ export function useStudio({
         end: to,
       },
     )
+    if (repair && s.cleanTurns !== false) {
+      // Keep the original spoken evidence in the transcript, but do not feed a
+      // discarded false start or self-correction into the canvas outline.
+      update({ records })
+      return
+    }
     if (s.writer === 'excerpt') {
       const indices = [records.length - 1]
       const ticket = shadow.current?.batch(indices)
@@ -1213,7 +1234,12 @@ export function useStudio({
         preview('')
         setChecking(false)
       }
-      if (item.ready) status(trial ? '试跑中' : file ? '导入 0%' : '正在收音')
+      if (item.meta) update({ sessionMeta: item.meta })
+      if (item.ready)
+        status(
+          (trial ? '试跑中' : file ? '导入 0%' : '正在收音') +
+            (current.current.sessionMeta?.speakerMode === 'not-separated' ? ' · 未区分发言人' : ''),
+        )
       if (item.percent !== undefined && !trial) status('导入 ' + item.percent + '%')
       if (item.elapsed != null || item.at != null || item.to != null) {
         elapsed = Math.max(elapsed, baseline + (item.elapsed ?? item.to ?? item.at))
@@ -1256,6 +1282,7 @@ export function useStudio({
           item.heard,
           wholeFile,
           file ? { file, start: item.at, end: item.to } : null,
+          item.repair,
         )
         const last = shadow.current?.rows.at(-1)
         if (item.id && last) {
@@ -1302,7 +1329,12 @@ export function useStudio({
     }
     const args = [source.speech, source.hints, run, done]
     capture.current = file
-      ? transcribeFile(file, ...args, { trial, review: source.review })
+      ? transcribeFile(file, ...args, {
+          trial,
+          review: source.review,
+          title: source.title,
+          speakers: source.speakers,
+        })
       : microphone(
           ...args,
           meter,
@@ -1310,6 +1342,7 @@ export function useStudio({
           ['on', 'preview'].includes(activeEngine.current),
           captions,
           () => contextPayload(current.current, source.hints),
+          { title: source.title, speakers: source.speakers },
         )
   }
   const previewBlocked = !!(correction || edit || draft)

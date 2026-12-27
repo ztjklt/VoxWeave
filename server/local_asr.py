@@ -121,19 +121,34 @@ def suspect_caption(text):
 def meaningful(text):
     return bool(re.search(r'[一-龥]|[0-9A-Za-z]{2}', text))
 
-def recheck(engine, audio, simplify, original):
-    if not suspect_caption(original):
-        return original, None
+def low_confidence(segments):
+    if not segments:
+        return False
+    weights = [max(1, len(s.text or '')) for s in segments]
+    avg = sum((s.avg_logprob or -1) * w for s, w in zip(segments, weights)) / sum(weights)
+    return avg < -.85
+
+def recheck(engine, audio, simplify, original, hints='', retry=False):
+    caption = suspect_caption(original)
+    if not caption and not retry:
+        return original, None, None
     try:
-        region, _ = engine.transcribe(audio, language='zh', beam_size=1, temperature=0,
+        region, _ = engine.transcribe(audio, language='zh', beam_size=5 if retry else 1, temperature=0,
+            initial_prompt=initial_prompt('' if caption else hints),
             condition_on_previous_text=False, without_timestamps=False, no_speech_threshold=.45,
             repetition_penalty=1.12)
         recovered = simplify.convert(''.join(s.text for s in region if s.avg_logprob > -1)).strip()
-        if meaningful(recovered) and not suspect_caption(recovered):
-            return '', recovered
+        if not meaningful(recovered) or suspect_caption(recovered):
+            return ('' if caption else original), (recovered if caption else None), None
+        if caption:
+            return '', recovered, None
+        # A low-confidence retry becomes a reviewable suggestion with the
+        # original decoding kept as "heard", never a silent overwrite.
+        if recovered != original:
+            return recovered, None, original
     except (RuntimeError, ValueError):
         pass
-    return '', original
+    return ('' if caption else original), (original if caption else None), None
 
 if __name__ == '__main__':
     is_mps = os.environ.get('FORMA_ASR_DEVICE','mps' if platform.system()=='Darwin' and platform.machine()=='arm64' else 'cpu') == 'mps'
@@ -153,15 +168,18 @@ if __name__ == '__main__':
             initial_prompt=initial_prompt('' if mode=='draft' else request.get('hints')),
             condition_on_previous_text=False, without_timestamps=True, no_speech_threshold=.55,
             repetition_penalty=1.05)
-        text = simplify.convert(''.join(s.text for s in region if s.avg_logprob > -1.25)).strip()
+        kept = [s for s in region if s.avg_logprob > -1.25]
+        text = simplify.convert(''.join(s.text for s in kept)).strip()
         if not meaningful(text):
             text = ''
         tentative = None
+        heard = None
         if mode == 'final':
-            text, tentative = recheck(engine, audio, simplify, text)
+            text, tentative, heard = recheck(engine, audio, simplify, text,
+                request.get('hints'), low_confidence(kept))
         elif suspect_caption(text):
             text = ''
-        message = {'text': text, 'speaker': None}
+        message = {'text': text, 'speaker': None, **({'heard': heard} if heard else {})}
         if tentative:
             message['uncertainText'] = tentative
         if mode == 'final' and text and speakers:

@@ -76,6 +76,7 @@ export function Home({
   })
   const [structure, setStructure] = useState(true)
   const [relations, setRelations] = useState(true)
+  const [cleanTurns, setCleanTurns] = useState(true)
   const picker = useRef(null)
   const [offline, unavailable] = useState(false)
   const [drawer, library] = useState(() => {
@@ -127,7 +128,7 @@ export function Home({
     importing = mode === 'file'
   const speechList = options.speech.filter(
     ([id]) =>
-      (!importing || id.startsWith('whisper')) &&
+      (!importing || id.startsWith('whisper') || id === 'aliyun') &&
       (id === 'whisper-speakers' ? status?.whisper && status.speakers : status?.[id]),
   )
   const writerList = options.writer.filter(([id]) => usable(status || {}, id))
@@ -171,7 +172,8 @@ export function Home({
         writer,
         outline: [],
         records: [],
-        review: !!status?.whisper && speech !== 'local',
+        review: !!status?.whisper && (speech.startsWith('whisper') || (!importing && speech !== 'local')),
+        cleanTurns,
       }
       if (isText) Object.assign(data, await textCanvas({ title: titleValue, text, writer, sceneMode }))
       else if (importing) data.audioFile = file
@@ -437,6 +439,16 @@ export function Home({
                       )}
                     </div>
                   )}
+                  {!isText && (
+                    <label className="save-toggle home-animation">
+                      <input
+                        type="checkbox"
+                        checked={cleanTurns}
+                        onChange={(e) => setCleanTurns(e.target.checked)}
+                      />
+                      自动跳过口误与自我修正（原文记录保留，可随时校对）
+                    </label>
+                  )}
                 </div>
                 <div className="loom-submit">
                   <div className="loom-routes">
@@ -504,7 +516,7 @@ export function Home({
               ) : status && !status.waiting && !isText && !speech ? (
                 <strong>
                   {importing
-                    ? '导入录音需要本机 Whisper 听写环境'
+                    ? '导入录音需要本机 Whisper 听写环境，或已配置百炼 Fun-ASR 云端回退'
                     : '请在模型设置中配置语音转写，或粘贴文字生成'}
                 </strong>
               ) : (

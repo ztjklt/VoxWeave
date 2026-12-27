@@ -64,10 +64,48 @@ async function sendRequest(url, key, body, google, textTimeoutMs = 35000) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(body.size || body.generationConfig?.responseModalities ? 90000 : textTimeoutMs),
   })
-  if (res.status >= 500) throw Object.assign(Error('服务商暂时无法响应，请重试'), { transient: true })
-  if (res.status === 402) throw Error('账户余额不足，请检查服务商余额')
-  if (!res.ok) throw Error('服务商返回 ' + res.status + '，请检查模型权限、余额和网络')
+  if (!res.ok) throw providerError(res.status, res.headers)
   return await res.json()
+}
+function retryAfterMs(headers) {
+  const raw = headers?.get?.('retry-after')
+  if (!raw) return 0
+  const seconds = Number(raw)
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds, 4) * 1000
+  const at = Date.parse(raw)
+  return Number.isFinite(at) ? Math.min(Math.max(0, at - Date.now()), 4000) : 0
+}
+function providerError(status, headers) {
+  if (status === 429)
+    return Object.assign(Error('服务商限流（429），请求过于频繁，请稍后重试'), {
+      rateLimited: true,
+      transient: true,
+      status,
+      retryAfterMs: retryAfterMs(headers),
+    })
+  if (status === 401 || status === 403)
+    return Object.assign(Error('密钥无效或模型权限不足（' + status + '），请检查生效密钥与模型权限'), {
+      authError: true,
+      status,
+    })
+  if (status === 402)
+    return Object.assign(Error('账户余额不足（402），请检查服务商余额'), { balanceError: true, status })
+  if (status >= 500)
+    return Object.assign(Error('服务商暂时无法响应（' + status + '），请重试'), { transient: true, status })
+  return Object.assign(Error('服务商返回 ' + status + '，请检查模型权限、余额和网络'), { status })
+}
+// Only retry the cheap primary draft on rate limiting. Paid review calls and
+// image/audio generation are never retried automatically.
+async function withRateRetry(fn, allow) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn()
+    } catch (e) {
+      if (!allow || !e.rateLimited || attempt >= 2) throw e
+      const wait = e.retryAfterMs || 600 * 2 ** attempt
+      await new Promise((resolve) => setTimeout(resolve, Math.min(wait, 4000)))
+    }
+  }
 }
 const googleEndpoint = (model) =>
   'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent'
@@ -99,7 +137,7 @@ export async function jsonResponse(
   if (provider === 'deepseek') {
     if (!env.DEEPSEEK_API_KEY) throw Error('请先在 AI 设置中添加 DeepSeek 密钥')
     if (!deepModels.includes(model)) throw Error('请选择有效的 DeepSeek 模型')
-    const response = await request(env, 'https://api.deepseek.com/chat/completions', env.DEEPSEEK_API_KEY, {
+    const body = {
       model,
       thinking: { type: 'disabled' },
       stream: false,
@@ -109,7 +147,11 @@ export async function jsonResponse(
         { role: 'system', content: prompt },
         { role: 'user', content: JSON.stringify(data) },
       ],
-    })
+    }
+    const response = await withRateRetry(
+      () => request(env, 'https://api.deepseek.com/chat/completions', env.DEEPSEEK_API_KEY, body),
+      model === 'deepseek-flash',
+    )
     const answer = response?.choices?.[0]
     if (answer?.finish_reason === 'length')
       throw Object.assign(Error('返回内容超出长度，请分段整理'), { invalidOutput: true })
@@ -334,6 +376,7 @@ export async function liveDeepOutline(env, input, requestJSON = jsonResponse) {
   } catch (e) {
     if (
       !e.transient &&
+      !e.rateLimited &&
       !e.invalidOutput &&
       !(e instanceof SyntaxError) &&
       !(e instanceof TypeError && e.cause) &&
@@ -347,7 +390,9 @@ export async function liveDeepOutline(env, input, requestJSON = jsonResponse) {
         [],
       ),
       ...(requested ? { events: [] } : {}),
-      warning: 'DeepSeek 暂未返回有效结果，本段按原文排版',
+      warning: e.rateLimited
+        ? '服务商限流（429），本段按原文排版，请稍后重试'
+        : 'DeepSeek 暂未返回有效结果，本段按原文排版',
     }
   }
 }
