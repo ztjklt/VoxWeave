@@ -58,6 +58,31 @@ export const numbersOf = (text) => [
   ...new Set(String(text || '').match(numberRe) || []),
 ]
 
+// Literal movement path ("从南门入场，沿着花园小径，走到惠本区"). One node per
+// clause in spoken order; every node is sliced from the finalized sentence.
+const routeNodeRules = [
+  /(?:从|由)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,10}?)\s*(?:入场|进入|进门|出发|开始|走|经过|沿|到|至|向|往)/u,
+  /(?:沿着|顺着|经过|穿过|途经)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,10}?)(?=[，,。；;、]|$)/u,
+  /(?:走到|到达|来到|抵达|进入|去到|转向|拐进)\s*([\u4e00-\u9fa5A-Za-z0-9]{2,10}?)(?=[，,。；;、]|$)/u,
+]
+export function routeOf(final) {
+  const base = String(final || '')
+  if (!/(?:从|由|沿着|顺着|走到|经过|穿过|到达|抵达|入场|进入|途经)/u.test(base)) return []
+  const nodes = []
+  for (const clause of base.split(/[，,。；;、]/u)) {
+    for (const rule of routeNodeRules) {
+      const hit = clause.match(rule)
+      if (!hit) continue
+      const node = hit[1].trim()
+      if (node.length >= 2 && node.length <= 10 && base.includes(node) && !nodes.includes(node)) {
+        nodes.push(node)
+        break
+      }
+    }
+  }
+  return nodes.length >= 2 ? nodes : []
+}
+
 // Returns a normalized animation script or null. Never lets the model invent
 // words, numbers, or a trend direction that the finalized sentence excludes.
 export function validateAnimation(final, script, context = {}) {
@@ -218,7 +243,10 @@ export async function resolveAsset(final, script, options = {}) {
   // Decorative artwork keeps the existing no-quantity guard; deterministic
   // charts below are allowed to visualize verified numbers from the sentence.
   const decorable = allowDecoration(final)
-  const local = decorable
+  // A multi-node route owns the deterministic flow chart; a decorative sprite
+  // must not replace the path the speaker just described.
+  const structuralFlow = checked.scene === 'flow' && checked.subjects.length >= 2
+  const local = decorable && !structuralFlow
     ? localAsset(
         final,
         options.theme,
@@ -273,7 +301,24 @@ export async function planAnimation(env, final, context = {}, options = {}) {
   const base = String(final || '').trim()
   if (!base || base.length > MAX_FINAL || blocked.test(base) || denied.test(base)) return null
   const rows = (Array.isArray(context?.recent) ? context.recent : []).filter(publicRow)
-  const contextText = [context?.prompt, ...rows.map((r) => r?.text)].filter(Boolean).join('；')
+  // Rolling context card is prompt-only input for the model: it never becomes
+  // an on-screen label, and every output slot is still checked against `base`.
+  const card = context?.threadCard
+  const cardText = card
+    ? [
+        card.topic && `主题:${card.topic}`,
+        card.agenda?.length && `议程:${card.agenda.join('、')}`,
+        card.prior?.route?.length && `已介绍动线:${card.prior.route.join('→')}`,
+        card.prior?.entities?.length && `已出现主体:${card.prior.entities.join('、')}`,
+        card.prior?.values?.length && `已核实数字:${card.prior.values.join('、')}`,
+        card.prior?.sides?.length && `对比双方:${card.prior.sides.join('、')}`,
+      ]
+        .filter(Boolean)
+        .join('；')
+    : ''
+  const contextText = [cardText, context?.prompt, ...rows.map((r) => r?.text)]
+    .filter(Boolean)
+    .join('；')
   const callModel = options.callModel || jsonResponse
   let timer
   try {
@@ -351,8 +396,9 @@ export async function rulePlan(final, context = {}, options = {}) {
   if (!base || base.length > MAX_FINAL || blocked.test(base) || denied.test(base)) return null
   const nums = numbersOf(base)
   const keywords = pickSubjects(base)
+  const route = routeOf(base)
   const cue = keywords[0] || ''
-  if (!nums.length && !cue) return null
+  if (!nums.length && !cue && !route.length) return null
   const rise = riseRe.test(base),
     fall = fallRe.test(base)
   let draft
@@ -381,6 +427,14 @@ export async function rulePlan(final, context = {}, options = {}) {
       subjects: [nums[0], cue].filter(Boolean).slice(0, 3),
       emphasis: nums[0],
       duration: 2.4,
+    }
+  } else if (route.length >= 2) {
+    draft = {
+      scene: 'flow',
+      motion: 'forward',
+      subjects: route.slice(0, 3),
+      emphasis: '',
+      duration: 2.8,
     }
   } else {
     draft = { scene: 'concept', motion: 'connect', subjects: keywords.slice(0, 2), emphasis: cue, duration: 2.2 }
@@ -412,8 +466,27 @@ const beatWithheld =
 const FALLBACK_MAX = 2000
 const opener =
   /^(?:这次|本次|首先|其次|然后|接着|最后|关于|对于|另外|同时|此外|我们|大家|今天|现在|这个|这些|包括|以及|还有|看起来|像是|其实|而且|不过|的|是|在|把|将|对|从|为|并|而|也)+/u
-function fallbackSubject(final) {
-  const parts = String(final)
+function fallbackSubject(final, context = {}) {
+  const base = String(final || '')
+  const card = context?.threadCard || null
+  // Prefer a literal topic/agenda term carried by the rolling context card
+  // over chopping the first four characters off the sentence.
+  const candidates = [
+    card?.topic,
+    ...(card?.focus || []),
+    ...(card?.agenda || []),
+    ...(card?.prior?.topic ? [card.prior.topic] : []),
+  ]
+  for (const term of candidates) {
+    if (
+      typeof term === 'string' &&
+      term.length >= 2 &&
+      term.length <= 14 &&
+      base.includes(term)
+    )
+      return term
+  }
+  const parts = base
     .replace(/[\s，。、；：！？,.;:!?()（）"'“”‘’]/gu, ' ')
     .split(/\s+/u)
     .filter(Boolean)
@@ -427,7 +500,7 @@ function fallbackSubject(final) {
 export async function fallbackPlan(final, context = {}, options = {}) {
   const base = String(final || '').trim()
   if (!base || base.length > FALLBACK_MAX || blocked.test(base) || beatWithheld.test(base)) return null
-  const subject = fallbackSubject(base)
+  const subject = fallbackSubject(base, context)
   if (!subject) return null
   const draft = { scene: 'concept', motion: 'connect', subjects: [subject], emphasis: '', duration: 2.2 }
   const asset = await resolveAsset(base, draft, { ...options, context })

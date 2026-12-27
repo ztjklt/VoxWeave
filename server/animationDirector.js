@@ -3,7 +3,7 @@
 // ("动画演绎") using the accumulated imagery and previous beat as context.
 // Deterministic and zero-cost: every label shown on screen is a literal
 // substring of a finalized public sentence, never an invented entity or number.
-import { animationPlan, fallbackPlan, numbersOf, pickSubjects } from './animation.js'
+import { animationPlan, fallbackPlan, numbersOf, pickSubjects, routeOf } from './animation.js'
 import { allowEmphasis } from '../src/visuals.js'
 import {
   CURIOUS_TAGS,
@@ -266,12 +266,112 @@ export function modeOf(animation, cue, lineart = null) {
   return 'concept'
 }
 
+// --- Rolling context card (prompt-only, never rendered on screen) -----------
+// Every term is a literal substring of a finalized public sentence. The card
+// tells the planner what the speech is about, what was already introduced and
+// which numbers were verified, so importance can follow the argument instead
+// of rewarding isolated keywords.
+const AGENDA_SWITCH =
+  /再说说|再讲讲|再介绍|接下来(?:看|说|讲|介绍)|下面(?:看|说|讲|介绍)|先看|先说|先讲|再看|再讲/u
+const AGENDA_RE =
+  /(?:再说说|再讲讲|再介绍|接下来(?:看|说|讲|介绍)|下面(?:看|说|讲|介绍)|先看|先说|先讲|再看|再讲)\s*([一二三四五六七八九十两\d]+个)?\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12}?)(?=[，,。；;、]|$)/gu
+const TOPIC_PREFIX =
+  /^(?:今年|本次|这次|今天|当前|关于|对于|聊聊|说说|讲讲|我们|大家|这个|这些|首先|其次|然后|接着|最后|先看|先说|再说说|再讲讲|接下来|下面)+/u
+
+function topicOf(final) {
+  const base = String(final || '')
+  const clause = base.split(/[，,。；;！!？?]/u)[0] || ''
+  const word = clause
+    .replace(TOPIC_PREFIX, '')
+    .replace(/^[的了是和在把将对为与和]+/u, '')
+    .trim()
+  if (word.length < 2 || word.length > 12 || /\d/.test(word) || !base.includes(word)) return ''
+  return word
+}
+
+function agendaOf(final) {
+  const base = String(final || '')
+  const found = []
+  for (const match of base.matchAll(AGENDA_RE)) {
+    const phrase = `${match[1] || ''}${match[2] || ''}`.trim()
+    if (
+      phrase.length >= 2 &&
+      phrase.length <= 12 &&
+      base.includes(phrase) &&
+      !found.includes(phrase)
+    )
+      found.push(phrase)
+  }
+  return found
+}
+
+export function contextCardOf(thread = null, final = '') {
+  const base = String(final || '')
+  const cast = Array.isArray(thread?.cast) ? thread.cast : []
+  const history = Array.isArray(thread?.history) ? thread.history : []
+  const prior = {
+    topic: thread?.topic || '',
+    agenda: [...(thread?.agenda || [])],
+    entities: [
+      ...new Set(cast.filter((item) => item.kind === 'entity').map((item) => item.label)),
+    ],
+    values: [
+      ...new Set([
+        ...cast.filter((item) => item.kind === 'value').map((item) => item.label),
+        ...history.flatMap((item) => item.values || []),
+      ]),
+    ],
+    route: [...(thread?.route || [])],
+    sides: [...(thread?.duel?.names || [])],
+    text: history[history.length - 1]?.text || '',
+  }
+  const topic = thread?.topic || topicOf(base)
+  const agenda = agendaOf(base)
+  const route = routeOf(base)
+  const focus = [
+    ...agenda.filter((term) => !prior.agenda.includes(term) && !prior.entities.includes(term)),
+    ...route,
+    ...(topic && base.includes(topic) ? [topic] : []),
+    ...prior.agenda.filter((term) => base.includes(term)),
+    ...(prior.topic && base.includes(prior.topic) ? [prior.topic] : []),
+  ].filter((term, index, list) => term.length >= 2 && term.length <= 12 && base.includes(term) && list.indexOf(term) === index)
+  return {
+    topic,
+    agenda,
+    route,
+    focus,
+    entities: [...new Set([...prior.entities, ...focus])],
+    values: [...new Set([...prior.values, ...numbersOf(base)])],
+    sides: prior.sides,
+    prior,
+  }
+}
+
+function contextHighlightOf(base, card) {
+  if (!card || softRe.test(base)) return false
+  const prior = card.prior || {}
+  const seen = new Set([...(prior.agenda || []), ...(prior.entities || []), ...(prior.sides || [])])
+  // An agenda switch that names a newly introduced subject ("再说说甲管…").
+  if (
+    AGENDA_SWITCH.test(base) &&
+    (card.agenda || []).some((term) => term.length >= 2 && !seen.has(term))
+  )
+    return true
+  // Re-anchoring the running topic or agenda in the current sentence.
+  if (prior.topic && prior.topic.length >= 2 && base.includes(prior.topic)) return true
+  if ((prior.agenda || []).some((term) => term.length >= 2 && base.includes(term))) return true
+  // Opening beat establishes both the topic and the agenda ("春日书展…再看两个场地").
+  if (card.topic && (card.agenda || []).length) return true
+  return false
+}
+
 // Content importance drives which tier of the curated cast appears:
 //   peak      -> Tier 1 oh-my-gosh hand-drawn / line-art
 //   highlight -> Tier 2 Soyjak pointer (throttled), otherwise Tier 3 companion
 //   normal    -> Tier 3 everyday companion
 // Withheld, conditional or private sentences never earn emphasis.
-export function emphasisOf(final, animation = {}, cue = null, comparison = null) {
+// Context can raise a beat to highlight, but never bypass allowEmphasis().
+export function emphasisOf(final, animation = {}, cue = null, comparison = null, context = null) {
   const base = String(final || '')
   if (!allowEmphasis(base)) return 'normal'
   if (PEAK_RE.test(base) || SHOCK_TAGS.some((tag) => base.includes(tag))) return 'peak'
@@ -281,6 +381,8 @@ export function emphasisOf(final, animation = {}, cue = null, comparison = null)
     ['rise', 'fall', 'record', 'flow'].includes(cue?.kind)
   )
     return 'highlight'
+  const card = context?.threadCard || context
+  if (contextHighlightOf(base, card)) return 'highlight'
   return 'normal'
 }
 
@@ -291,7 +393,7 @@ export function gestureOf(final, cue) {
 
 // The Soyjak pointer layer highlights a key phrase/value lifted verbatim from
 // the finalized sentence ("上涨", "9.3%", "资金回流"), never an invented label.
-export function pointerFocus(final, animation = {}, cue = null, comparison = null) {
+export function pointerFocus(final, animation = {}, cue = null, comparison = null, context = null) {
   const base = String(final || '')
   const literal = (value) => {
     const text = String(value || '').trim()
@@ -300,6 +402,14 @@ export function pointerFocus(final, animation = {}, cue = null, comparison = nul
   const verb = literal(cue?.verb)
   let value = literal(animation.emphasis)
   if (!value && comparison) value = literal(comparison.left?.value) || literal(comparison.right?.value)
+  // Context focus is a last resort: verified quantity / cue always wins.
+  const card = context?.threadCard || context
+  if (!value && card?.focus) {
+    for (const term of card.focus) {
+      value = literal(term)
+      if (value) break
+    }
+  }
   if (value === verb) value = ''
   if (!verb && !value) return null
   return { verb, value }
@@ -308,7 +418,7 @@ export function pointerFocus(final, animation = {}, cue = null, comparison = nul
 // Extract only literal tokens from the finalized sentence. Values (percentages,
 // amounts) and entities are tracked separately so an evolving scene can carry
 // prior values forward as the new ones arrive.
-export function extractImagery(final, animation = {}, lineart = null) {
+export function extractImagery(final, animation = {}, lineart = null, context = null) {
   const base = String(final || '')
   const out = []
   const add = (label, kind) => {
@@ -318,7 +428,14 @@ export function extractImagery(final, animation = {}, lineart = null) {
     out.push({ label: text, kind })
   }
   for (const value of numbersOf(base)) add(value, 'value')
-  for (const cue of pickSubjects(base, 6)) add(cue, 'entity')
+  const card = context?.threadCard || context
+  const route = routeOf(base)
+  for (const term of card?.focus || []) add(term, 'entity')
+  for (const cue of pickSubjects(base, 6)) {
+    // A route node such as "花园小径" already covers the generic tag "花园".
+    if (route.length && route.some((node) => node.includes(cue))) continue
+    add(cue, 'entity')
+  }
   const verb = extractCue(base)?.verb
   if (verb) add(verb, 'action')
   if (lineart) add(lineart.caption, 'reaction')
@@ -376,12 +493,15 @@ export function createDirector(options = {}) {
   let shockTurn = 0
   let curiousTurn = 0
   let lastPointerBeat = -99
+  let highlightStreak = 0
 
   async function next(env, final, context = {}, opts = {}) {
     const plan = options.plan || animationPlan
+    const card = contextCardOf(thread, final)
+    const planContext = { ...context, threadCard: card }
     let out = null
     try {
-      out = await plan(env, final, context, opts)
+      out = await plan(env, final, planContext, opts)
     } catch {
       // A planner failure must never drop a sentence from the joined piece.
     }
@@ -391,7 +511,7 @@ export function createDirector(options = {}) {
     // sentences stay omitted by fallbackPlan's own guardrails.
     if (!out?.animation && options.allowFallback) {
       try {
-        out = await fallbackPlan(final, context, { meme: false, ...opts })
+        out = await fallbackPlan(final, planContext, { meme: false, ...opts })
       } catch {}
     }
     const base = out?.animation
@@ -401,14 +521,24 @@ export function createDirector(options = {}) {
     standbySent = false
     const cue = extractCue(final)
     const comparison = extractComparison(final)
-    const emphasis = emphasisOf(final, base, cue, comparison)
+    const hardHighlight = !!(
+      comparison ||
+      numbersOf(final).length > 0 ||
+      ['rise', 'fall', 'record', 'flow'].includes(cue?.kind)
+    )
+    const ranked = emphasisOf(final, base, cue, comparison, card)
+    // Context-derived highlights are capped at two consecutive beats so the
+    // audience still sees a contrast; verified evidence is never downgraded.
+    const emphasis =
+      !hardHighlight && ranked === 'highlight' && highlightStreak >= 2 ? 'normal' : ranked
+    highlightStreak = emphasis === 'highlight' ? highlightStreak + 1 : 0
     const text = String(final || '')
     const turns = { shockTurn, curiousTurn }
     if (SHOCK_TAGS.some((tag) => text.includes(tag))) shockTurn++
     if (CURIOUS_TAGS.some((tag) => text.includes(tag))) curiousTurn++
     const lineart = lineartCharacter(final, beat, base, turns)
     const mode = modeOf(base, cue, lineart)
-    const imagery = extractImagery(final, base, lineart)
+    const imagery = extractImagery(final, base, lineart, card)
     const cast = mergeCast(thread?.cast, imagery, beat)
     const stage = thread?.stage || stageOf(base)
     const motif =
@@ -481,6 +611,9 @@ export function createDirector(options = {}) {
     thread = {
       stage,
       motif,
+      topic: card.topic,
+      agenda: [...new Set([...(thread?.agenda || []), ...card.agenda])].slice(-4),
+      route: card.route.length ? card.route : [...(thread?.route || [])],
       scene: base.scene,
       mode: beatMode,
       cast,
@@ -499,7 +632,7 @@ export function createDirector(options = {}) {
     const focus =
       actor || companion?.pointer === 'blackboard'
         ? null
-        : pointerFocus(final, base, cue, comparison)
+        : pointerFocus(final, base, cue, comparison, card)
     const pointerDue =
       !duel &&
       !actor &&
@@ -592,6 +725,7 @@ export function createDirector(options = {}) {
     shockTurn = 0
     curiousTurn = 0
     lastPointerBeat = -99
+    highlightStreak = 0
   }
 
   return {

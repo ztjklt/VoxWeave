@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   createDirector,
   chooseTransition,
+  contextCardOf,
   extractCue,
   extractComparison,
   extractImagery,
@@ -14,7 +15,7 @@ import {
   shouldWait,
   WAIT_AFTER_MS,
 } from '../server/animationDirector.js'
-import { rulePlan } from '../server/animation.js'
+import { routeOf, rulePlan } from '../server/animation.js'
 
 const chart = {
   animation: {
@@ -393,4 +394,95 @@ test('director fills planner failures or nulls with literal fallback segments', 
     assert.equal(b.motion, 'connect')
     assert.ok(b.asset)
   }
+})
+
+test('rolling context card finds the real emphasis of an agenda, a route and a newly introduced subject', async () => {
+  const director = createDirector({
+    plan: (env, final, ctx, opts) => rulePlan(final, ctx, opts),
+    allowFallback: true,
+  })
+
+  const opener = await director.next({}, '今年的春日书展,我们再看两个场地。')
+  const first = opener.animation
+  assert.equal(first.emphasis, 'highlight', 'an agenda-setting opener is a context highlight')
+  assert.equal(first.pointer, undefined, 'beat 1 never takes the pointer')
+  assert.equal(first.subjects[0], '春日书展', 'literal fallback uses the topic card, not a 4-char chop')
+  assert.ok(first.thread.cast.some((item) => item.label === '春日书展'))
+  assert.ok(first.thread.cast.some((item) => item.label === '两个场地'))
+  assert.equal(first.thread.topic, '春日书展')
+
+  const route = await director.next({}, '读者从南门入场,沿着花园小径,走到惠本区。')
+  const second = route.animation
+  assert.equal(second.emphasis, 'normal', 'a route description does not steal the numeric emphasis')
+  assert.equal(second.pointer, undefined)
+  assert.equal(second.scene, 'flow', 'the entrance route is staged as a path, not a single object')
+  assert.equal(second.motion, 'forward')
+  assert.equal(second.transition, 'pan')
+  assert.deepEqual(second.subjects, ['南门', '花园小径', '惠本区'])
+  assert.equal(second.asset.type, 'flow', 'the path owns the three-node flow chart')
+  assert.ok(second.thread.cast.some((item) => item.label === '南门'))
+  assert.ok(second.thread.cast.some((item) => item.label === '花园小径'))
+  assert.ok(second.thread.cast.some((item) => item.label === '惠本区'))
+  assert.equal(second.thread.topic, '春日书展', 'the topic carries across beats')
+
+  const venue = await director.next({}, '再说说甲管,扣掉设备区,可用座位只有260个。')
+  const third = venue.animation
+  assert.equal(third.emphasis, 'highlight', 'agenda switch plus a verified number stays a highlight')
+  assert.equal(third.pointer.focus.value, '260', 'the verified number still wins the pointer')
+  assert.ok(third.thread.cast.some((item) => item.label === '甲管' && item.kind === 'entity'))
+  assert.ok(third.thread.cast.some((item) => item.label === '260' && item.kind === 'value'))
+  assert.equal(third.duel, undefined, 'two clauses of one venue are not a comparison')
+  assert.ok(third.thread.agenda.includes('甲管'))
+  assert.equal(third.thread.topic, '春日书展')
+
+  const conditional = await director.next({}, '如果甲管座位不够，可能换场地')
+  assert.equal(conditional.animation.emphasis, 'normal', 'context never bypasses the safety gate')
+})
+
+test('context card keeps only literal terms and pointer focus stays inside the current sentence', () => {
+  const card = contextCardOf(
+    { topic: '春日书展', agenda: ['两个场地'], cast: [{ label: '花园', kind: 'entity' }], history: [] },
+    '再说说甲管,扣掉设备区,可用座位只有260个。',
+  )
+  assert.equal(card.topic, '春日书展')
+  assert.deepEqual(card.agenda, ['甲管'])
+  assert.deepEqual(card.focus, ['甲管'])
+  assert.ok(
+    [...card.focus, ...card.agenda, ...card.entities].every(
+      (term) => typeof term === 'string' && term.length >= 2 && term.length <= 12,
+    ),
+  )
+  assert.equal(
+    emphasisOf('再说说甲管,扣掉设备区,可用座位只有260个。', {}, null, null, card),
+    'highlight',
+  )
+  assert.equal(emphasisOf('如果甲管座位不够，可能换场地', {}, null, null, card), 'normal')
+  assert.deepEqual(pointerFocus('再说说甲管', {}, null, null, card), { verb: '', value: '甲管' })
+  assert.equal(pointerFocus('再说说别的', { emphasis: '编造的词' }, null, null, card), null)
+})
+
+test('routeOf extracts ordered literal movement nodes only when a real path is described', () => {
+  assert.deepEqual(routeOf('读者从南门入场,沿着花园小径,走到惠本区。'), ['南门', '花园小径', '惠本区'])
+  assert.deepEqual(routeOf('读者从南门进入书展'), [], 'one node is a location, not a route')
+  assert.deepEqual(routeOf('花园里有很多读者'), [], 'no movement verbs means no route')
+  for (const node of routeOf('读者从南门入场,沿着花园小径,走到惠本区。')) {
+    assert.ok('读者从南门入场,沿着花园小径,走到惠本区。'.includes(node))
+  }
+})
+
+test('context emphasis is capped at two consecutive beats, verified numbers are never downgraded', async () => {
+  const director = createDirector({ plan: async () => chart })
+  const beats = []
+  for (const line of [
+    '今年的春日书展,我们再看两个场地。',
+    '再看花园小径',
+    '再看惠本区的入口',
+    '可用座位只有260个',
+  ]) {
+    beats.push((await director.next({}, line)).animation)
+  }
+  assert.deepEqual(
+    beats.map((b) => b.emphasis),
+    ['highlight', 'highlight', 'normal', 'highlight'],
+  )
 })
