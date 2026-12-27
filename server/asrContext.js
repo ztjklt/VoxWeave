@@ -93,7 +93,8 @@ export function parseContextFrame(raw) {
           }))
       : []
     const preset = typeof data.preset === 'string' && termPresets[data.preset] ? data.preset : ''
-    return { hints, recent, outline, preset }
+    const theme = typeof data.theme === 'string' && /^[a-z]{2,16}$/.test(data.theme) ? data.theme : ''
+    return { hints, recent, outline, preset, theme }
   } catch {
     return null
   }

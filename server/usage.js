@@ -212,6 +212,8 @@ export function pricingTable() {
     currencyNote: 'DeepSeek 以人民币计价，OpenAI 与 Gemini 以美元计价；本机模型无调用费。',
     caveat: '公开按量付费估算，只用于预估，不代表账户余额或最终账单；高峰与节假日以服务商页面为准。',
     peakNote: 'DeepSeek 工作日 9–12 点、14–18 点（北京时间）按 2 倍计价。',
+    animationNote:
+      '2D 动效默认关闭；开启后优先用确定性规则从已定稿原文选模板并解析本地素材（含 20 项原创水墨梗素材包）或程序化图表，零模型调用、零费用；仅当规则未命中且配置了云端模型时，才按句异步调用 DeepSeek Flash（或 Gemini / OpenAI），沿用上表同模型单价，不另计费，按 3 秒最小间隔限流。',
     models: [
       { id: 'whisper', label: '本机 Whisper', price: '¥0.00', unit: '本机运行，无调用费' },
       { id: 'deepseek-flash', label: 'DeepSeek Flash', input: 1, cached: 0.02, output: 4, unit: '元 / 百万 tokens', peak: true },

@@ -7,6 +7,8 @@ import { connectFun } from './funAsr.js'
 import { recognize } from './providers.js'
 import { buildAsrContext, parseContextFrame } from './asrContext.js'
 import { disambiguate, findAmbiguity } from './disambiguate.js'
+import { animationPlan } from './animation.js'
+import { createDirector, shouldWait, WAIT_AFTER_MS } from './animationDirector.js'
 
 // Each frame is 100 ms of 24 kHz mono PCM16. Keep a little pre-roll for plosives.
 // A solo file can use longer phrases than the interactive mic. Keep
@@ -141,13 +143,74 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   }
   const end = () => {
     if (finishing && pending === 0 && !jobs && dashDrained && !done) {
+      // Let queued animation beats deliver before closing; each plan is bounded
+      // by its own timeout so this never stalls the session.
+      if (animationPumping || animationQueue.length) return
       done = true
       send({ end: true })
       client.close()
     }
   }
-  const result = (text, id, speaker, at, details) => {
-    send({ final: text.trim(), id, speaker, at, ...details })
+  // Continuous animation sidecar: off by default, never blocks final/backpressure/end.
+  // One beat per finalized sentence, in order, driven by a session director so
+  // the first sentence creates the stage and every later sentence evolves it.
+  let animationOn = options.animation ?? env.ZHIYU_ANIMATION === '1'
+  let animationTheme = options.theme
+  const plan = options.planAnimation || animationPlan
+  const director = createDirector({ plan, allowFallback: !options.planAnimation })
+  const animationQueue = []
+  let animationPumping = false,
+    lastAnimationAt = 0
+  const waitAfterMs = options.waitAfterMs ?? WAIT_AFTER_MS
+  const waitTimer =
+    waitAfterMs > 0
+      ? setInterval(() => {
+          if (done || !animationOn || finishing || !clock) return
+          if (!director.beat) {
+            const out = director.standby()
+            if (out?.animation && client.readyState === WebSocket.OPEN)
+              send({ animation: out.animation, id: 'standby', at: clock / 10, text: '' })
+            return
+          }
+          if (shouldWait(Date.now(), lastAnimationAt, director.waitingSent, true, waitAfterMs)) {
+            const out = director.waiting()
+            if (out?.animation && client.readyState === WebSocket.OPEN)
+              send({ animation: out.animation, id: 'wait-' + director.beat, at: clock / 10, text: '' })
+          }
+        }, Math.min(500, Math.max(80, Math.floor(waitAfterMs / 3))))
+      : null
+  waitTimer?.unref?.()
+  function pumpAnimation() {
+    if (animationPumping) return
+    animationPumping = true
+    Promise.resolve()
+      .then(async () => {
+        while (animationQueue.length && !done) {
+          const item = animationQueue.shift()
+          try {
+            const out = await director.next(env, item.text, item.snapshot, { theme: animationTheme })
+            if (!done && out?.animation && client.readyState === WebSocket.OPEN)
+              send({ animation: out.animation, id: item.id, at: item.at, text: item.text })
+          } catch {}
+        }
+      })
+      .finally(() => {
+        animationPumping = false
+        if (animationQueue.length) pumpAnimation()
+        if (finishing) end()
+      })
+  }
+  function scheduleAnimation(text, id, at, details, snapshot) {
+    if (!animationOn || done || !text) return
+    if (details?.review || details?.captionCheck || details?.private) return
+    animationQueue.push({ text, id, at, snapshot })
+    lastAnimationAt = Date.now()
+    pumpAnimation()
+  }
+  const result = (text, id, speaker, at, details, snapshot = context) => {
+    const clean = text.trim()
+    send({ final: clean, id, speaker, at, ...details })
+    scheduleAnimation(clean, id, at, details, snapshot)
     pending--
     if (offline && backpressure && pending <= 2) {
       backpressure = false
@@ -177,17 +240,22 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   }
   let dashQueue = Promise.resolve()
   const emitFinal = (item) => {
+    const emit = (msg) => {
+      if (done) return
+      send(msg)
+      scheduleAnimation(msg.final, msg.id, msg.at, msg, context)
+    }
     if (!item?.final || !findAmbiguity(item.final)) {
-      if (!done) send(item)
+      emit(item)
       return
     }
     dashQueue = dashQueue
       .then(async () => {
         if (done) return
         const fixed = await disambig(env, item.final, context)
-        send(fixed ? { ...item, final: fixed.text, heard: item.final, audit: fixed.audit } : item)
+        emit(fixed ? { ...item, final: fixed.text, heard: item.final, audit: fixed.audit } : item)
       })
-      .catch(() => !done && send(item))
+      .catch(() => emit(item))
   }
   const tell = (data) => upstream?.readyState === WebSocket.OPEN && upstream.send(JSON.stringify(data))
   const waiting = [],
@@ -512,6 +580,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
                       ...(details.heard ? { heard: details.heard } : {}),
                       ...(options.preview ? { ack: Math.round(task.to * 10) } : {}),
                     },
+                    segmentContext,
                   ),
                   undefined,
                   segmentContext,
@@ -525,7 +594,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
                 finalize(
                   recognized,
                   (finalText, auditDetails) =>
-                    result(finalText, task.localId, undefined, task.at, auditDetails),
+                    result(finalText, task.localId, undefined, task.at, auditDetails, segmentContext),
                   undefined,
                   segmentContext,
                 )
@@ -562,7 +631,12 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
       if (clock % 10 === 0 && !input.speaking) extra.tick(clock / 10)
     } else if (!binary && buf.toString().startsWith('context:')) {
       const parsed = parseContextFrame(buf.toString())
-      if (parsed) applyContext(buildAsrContext(parsed))
+      if (parsed) {
+        applyContext(buildAsrContext(parsed))
+        if (parsed.theme) animationTheme = parsed.theme
+      }
+    } else if (!binary && (buf.toString() === 'animation:1' || buf.toString() === 'animation:0')) {
+      animationOn = buf.toString() === 'animation:1'
     } else if (local && !binary && buf.toString() === 'pace') queue.then(() => send({ more: true }))
     else if (!binary && buf.toString() === 'stop') {
       if (options.preview || options.review) send({ elapsed: clock / 10 })
@@ -581,6 +655,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   client.on('error', () => client.close())
   client.on('close', () => {
     short?.stop?.()
+    clearInterval(waitTimer)
     clearTimeout(timeout)
     done = true
     local?.stop()

@@ -54,6 +54,11 @@ const quantities = /\d+(?:[.．]\d+)?\s*(?:[％%]|分钟|小时|万元|元|人|�
 export function allowDecoration(text) {
   return !withheld.test(text) && !quantities.test(text)
 }
+// Emphasis on data beats (pointer / peak art) still refuses withheld,
+// conditional and private sentences, but may highlight verified quantities.
+export function allowEmphasis(text) {
+  return !withheld.test(text)
+}
 
 const sensitive =
   /危险|失败|损失|亏损|意外|失去|病|痛|悲|难过|血泪|害怕|遗憾|尴尬|严重|投诉|失望|坏消息|惊吓|暴跌|糟糕|拒绝|迟到|取消|风险|骗|负面|下降|故障|倒闭|坏了|丢了|医疗|法律|安全|困难|没能|居然没|竟然没|根本没想到会被|是否|生气|害死/

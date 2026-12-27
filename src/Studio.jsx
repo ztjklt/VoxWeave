@@ -21,6 +21,7 @@ import {
   Network,
   PanelsTopLeft,
   SlidersHorizontal,
+  Play,
 } from 'lucide-react'
 import { identifyTopics, literalTurn, mergeTopics, topicStructure, writerContext, withholdRecordedOutline } from './topicFlow.js'
 import './topicFlow.css'
@@ -67,6 +68,7 @@ import { SaveDialog } from './CanvasLibrary.jsx'
 import { parseNotes, asNotes, startsTurn, fieldTextLimits } from './live'
 import { TranscriptReview } from './Corrections.jsx'
 import { appendExcerpt, correctionPatch, correctionUndo, transcriptRows } from './corrections.js'
+import { AnimationOverlay } from './AnimationOverlay.jsx'
 
 const speakerNotes = {
   short: '语音太短，未编号',
@@ -83,6 +85,7 @@ export function StudioSetup({ close, enter }) {
     new URLSearchParams(location.search).has('engine') ? engineMode(location.search) === 'on' : null)
   const [reviewStructure, setReviewStructure] = useState(true)
   const [reviewRelations, setReviewRelations] = useState(true)
+  const [animationOn, toggleAnimation] = useState(false)
   const [trial, trialState] = useState('')
   const sampleRequest = useRef()
   useEffect(() => () => sampleRequest.current?.abort(), [])
@@ -105,6 +108,7 @@ export function StudioSetup({ close, enter }) {
           outline: [],
           records: [],
           review: true,
+          animation: animationOn,
           sample,
         })
     } catch {
@@ -159,6 +163,7 @@ export function StudioSetup({ close, enter }) {
       records: [],
       review: !!keys.whisper && speech !== 'local',
       ...liveOptions(writer, explore, reviewStructure, reviewRelations),
+      animation: animationOn,
       recordNow,
     })
   }
@@ -287,6 +292,10 @@ export function StudioSetup({ close, enter }) {
               <small className="setup-reviews">已启用云端复核，另计费。可在模型设置中调整。</small>
             )}
             <label className="save-toggle">
+              <input type="checkbox" checked={animationOn} onChange={(e) => toggleAnimation(e.target.checked)} />
+              根据发言生成 2D 动效（本地素材与图表，无需额外 API 费用）
+            </label>
+            <label className="save-toggle">
               <input type="checkbox" checked={saving} onChange={(e) => remember(e.target.checked)} />
               {isDesktop ? '在这台 Mac 上' : '在此浏览器'}自动保存画布、原文、讲者备注和投稿
             </label>
@@ -409,7 +418,18 @@ export function StudioSetup({ close, enter }) {
   )
 }
 
-function microphone(service, hints, report, finish, meter, review, clauses, captions, contextPayload) {
+function microphone(
+  service,
+  hints,
+  report,
+  finish,
+  meter,
+  review,
+  clauses,
+  captions,
+  contextPayload,
+  animation = false,
+) {
   let context,
     stream,
     link,
@@ -469,6 +489,7 @@ function microphone(service, hints, report, finish, meter, review, clauses, capt
         hints,
         review,
         clauses,
+        animation,
         finish: close,
         report(item) {
           if (item.final && contextPayload) link?.updateContext(contextPayload())
@@ -533,8 +554,8 @@ function microphone(service, hints, report, finish, meter, review, clauses, capt
 }
 
 // Only public finalized turns and the current outline may inform ASR decoding.
-function contextPayload(s, hints = '') {
-  if (!s) return { hints, recent: [], outline: [] }
+function contextPayload(s, hints = '', theme = '') {
+  if (!s) return { hints, recent: [], outline: [], theme }
   const recent = (s.records || [])
     .filter(
       (r) =>
@@ -553,7 +574,7 @@ function contextPayload(s, hints = '') {
     label: String(b.label || '').slice(0, 14),
     points: (Array.isArray(b.points) ? b.points : []).slice(0, 2).map((p) => String(p || '').slice(0, 40)),
   }))
-  return { hints: String(hints || '').slice(0, 600), recent, outline }
+  return { hints: String(hints || '').slice(0, 600), recent, outline, theme }
 }
 
 export function useStudio({
@@ -593,6 +614,52 @@ export function useStudio({
     [picture, pick] = useState(false)
   const [correction, correct] = useState(null),
     [prior, setPrior] = useState(null)
+  const [animationEvent, setAnimationEvent] = useState(null)
+  const animationHold = useRef()
+  // Every finalized sentence's beat is stored here as one segment of the
+  // whole piece, in order. Display is transient; this library is the source
+  // of truth for the joined animation played after speech and map settle.
+  const animationSegments = useRef([])
+  const [animationCount, setAnimationCount] = useState(0)
+  const [replay, setReplay] = useState(null)
+  const replayRef = useRef(null)
+  const replayStarted = useRef(false)
+  const hadSession = useRef(false)
+  const updateReplay = React.useCallback((value) => {
+    setReplay((prev) => {
+      const next = typeof value === 'function' ? value(prev) : value
+      replayRef.current = next
+      return next
+    })
+  }, [])
+  const saveAnimationSegment = React.useCallback((beat) => {
+    if (!beat?.animation || beat.animation.phase === 'waiting') return false
+    if (!(beat.animation.asset || beat.animation.duel)) return false
+    const duplicate = animationSegments.current.some((b) =>
+      beat.id != null ? b.id === beat.id : b.text && b.text === beat.text,
+    )
+    if (duplicate) return false
+    animationSegments.current.push(beat)
+    setAnimationCount(animationSegments.current.length)
+    // Segments arriving after the closing replay starts are still appended to
+    // the joined list without interrupting the current playback position.
+    updateReplay((r) => (r ? { ...r, list: animationSegments.current.slice() } : r))
+    return true
+  }, [updateReplay])
+  const closeAnimation = React.useCallback(() => {
+    clearTimeout(animationHold.current)
+    updateReplay(null)
+    setAnimationEvent(null)
+  }, [updateReplay])
+  const startReplay = React.useCallback((manual = false) => {
+    // Join the saved per-sentence segments into one continuous piece.
+    const list = animationSegments.current.slice()
+    if (!list.length) return
+    if (!manual) replayStarted.current = true
+    const first = { index: 0, list, playing: true, done: false, at: Date.now(), beatMs: 3300 }
+    updateReplay(first)
+    setAnimationEvent(list[0])
+  }, [updateReplay])
   const current = useRef(null),
     capture = useRef(null),
     queue = useRef([]),
@@ -786,6 +853,16 @@ export function useStudio({
   }, [!!session, saved, !!state, thinking, untouched, hasDesk])
   function enter({ sample, audioFile, recordNow, startExploring, desk: restored, ...data }) {
     captionInput?.clear()
+    animationSegments.current = []
+    setAnimationCount(0)
+    replayStarted.current = false
+    // Entering a session already counts as "had session". Waiting for
+    // toggle()'s `if (!state)` branch loses the replay when the previous
+    // status has not cleared yet (common when switching from live to import).
+    hadSession.current = true
+    updateReplay(null)
+    replayRef.current = null
+    setAnimationEvent(null)
     if (typeof startExploring === 'boolean') liveCanvas.current = startExploring
     clearProofs()
     sound.stop()
@@ -1035,7 +1112,7 @@ export function useStudio({
       }
     } finally {
       if (current.current) update({ pendingBatches: [...queue.current] })
-      capture.current?.updateContext?.(contextPayload(current.current, current.current?.hints))
+      capture.current?.updateContext?.(contextPayload(current.current, current.current?.hints, visuals.theme))
       doing.current = false
       wait(false)
     }
@@ -1155,6 +1232,15 @@ export function useStudio({
     openPanel(true)
   }
   function toggle(file = null, source = session, trial = false) {
+    clearTimeout(animationHold.current)
+    setAnimationEvent(null)
+    updateReplay(null)
+    if (!state) {
+      animationSegments.current = []
+      setAnimationCount(0)
+      replayStarted.current = false
+      hadSession.current = true
+    }
     if (state) {
       status('收尾中')
       capture.current?.stop()
@@ -1174,6 +1260,21 @@ export function useStudio({
     let prepared
     status(file ? '读取中' : '连接中')
     const run = (item) => {
+      if (item.animation) {
+        if (artBlocked) return
+        const beat = {
+          animation: item.animation,
+          id: item.id,
+          at: item.at,
+          text: item.text || '',
+        }
+        // Save first, display second: late frames can no longer be dropped by
+        // the closing replay, they simply join the saved animation library.
+        const saved = saveAnimationSegment(beat)
+        if (replayRef.current || replayStarted.current) return
+        if (saved || beat.animation.phase === 'waiting') setAnimationEvent(beat)
+        return
+      }
       if (item.phrase) {
         const event = item.phrase
         shadow.current?.phrase(event)
@@ -1267,6 +1368,10 @@ export function useStudio({
     const done = (msg) => {
       captions?.clear()
       setQuick(null)
+      // After speech ends the mind map may still be generating for a while:
+      // leave the last animation docked in blank space until the user closes
+      // it or starts a new session, instead of fading out after 3.2s.
+      clearTimeout(animationHold.current)
       if (current.current) {
         // Keep incomplete hypotheses private. They never enter records, the
         // summarizer, or the projector as if the speaker had said them.
@@ -1302,16 +1407,86 @@ export function useStudio({
     }
     const args = [source.speech, source.hints, run, done]
     capture.current = file
-      ? transcribeFile(file, ...args, { trial, review: source.review })
+      ? transcribeFile(file, ...args, { trial, review: source.review, animation: !!source.animation })
       : microphone(
           ...args,
           meter,
           source.review,
           ['on', 'preview'].includes(activeEngine.current),
           captions,
-          () => contextPayload(current.current, source.hints),
+          () => contextPayload(current.current, source.hints, visuals.theme),
+          !!source.animation,
         )
   }
+  // Once speech (including its animation queue) ends and the mind map settles,
+  // join every saved per-sentence segment and play the whole piece from the
+  // first scene, then pause on the last one with a seekable progress bar.
+  useEffect(() => {
+    if (!hadSession.current || state || thinking || replayStarted.current || !animationCount || capture.current)
+      return
+    const t = setTimeout(() => {
+      if (
+        hadSession.current &&
+        !state &&
+        !thinking &&
+        !replayStarted.current &&
+        !capture.current &&
+        animationSegments.current.length
+      )
+        startReplay()
+    }, 1200)
+    return () => clearTimeout(t)
+  }, [state, thinking, animationCount, session?.outline, startReplay])
+
+  const replayBeatMs = React.useCallback(
+    (beat) => Math.max(2600, Math.min(5200, Math.round((beat?.animation?.duration || 2.6) * 1000 + 700))),
+    [],
+  )
+
+  useEffect(() => {
+    if (!replay?.playing || replay.done || !replay.list?.length) return
+    const beat = replay.list[replay.index]
+    const ms = replayBeatMs(beat)
+    const t = setTimeout(() => {
+      const next = replay.index + 1
+      if (next >= replay.list.length) {
+        updateReplay((r) => (r ? { ...r, playing: false, done: true } : r))
+      } else {
+        setAnimationEvent(replay.list[next])
+        updateReplay((r) =>
+          r ? { ...r, index: next, at: Date.now(), beatMs: replayBeatMs(replay.list[next]) } : r,
+        )
+      }
+    }, ms)
+    return () => clearTimeout(t)
+  }, [replay, replayBeatMs, updateReplay])
+
+  const replayControls = replay?.list?.length
+    ? {
+        ...replay,
+        beatMs: replay.beatMs || replayBeatMs(replay.list[replay.index]),
+        seek: (index) => {
+          const i = Math.max(0, Math.min(replay.list.length - 1, index))
+          setAnimationEvent(replay.list[i])
+          updateReplay((r) =>
+            r
+              ? { ...r, index: i, playing: true, done: false, at: Date.now(), beatMs: replayBeatMs(replay.list[i]) }
+              : r,
+          )
+        },
+        toggle: () => {
+          if (replay.done) {
+            setAnimationEvent(replay.list[0])
+            updateReplay((r) =>
+              r
+                ? { ...r, index: 0, playing: true, done: false, at: Date.now(), beatMs: replayBeatMs(replay.list[0]) }
+                : r,
+            )
+          } else updateReplay((r) => (r ? { ...r, playing: !r.playing, at: Date.now() } : r))
+        },
+      }
+    : null
+
   const previewBlocked = !!(correction || edit || draft)
   const blocked = !!state || thinking
   const recordDisabled = state === '收尾中' || edit || (!state && (thinking || !!correction || !!error))
@@ -2101,6 +2276,17 @@ export function useStudio({
                   : '补充发言'}
         </button>
       )}
+      {animationCount > 0 && (
+        <button
+          className="action animation-replay-button"
+          aria-label="查看动画"
+          title="从头查看动画回放"
+          onClick={() => startReplay(true)}
+        >
+          <Play size={16} />
+          <span>查看动画</span>
+        </button>
+      )}
       <button
         className="action ca-save-button"
         aria-label="存档当前画布"
@@ -2236,6 +2422,13 @@ export function useStudio({
     illustration: (
       <>
         {illustration}
+        <AnimationOverlay
+          event={animationEvent}
+          onClose={closeAnimation}
+          theme={visuals?.theme}
+          replay={replayControls}
+          saved={animationCount}
+        />
         {guide.dialog}
         {session && archive && (
           <SaveDialog

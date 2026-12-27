@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { group2 } from '../src/modelGroup.js'
-import { presets, dataFlow, localStatus, setupGuide } from '../server/setupGuide.js'
+import { presets, dataFlow, localStatus, setupGuide, animationStatus } from '../server/setupGuide.js'
 import { pricingTable } from '../server/usage.js'
 
 const ready = {
@@ -78,10 +78,45 @@ test('Whisper 就绪时标记已就绪并保留普通听写不受分人影响', 
   assert.ok(local.speakers.impact.includes('不影响普通本机听写'))
 })
 
-test('setupGuide 汇总四块与场景词表，且不含任何密钥或提示词', () => {
+test('setupGuide 汇总各块、场景词表与动效状态，且不含任何密钥或提示词', () => {
   const guide = setupGuide(ready)
-  assert.deepEqual(Object.keys(guide).sort(), ['dataFlow', 'local', 'presets', 'pricing', 'termPresets'])
+  assert.deepEqual(Object.keys(guide).sort(), [
+    'animation',
+    'dataFlow',
+    'local',
+    'presets',
+    'pricing',
+    'termPresets',
+  ])
   assert.ok(guide.termPresets.some((p) => p.id === 'finance' && p.terms.includes('废止')))
+  assert.equal(guide.animation.enabled, false)
   const text = JSON.stringify(guide)
   assert.ok(!/api[_-]?key|secret|apikey|password/i.test(text))
+})
+
+test('动效状态默认关闭，开启时给出规划模型与公开上下文口径', () => {
+  const off = animationStatus(ready)
+  assert.equal(off.enabled, false)
+  assert.equal(off.label, '未开启')
+  assert.ok(off.howToEnable.includes('ZHIYU_ANIMATION=1'))
+  assert.ok(off.impact.includes('公开定稿'))
+  assert.ok(!off.impact.includes('私有'))
+
+  const on = animationStatus({ ...ready, animation: true })
+  assert.equal(on.enabled, true)
+  assert.equal(on.model, 'deepseek-flash')
+  assert.ok(on.scenes.includes('trend'))
+  assert.ok(on.assetSources.some((s) => s.includes('程序化图表')))
+
+  const bare = animationStatus({ animation: true, gemini: true, openai: true })
+  assert.equal(bare.model, 'gemini')
+  assert.equal(bare.label, '已开启（本地规则 + 可选模型）')
+  assert.equal(animationStatus({ animation: true }).model, null)
+})
+
+test('费用口径说明动效规划沿用既有模型单价且限流', () => {
+  const price = pricingTable()
+  assert.match(price.animationNote, /默认关闭/)
+  assert.match(price.animationNote, /不另计费/)
+  assert.match(price.animationNote, /3 秒/)
 })

@@ -1,0 +1,396 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  createDirector,
+  chooseTransition,
+  extractCue,
+  extractComparison,
+  extractImagery,
+  emphasisOf,
+  gestureOf,
+  mergeCast,
+  modeOf,
+  pointerFocus,
+  shouldWait,
+  WAIT_AFTER_MS,
+} from '../server/animationDirector.js'
+import { rulePlan } from '../server/animation.js'
+
+const chart = {
+  animation: {
+    scene: 'trend',
+    motion: 'rise',
+    subjects: ['CPI', '9.3%'],
+    emphasis: '9.3%',
+    duration: 2.6,
+    asset: { kind: 'chart', type: 'trend', label: '9.3%', values: ['9.3%'], motion: 'rise' },
+  },
+}
+const story = (caption) => ({
+  animation: {
+    scene: 'concept',
+    motion: 'connect',
+    subjects: ['赞同'],
+    emphasis: '赞同',
+    duration: 2.2,
+    asset: { kind: 'frames', src: ['/art/ink-agree0.webp'], caption },
+  },
+})
+
+test('extractImagery keeps only literal tokens from the finalized sentence', () => {
+  const imagery = extractImagery('CPI同比上涨9.3%，营收增长12.8%', chart.animation)
+  assert.ok(imagery.some((i) => i.label === '9.3%' && i.kind === 'value'))
+  assert.ok(imagery.some((i) => i.label === '12.8%' && i.kind === 'value'))
+  assert.ok(imagery.some((i) => i.label === 'CPI' && i.kind === 'entity'))
+  for (const item of imagery) assert.ok('CPI同比上涨9.3%，营收增长12.8%'.includes(item.label))
+  assert.equal(extractImagery('这个方案大家都很赞同', story('赞同').animation).length > 0, true)
+})
+
+test('director creates the stage on sentence one and evolves it on every later sentence', async () => {
+  const texts = ['CPI同比上涨9.3%', '本季度营收增长12.8%', 'A公司增长12.8%，B公司增长4.2%']
+  const director = createDirector({
+    plan: async (_env, text) =>
+      text === texts[2]
+        ? {
+            animation: {
+              ...chart.animation,
+              scene: 'comparison',
+              motion: 'balance',
+              asset: { kind: 'chart', type: 'comparison', label: '12.8%', values: ['12.8%', '4.2%'] },
+            },
+          }
+        : chart,
+  })
+  const beats = []
+  for (const text of texts) beats.push(await director.next({}, text))
+
+  assert.equal(beats[0].animation.phase, 'birth')
+  assert.equal(beats[0].animation.beat, 1)
+  assert.equal(beats[0].animation.transition, 'emerge')
+  assert.equal(beats[0].animation.thread.stage, 'chart')
+  assert.equal(beats[0].animation.thread.motif, 'CPI')
+
+  assert.equal(beats[1].animation.phase, 'evolve')
+  assert.equal(beats[1].animation.beat, 2)
+  assert.equal(beats[1].animation.thread.stage, 'chart')
+  assert.equal(beats[1].animation.thread.motif, 'CPI', 'later beats keep the opening motif')
+  assert.equal(beats[1].animation.transition, 'morph')
+  assert.ok(beats[1].animation.thread.cast.some((i) => i.label === 'CPI'))
+  assert.ok(beats[1].animation.thread.cast.some((i) => i.label === '12.8%'))
+  assert.equal(beats[1].animation.thread.history.length, 2)
+  assert.equal(beats[1].animation.thread.history[0].emphasis, '9.3%')
+  assert.equal(beats[2].animation.transition, 'split')
+})
+
+test('context carries prior values forward and chooses smooth transitions', async () => {
+  const director = createDirector({
+    plan: async (_env, text) => (text.includes('赞同') ? story('赞同') : chart),
+  })
+  const first = await director.next({}, 'CPI同比上涨9.3%')
+  const second = await director.next({}, '这个方案大家都很赞同')
+  assert.equal(second.animation.phase, 'evolve')
+  assert.equal(second.animation.thread.stage, 'chart', 'stage stays anchored to the opening scene')
+  assert.equal(second.animation.transition, 'data-to-reaction')
+  assert.ok(second.animation.thread.cast.some((i) => i.label === '9.3%'))
+  assert.ok(second.animation.thread.cast.some((i) => i.label === '赞同'))
+  assert.equal(second.animation.thread.history[0].values[0], '9.3%')
+
+  assert.equal(chooseTransition({ scene: 'trend' }, { scene: 'trend' }, ['9.3%']), 'morph')
+  assert.equal(chooseTransition({ scene: 'trend' }, { scene: 'trend' }, []), 'settle')
+  assert.equal(chooseTransition({ scene: 'trend' }, { scene: 'flow' }, []), 'pan')
+  assert.equal(chooseTransition({ scene: 'concept' }, { scene: 'comparison' }, []), 'split')
+})
+
+test('waiting frames hold the thread, fire once per pause and reset on the next beat', async () => {
+  const director = createDirector({ plan: async () => chart })
+  assert.equal(director.waiting(), null, 'no waiting frame before the first beat')
+  await director.next({}, 'CPI同比上涨9.3%')
+  assert.ok(WAIT_AFTER_MS >= 4000, 'each beat lingers before the idle playlist takes over')
+  assert.equal(shouldWait(10000, 10000 - WAIT_AFTER_MS, false), true)
+  assert.equal(shouldWait(10000, 10000 - WAIT_AFTER_MS + 1, false), false)
+  assert.equal(shouldWait(10000, 10000 - WAIT_AFTER_MS, true), false)
+  const wait = director.waiting()
+  assert.equal(wait.animation.phase, 'waiting')
+  assert.equal(wait.animation.transition, 'breathe')
+  assert.equal(wait.animation.thread.beat, 1)
+  assert.equal(director.waiting(), null, 'only one waiting frame per pause')
+  const next = await director.next({}, '营收增长12.8%')
+  assert.equal(next.animation.phase, 'evolve')
+  assert.equal(director.waitingSent, false)
+})
+
+test('cast merges recurring imagery without duplicating labels and stays bounded', () => {
+  const first = mergeCast([], extractImagery('CPI同比上涨9.3%'), 1)
+  const second = mergeCast(first, extractImagery('CPI同比上涨12.8%'), 2)
+  assert.equal(second.filter((i) => i.label === 'CPI').length, 1)
+  assert.equal(second.find((i) => i.label === 'CPI').lastBeat, 2)
+  assert.ok(second.some((i) => i.label === '12.8%'))
+  for (let beat = 3; beat <= 12; beat++)
+    first.push({ label: 'x' + beat, kind: 'entity', firstBeat: beat, lastBeat: beat })
+  const bounded = mergeCast(first, [], 12)
+  assert.ok(bounded.length <= 8)
+})
+
+test('action words are lifted verbatim and downgraded under negation or condition', () => {
+  assert.deepEqual(extractCue('CPI同比上涨9.3%。'), { verb: '上涨', kind: 'rise' })
+  assert.deepEqual(extractCue('本季度营收增长12.8%，达到历史新高。'), { verb: '历史新高', kind: 'record' })
+  assert.deepEqual(extractCue('如果存款利率上升，可能带来资金回流。'), { verb: '资金回流', kind: 'flow' })
+  assert.deepEqual(extractCue('这个方案大家都很赞同，我觉得非常棒。'), { verb: '赞同', kind: 'approve' })
+  const soft = extractCue('CPI 不上涨')
+  assert.equal(soft.verb, '上涨')
+  assert.equal(soft.kind, 'connect', 'a negated trend must not animate as a confident rise')
+  assert.equal(extractCue('我们讨论了方案'), null)
+})
+
+test('two-sided comparisons extract literal subjects and values', () => {
+  const pair = extractComparison('A公司增长12.8%,B公司增长4.2%。')
+  assert.deepEqual(pair, {
+    left: { label: 'A公司', value: '12.8%' },
+    right: { label: 'B公司', value: '4.2%' },
+  })
+  assert.equal(extractComparison('CPI同比上涨9.3%'), null)
+})
+
+test('data to character reaction gets a zoom-blur transition and a gesture', async () => {
+  const director = createDirector({
+    plan: async (_env, text) =>
+      text.includes('赞同')
+        ? {
+            animation: {
+              scene: 'concept',
+              motion: 'connect',
+              subjects: ['赞同'],
+              emphasis: '赞同',
+              duration: 2.2,
+              asset: {
+                kind: 'frames',
+                src: ['/art/ink-agree0.webp', '/art/ink-agree1.webp', '/art/ink-agree2.webp'],
+                caption: '赞同',
+              },
+            },
+          }
+        : chart,
+  })
+  const first = await director.next({}, 'CPI同比上涨9.3%')
+  const second = await director.next({}, '这个方案大家都很赞同，我觉得非常棒。')
+  assert.equal(first.animation.mode, 'data')
+  assert.equal(second.animation.mode, 'reaction')
+  assert.equal(second.animation.transition, 'data-to-reaction')
+  assert.equal(second.animation.gesture, 'thumbs-up')
+  assert.equal(chooseTransition({ scene: 'trend', mode: 'data' }, { scene: 'concept' }, [], 'reaction'), 'data-to-reaction')
+  assert.equal(chooseTransition({ scene: 'concept', mode: 'reaction' }, chart.animation, [], 'data'), 'reaction-to-data')
+  assert.equal(gestureOf('大家都很赞同', extractCue('大家都很赞同')), 'nod')
+  assert.equal(modeOf(chart.animation, extractCue('CPI同比上涨9.3%')), 'data')
+})
+
+test('line-art cast replaces retired ink characters and fills blank corners on data beats', async () => {
+  const director = createDirector({ plan: async () => chart })
+  const first = await director.next({}, 'CPI同比上涨9.3%')
+  assert.equal(first.animation.mode, 'data')
+  assert.equal(first.animation.asset.kind, 'chart')
+  assert.equal(first.animation.companion.id, 'explain')
+  assert.equal(first.animation.companion.pointer, 'blackboard')
+  assert.equal(first.animation.lineart, null)
+
+  const second = await director.next({}, '这个方案大家都很赞同，我觉得非常棒。')
+  assert.equal(second.animation.mode, 'reaction')
+  assert.equal(second.animation.transition, 'data-to-reaction')
+  assert.equal(second.animation.lineart.id, 'nod')
+  assert.equal(second.animation.asset.src, '/art/lineart/nod.gif')
+  assert.equal(second.animation.companion, undefined)
+
+  const third = await director.next({}, 'A公司增长12.8%')
+  assert.equal(third.animation.mode, 'data')
+  assert.equal(third.animation.companion, undefined, 'Soyjak pointer replaces the corner companion')
+  assert.equal(third.animation.pointer.id, 'soyjak-pointer')
+
+  const fourth = await director.next({}, '解释一下这个流程')
+  assert.equal(fourth.animation.lineart.id, 'explain')
+  assert.equal(fourth.animation.lineart.pointer, 'blackboard')
+})
+
+test('waiting and silent standby hand the browser a four-clip idle playlist', async () => {
+  const director = createDirector({ plan: async () => chart })
+  const standby = director.standby()
+  assert.equal(standby.animation.phase, 'waiting')
+  assert.equal(standby.animation.beat, 0)
+  assert.deepEqual(
+    standby.animation.idlePlaylist.map((i) => i.id),
+    ['morshu', 'skeleton-shield', 'skeleton-dance', 'debate'],
+  )
+  assert.equal(director.standby(), null, 'standby fires once per silent stretch')
+
+  await director.next({}, 'CPI同比上涨9.3%')
+  assert.equal(director.standby(), null, 'standby stops once the first beat arrives')
+  const idle1 = director.waiting()
+  assert.equal(idle1.animation.idle.id, 'skeleton-shield')
+  assert.equal(idle1.animation.idlePlaylist.length, 4)
+  await director.next({}, '营收增长12.8%')
+  const idle2 = director.waiting()
+  assert.equal(idle2.animation.idle.id, 'skeleton-dance')
+  await director.next({}, 'A公司增长12.8%，B公司增长4.2%')
+  const idle3 = director.waiting()
+  assert.equal(idle3.animation.idle.id, 'debate')
+})
+
+test('Soyjak pointer highlights literal key words on data beats, not reactions or blackboard beats', async () => {
+  assert.deepEqual(pointerFocus('CPI同比上涨9.3%', chart.animation, { verb: '上涨', kind: 'rise' }), {
+    verb: '上涨',
+    value: '9.3%',
+  })
+  assert.equal(pointerFocus('CPI同比上涨9.3%', { emphasis: '编造的数字' }, null), null)
+
+  const director = createDirector({
+    plan: async (_env, text) =>
+      text.includes('12.8%')
+        ? { animation: { ...chart.animation, emphasis: '12.8%' } }
+        : chart,
+  })
+  const first = await director.next({}, 'CPI同比上涨9.3%')
+  assert.equal(first.animation.pointer, undefined, 'beat 1 keeps the explainer blackboard arrow')
+  const second = await director.next({}, '这个方案大家都很赞同，我觉得非常棒。')
+  assert.equal(second.animation.pointer, undefined, 'character reactions do not get a foreground pointer')
+  const third = await director.next({}, 'A公司增长12.8%')
+  assert.equal(third.animation.pointer.id, 'soyjak-pointer')
+  assert.deepEqual(third.animation.pointer.focus, { verb: '增长', value: '12.8%' })
+})
+
+test('importance tiers limit Soyjak and bring in the rest of the cast', async () => {
+  assert.equal(emphasisOf('天哪，太震惊了'), 'peak')
+  assert.equal(emphasisOf('A公司增长12.8%'), 'highlight')
+  assert.equal(emphasisOf('我们讨论了方案'), 'normal')
+  assert.equal(emphasisOf('如果CPI上涨9.3%，可能带来资金回流'), 'normal')
+
+  const director = createDirector({ plan: async () => chart })
+  const lines = [
+    'CPI同比上涨9.3%',
+    'A公司增长12.8%',
+    '营收增长4.5%',
+    '利润率上升2.1%',
+    '天哪，市场彻底震惊了',
+    '这真令人大吃一惊',
+    '这个观点我很不同意',
+  ]
+  const beats = []
+  for (const text of lines) beats.push((await director.next({}, text)).animation)
+  assert.equal(beats[0].companion.id, 'explain', 'beat 1 keeps the blackboard arrow')
+  assert.equal(beats[0].pointer, undefined)
+  assert.equal(beats[1].pointer.id, 'soyjak-pointer', 'highlight beat earns the pointer')
+  assert.equal(beats[2].pointer, undefined, 'Soyjak is throttled on consecutive beats')
+  assert.equal(beats[2].companion.id, 'brow')
+  assert.equal(beats[3].pointer, undefined)
+  assert.equal(beats[3].companion.id, 'question')
+  assert.equal(beats[4].emphasis, 'peak')
+  assert.equal(beats[4].lineart.id, 'oh-my-gosh-hand', 'strongest Tier-1 art takes the first shock')
+  assert.equal(beats[5].lineart.id, 'oh-my-gosh', 'the line-art loop takes the next shock')
+  assert.equal(beats[6].lineart.id, 'debate', 'literal reaction still gets its own clip')
+  assert.equal(beats.filter((b) => b.pointer).length, 1, 'Soyjak is not stamped on every beat')
+})
+
+test('director never bypasses the safety guardrails on private or denied sentences', async () => {
+  const director = createDirector({
+    plan: async (_env, text, ctx, opts) => rulePlan(text, ctx, opts),
+  })
+  const blocked = await director.next({}, '保密，CPI同比上涨9.3%，不要上屏')
+  assert.equal(blocked, null)
+  assert.equal(director.beat, 0)
+  const denied = await director.next({}, '撤回上一句')
+  assert.equal(denied, null)
+  const ok = await director.next({}, 'CPI同比上涨9.3%')
+  assert.equal(ok.animation.phase, 'birth')
+})
+
+test('comparisons use the themed duel backdrop with literal names, random advantages and verdict victory', async () => {
+  const plan = async () => chart
+  const director = createDirector({ plan, rng: () => 0.1 })
+  const first = await director.next({}, '今天主要介绍方案A，并和方案B做对比')
+  assert.equal(first.animation.duel.primary, '方案A')
+  assert.deepEqual(first.animation.duel.others, ['方案B'])
+  assert.equal(first.animation.duel.kind, 'standoff')
+  assert.equal(first.animation.duel.backdrop.id, 'standoff')
+  assert.equal(first.animation.transition, 'emerge')
+  assert.equal(first.animation.companion, undefined)
+  assert.equal(first.animation.pointer, undefined)
+
+  const adv = await director.next({}, '方案A的优点是成本低')
+  assert.equal(adv.animation.duel.kind, 'advantage')
+  assert.equal(adv.animation.duel.side, 'primary')
+  assert.equal(adv.animation.duel.note, '成本低')
+  assert.ok(['primary-advantage-1', 'primary-advantage-2', 'primary-advantage-3'].includes(adv.animation.duel.backdrop.id))
+  assert.equal(adv.animation.transition, 'morph')
+
+  const flaw = await director.next({}, '方案B的缺点是维护贵')
+  assert.equal(flaw.animation.duel.kind, 'flaw')
+  assert.equal(flaw.animation.duel.side, 'other')
+  assert.equal(flaw.animation.duel.note, '维护贵')
+  assert.equal(flaw.animation.duel.backdrop.id, 'other-flaw')
+
+  const verdict = await director.next({}, '综合来看方案A更好')
+  assert.equal(verdict.animation.duel.kind, 'victory')
+  assert.equal(verdict.animation.duel.winner, 'primary')
+  assert.equal(verdict.animation.duel.backdrop.id, 'primary-victory')
+  assert.equal(verdict.animation.duel.note, '综合来看方案A更好')
+  const compared = await director.next({}, '方案A比方案B更好')
+  assert.equal(compared.animation.duel.winner, 'primary', '"A比B更好" credits A, not B')
+  assert.equal(compared.animation.duel.backdrop.id, 'primary-victory')
+})
+
+test('advantage shots rotate randomly through that side three options without repeating back-to-back', async () => {
+  const values = [0.1, 0.5, 0.9, 0.1]
+  let i = 0
+  const director = createDirector({ plan: async () => chart, rng: () => values[i++ % values.length] })
+  await director.next({}, '方案A和方案B对比')
+  const shots = []
+  for (let n = 0; n < 4; n++) {
+    const beat = await director.next({}, '方案A的优点是响应快')
+    shots.push(beat.animation.duel.backdrop.id)
+  }
+  assert.equal(new Set(shots).size, 3, 'all three advantage shots are used')
+  for (let n = 1; n < shots.length; n++) assert.notEqual(shots[n], shots[n - 1])
+})
+
+test('multi-party comparison keeps prior context and groups all non-primary sides as 另一方', async () => {
+  const director = createDirector({ plan: async () => chart })
+  const first = await director.next({}, '方案A和方案B、方案C对比')
+  assert.equal(first.animation.duel.primary, '方案A')
+  assert.ok(first.animation.duel.others.includes('方案B'))
+  assert.ok(first.animation.duel.others.includes('方案C'))
+  const later = await director.next({}, '方案B的缺点是成本高')
+  assert.equal(later.animation.duel.primary, '方案A')
+  assert.equal(later.animation.duel.side, 'other')
+  assert.equal(later.animation.duel.backdrop.id, 'other-flaw')
+})
+
+test('duel backdrop respects decoration guardrails on denied or conditional sentences', async () => {
+  const director = createDirector({ plan: async () => chart })
+  await director.next({}, '方案A和方案B对比')
+  const denied = await director.next({}, '方案A不是比方案B更好')
+  assert.equal(denied.animation.duel, undefined)
+  const conditional = await director.next({}, '如果方案A改进，可能比方案B更好')
+  assert.equal(conditional.animation.duel, undefined)
+})
+
+test('director fills planner failures or nulls with literal fallback segments', async () => {
+  const director = createDirector({
+    plan: async () => { throw Error('planner unavailable') },
+    allowFallback: true,
+  })
+  const lines = [
+    '当人工智能最能画画、写作，人类的创造力还独特吗？今天我们从一幅画聊起。',
+    '看起来像是多了一位助手。他真的让你画得更快了吗？',
+    '这段内容保密，不要上屏',
+    '最后我们做个总结：工具的进步不会取代人的判断。',
+  ]
+  const beats = []
+  for (const line of lines) {
+    const out = await director.next({}, line)
+    if (out) beats.push(out.animation)
+  }
+  assert.equal(beats.length, 3)
+  assert.deepEqual(beats.map((b) => b.beat), [1, 2, 3])
+  for (const b of beats) {
+    assert.equal(b.scene, 'concept')
+    assert.equal(b.motion, 'connect')
+    assert.ok(b.asset)
+  }
+})

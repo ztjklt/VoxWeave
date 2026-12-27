@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, normalize } from 'node:path'
 import { serveDesktop } from '../desktop/service.js'
 import { menus, shortcut } from '../desktop/menu.js'
 import { makeMeter } from '../server/usage.js'
@@ -22,7 +22,14 @@ test('Desktop serves only built files to the private session, with range request
   const home = await fetch(api.url, { headers })
   assert.equal(await home.text(), '织语')
   assert.match(home.headers.get('content-security-policy'), /frame-ancestors 'none'/)
-  for (const path of ['.env', 'server/credentials.js', 'assets/..%2F.env', 'art/../package.json']) {
+  for (const path of [
+    '.env',
+    'server/credentials.js',
+    'assets/..%2F.env',
+    'art/../package.json',
+    'art/lineart/../package.json',
+    'art/secret/file.gif',
+  ]) {
     assert.equal((await fetch(api.url + path, { headers })).status, 404)
   }
   const endpoint = api.url + 'api/forma/usage'
@@ -37,6 +44,23 @@ test('Desktop serves only built files to the private session, with range request
   assert.equal((await usage.json()).providers.deepseek.calls, 0)
   args.headers.origin = 'https://example.org'
   assert.equal((await fetch(endpoint, args)).status, 403)
+})
+test('Desktop serves curated line-art clips from art/lineart', async (t) => {
+  const local = await serveDesktop('public', { port: 0, test: true })
+  t.after(local.close)
+  const headers = { 'X-Zhiyu-Session': local.token }
+  const gif = await fetch(local.url + 'art/lineart/explain.gif', { headers })
+  assert.equal(gif.status, 200)
+  assert.equal(gif.headers.get('content-type'), 'image/gif')
+  assert.equal(Buffer.from(await gif.arrayBuffer()).subarray(0, 6).toString('ascii'), 'GIF89a')
+  const webp = await fetch(local.url + 'art/lineart/soyjak.webp', { headers })
+  assert.equal(webp.status, 200)
+  assert.equal(webp.headers.get('content-type'), 'image/webp')
+  const duel = await fetch(local.url + 'art/duel/standoff.png', { headers })
+  assert.equal(duel.status, 200)
+  assert.equal(duel.headers.get('content-type'), 'image/png')
+  assert.equal(Buffer.from(await duel.arrayBuffer()).subarray(1, 4).toString('ascii'), 'PNG')
+  assert.equal((await fetch(local.url + 'art/duel/../package.json', { headers })).status, 404)
 })
 test('Desktop audio accepts seeks, including from the start', async (t) => {
   const local = await serveDesktop('public', { port: 0, test: true })
@@ -72,4 +96,30 @@ test('Desktop menu dispatches all five focus targets, usage and projection comma
     commands.find((c) => c.accelerator === key).click()
   }
   assert.deepEqual(log, ['scene-0', 'scene-1', 'scene-2', 'scene-3', 'scene-4', 'usage', 'audience'])
+})
+test('Windows bundle includes every module on the desktop startup import chain', () => {
+  const script = readFileSync('scripts/build-win.mjs', 'utf8')
+  const names = (dir) => {
+    const block = new RegExp(`for \\(const name of \\[([\\s\\S]*?)\\]\\)\\s*include\\('${dir}/'`).exec(script)
+    assert.ok(block, `${dir} include list exists`)
+    return [...block[1].matchAll(/'([^']+)'/g)].map((m) => `${dir}/${m[1]}.js`)
+  }
+  const packed = new Set([
+    ...['main.js', 'menu.js', 'service.js', 'preload.cjs'].map((x) => 'desktop/' + x),
+    ...names('src'),
+    ...names('server'),
+  ])
+  const seen = new Set()
+  const visit = (file) => {
+    if (seen.has(file)) return
+    seen.add(file)
+    assert.ok(packed.has(file), `${file} must be included in the Windows bundle`)
+    const text = readFileSync(file, 'utf8')
+    for (const m of text.matchAll(/(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)) {
+      visit(normalize(join(dirname(file), m[1])).replace(/\\/g, '/'))
+    }
+  }
+  visit('desktop/main.js')
+  assert.ok(seen.has('server/speech.js'))
+  assert.ok(seen.has('server/asrContext.js'))
 })

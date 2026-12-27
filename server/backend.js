@@ -78,6 +78,7 @@ export async function createBackend(
       credentials,
       ...localSupport(),
       qwen: !!(await localWriter()),
+      animation: env.ZHIYU_ANIMATION === '1',
     }
     return { ...state, setup: setupGuide(state) }
   }

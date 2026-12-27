@@ -98,15 +98,19 @@ try {
   for (const name of ['main.js', 'menu.js', 'service.js', 'preload.cjs']) include('desktop/' + name)
   for (const name of [
     'ai', 'modelGroup', 'fieldWires', 'artDirection', 'model', 'visuals', 'visualSystem', 'terms',
+    'inkArt', 'art', 'animationSynonyms', 'memeArt', 'lineartArt', 'duelArt', 'artPlan', 'assetIcons', 'assetVectors',
+    'statementChecks', 'termPresets', 'topicFlow',
     'live', 'series', 'overview', 'speechRelations', 'meetingGraph', 'engine/proposals',
     'engine/evidence', 'engine/enrichment', 'engine/dictated', 'engine/clauseCoverage', 'engine/publicTerms',
+    'engine/brief',
   ])
     include('src/' + name + '.js')
   for (const name of [
     'archive', 'architecture', 'relationReview', 'backend', 'visualStrategy', 'credentials', 'funAsr',
+    'asrContext', 'disambiguate', 'railway',
     'fieldProposals', 'fieldDraft', 'shortClauses', 'mapRoom', 'mapProtocol', 'mapViewer', 'formulaReview',
     'enrichment', 'secondPass', 'illustration', 'listening', 'local', 'minutes', 'providers', 'remote',
-    'setupGuide', 'speech', 'usage', 'topicEvents',
+    'setupGuide', 'speech', 'usage', 'topicEvents', 'animation', 'animationDirector',
   ])
     include('server/' + name + '.js')
   for (const name of ['phone.html', 'mapViewer.html', 'contribute.html', 'local_asr.py'])

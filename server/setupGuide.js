@@ -95,6 +95,41 @@ export function localStatus(status = {}) {
   return { whisper, speakers, qwen }
 }
 
+// Declarative status for the opt-in 2D animation sidecar.
+export function animationStatus(status = {}) {
+  const enabled = status.animation === true
+  const model = status.deepseek
+    ? 'deepseek-flash'
+    : status.gemini
+      ? 'gemini'
+      : status.openai
+        ? 'openai'
+        : null
+  return {
+    enabled,
+    label: enabled ? '已开启（本地规则 + 可选模型）' : '未开启',
+    howToEnable:
+      '新建画布时勾选「根据发言生成 2D 动效」，或设置环境变量 ZHIYU_ANIMATION=1；按已定稿句子保序推进，首句生成舞台、后续逐句演绎，停顿有待机角色，失败静默降级。',
+    model,
+    scenes: ['metric', 'trend', 'comparison', 'flow', 'concept'],
+    assetSources: [
+      '简约线条风素材包（13 个本地文件，仅按主题与风格着色，不改线条）',
+      '程序化图表与概念图（零模型调用，动作词与双方对比动起来）',
+      '数据画面角落伴随角色与解说黑板箭头（指向当前内容或数据）',
+      '静听待机角色（骷髅盾兵 / 骷髅跳舞 / Morshu 轮换）',
+      '原创水墨网络梗素材包（20 项，已停用，不参与实时动画）',
+    ],
+    memePack: {
+      total: 20,
+      primary: 11,
+      limited: 5,
+      archive: 4,
+      note: '全部为本地原创水墨重绘，不抓取网络原图或真人肖像；已按用户要求从实时动画中停用，仅在显式传入 meme: true 时可用。',
+    },
+    impact: '默认用确定性规则从已定稿原文抽槽位，零模型调用、零费用；规则未命中且已配置云端模型时才异步调用，只使用公开定稿原文与公开上下文；关闭时不发动画，不影响转写。',
+  }
+}
+
 export function setupGuide(status = {}) {
   return {
     presets: presets(status),
@@ -102,5 +137,6 @@ export function setupGuide(status = {}) {
     pricing: pricingTable(),
     local: localStatus(status),
     termPresets: presetCatalog(),
+    animation: animationStatus(status),
   }
 }

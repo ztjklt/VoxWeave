@@ -76,6 +76,7 @@ export function Home({
   })
   const [structure, setStructure] = useState(true)
   const [relations, setRelations] = useState(true)
+  const [animationOn, setAnimation] = useState(true)
   const picker = useRef(null)
   const [offline, unavailable] = useState(false)
   const [drawer, library] = useState(() => {
@@ -172,6 +173,7 @@ export function Home({
         outline: [],
         records: [],
         review: !!status?.whisper && speech !== 'local',
+        animation: animationOn,
       }
       if (isText) Object.assign(data, await textCanvas({ title: titleValue, text, writer, sceneMode }))
       else if (importing) data.audioFile = file
@@ -436,6 +438,16 @@ export function Home({
                         </>
                       )}
                     </div>
+                  )}
+                  {!isText && (
+                    <label className="save-toggle home-animation">
+                      <input
+                        type="checkbox"
+                        checked={animationOn}
+                        onChange={(e) => setAnimation(e.target.checked)}
+                      />
+                      根据发言生成连贯 2D 动效（本地素材与图表，无需额外 API 费用）
+                    </label>
                   )}
                 </div>
                 <div className="loom-submit">

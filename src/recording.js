@@ -1,5 +1,12 @@
 // Local files stay on this computer. Send in windows and wait for the worker before adding more.
-export function transcribeFile(file, service, hints, report, finish, { review = false, trial = false } = {}) {
+export function transcribeFile(
+  file,
+  service,
+  hints,
+  report,
+  finish,
+  { review = false, trial = false, animation = false } = {},
+) {
   let pacing
   let closed = false,
     socket,
@@ -30,7 +37,10 @@ export function transcribeFile(file, service, hints, report, finish, { review = 
           '&review=' +
           (review ? '1' : '0'),
       )
-      socket.onopen = () => socket.send(hints || ' ')
+      socket.onopen = () => {
+        socket.send(hints || ' ')
+        if (animation) socket.send('animation:1')
+      }
       socket.onclose = () => close('本机听写已中断')
       socket.onerror = () => close('无法连接本机服务')
       let pos = 0
@@ -109,6 +119,7 @@ export function microphoneLink({
         (review ? '1' : '0') + (clauses && review && service === 'aliyun' ? '&clauses=1' : ''),
     ),
   delays = [350, 1000, 2500],
+  animation = false,
 }) {
   const local = service === 'whisper' || service === 'whisper-speakers'
   let socket, timer, drainTimer, overload
@@ -167,7 +178,9 @@ export function microphoneLink({
     pacing = false
     timer = setTimeout(() => lost(ws), 20000)
     ws.onopen = () => {
-      if (!closed && ws === socket) ws.send(hints || ' ')
+      if (closed || ws !== socket) return
+      ws.send(hints || ' ')
+      if (animation) ws.send('animation:1')
     }
     ws.onerror = ws.onclose = () => lost(ws)
     ws.onmessage = ({ data }) => {

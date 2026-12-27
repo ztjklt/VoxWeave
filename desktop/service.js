@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
-import { join, extname } from 'node:path'
+import { join, extname, resolve, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { createBackend } from '../server/backend.js'
 
@@ -33,16 +33,19 @@ export async function serveDesktop(directory, { port = 48376, test = false } = {
     }
     const path = req.url.split('?')[0]
     const file = path === '/' ? 'index.html' : path.slice(1)
-    if (
-      req.method !== 'GET' ||
-      (file !== 'index.html' && !/^(art|assets)\/[A-Za-z0-9_-]+\.[a-z0-9]+$/.test(file))
-    )
-      return error(404)
+    // Curated line-art clips live in art/lineart/ and duel backdrops in art/duel/;
+    // keep a strict allowlist so no other subdirectory or traversal is served.
+    const staticFile =
+      /^(?:art\/(?:lineart|duel)\/[A-Za-z0-9_-]+\.[a-z0-9]+|(?:art|assets)\/[A-Za-z0-9_-]+\.[a-z0-9]+)$/
+    if (req.method !== 'GET' || (file !== 'index.html' && !staticFile.test(file))) return error(404)
     const type = mime[extname(file)]
     if (!type) return error(404)
+    const root = resolve(directory)
+    const full = resolve(root, file)
+    if (full !== root && !full.startsWith(root + sep)) return error(404)
     let data
     try {
-      data = readFileSync(join(directory, file))
+      data = readFileSync(full)
     } catch {
       return error(404)
     }
