@@ -19,6 +19,14 @@ const draft = (source, text, quote = source, label = '环评进度', ref = 7) =>
 const sentence = '保护规划要求地铁走线不在历史文化名城底下穿过'
 const full = '其实，历史文化名城的保护规划保护里面是有一句要求：地铁走线不应该在它的底下穿过的。'
 const axis = '中山大学中轴线问题2018年已解决，环评当时通过'
+test('有引文的摘要也保留说话人的否认和被否认命题里的否定', () => {
+  const claim = '这个项目没有做环境影响评估'
+  const source = '我们不认可' + claim
+  for (const quote of [source, claim]) assert.deepEqual(draft(source, claim, quote).branches, [])
+  assert.deepEqual(draft(source, source.replace('没有', '')).branches, [])
+  assert.deepEqual(draft(source, source).branches[0].points, [source])
+})
+
 test('画布核验的长句与完整机构名可以原样编辑，经典提纲上限不变', () => {
   const long = '甲'.repeat(12)
   const points = [axis, sentence, '乙'.repeat(40)]

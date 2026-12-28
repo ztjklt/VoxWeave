@@ -5,6 +5,12 @@ import { stageMode } from './stageScenes.js'
 export function excerptNumber(label) {
   return Number(label?.match(/^.{1,4}·([1-9]\d?)$/u)?.[1]) || undefined
 }
+// Positions change when an earlier contribution is withheld or regrouped.
+// Use only the session's numeric topic identity, never a speaker's label.
+export function excerptHeading(topic, position) {
+  const stable = /^t([1-9]\d{0,8})$/u.exec(topic.topicId)?.[1]
+  return '片段 ' + (stable || position + 1)
+}
 export function publicMap(live, hidden) {
   if (!live) return null
   const { title, subtitle, cover, page } = live
@@ -24,7 +30,7 @@ export function publicMap(live, hidden) {
   for (const [i, b] of live.outline.entries()) {
     const key = b.label
     const byline = hidden && (b.from || excerptNumber(key))
-    const label = byline ? '片段 ' + (i + 1) : key
+    const label = byline ? excerptHeading(b, i) : key
     result.outline.push({
       label,
       points: b.points,

@@ -19,7 +19,7 @@ import {
   Layers,
   Workflow,
 } from 'lucide-react'
-import { api, routes, isCloud, serviceName, usable, serverAvailable, isDesktop } from './ai'
+import { api, routes, localReview, isCloud, serviceName, usable, serverAvailable, isDesktop } from './ai'
 import { fieldWriter, group2, liveOptions } from './modelGroup.js'
 import { AiSettings, SessionModels, ModelReviews } from './AiPanel'
 import { Library } from './CanvasLibrary.jsx'
@@ -28,7 +28,16 @@ import { routesFor, textCanvas, textLimit } from './launch'
 import { visualExample, pierExample } from './editorial'
 import { RidgeSignature } from './RidgeSignature.jsx'
 import { emphasisExample } from './FrequencyDemo'
+import { TermTools } from './TermTools.jsx'
 import { Scenarios } from './Scenarios'
+import { wetlandDuration } from './wetlandTiming.js'
+import { lectureExamples } from './lectureExamples.js'
+import { useArtChoice } from './ArtModes.jsx'
+
+const wetlandLength = Math.round(wetlandDuration / 1000)
+const wetlandTime = [Math.floor(wetlandLength / 60), wetlandLength % 60]
+  .map((n) => String(n).padStart(2, '0'))
+  .join(':')
 
 const modes = [
   ['voice', '现场收音', AudioLines],
@@ -75,6 +84,10 @@ export function Home({
   })
   const [structure, setStructure] = useState(true)
   const [relations, setRelations] = useState(true)
+  const [animationChoice, setAnimation] = useState(null)
+  const animationOn = animationChoice ?? status?.animation === true
+  const [cleanTurns, setCleanTurns] = useState(false)
+  const [approvedFile, confirmUpload] = useState(null)
   const picker = useRef(null)
   const [offline, unavailable] = useState(false)
   const [drawer, library] = useState(() => {
@@ -86,7 +99,7 @@ export function Home({
   useEffect(() => {
     if (!serverAvailable || modal === 'ai') return
     let valid = true
-    // Keep offline recording available while the app discovers installed services.
+    // File import can start while the microphone defaults are still being resolved.
     if (isDesktop)
       api('local')
         .then((next) => {
@@ -120,21 +133,31 @@ export function Home({
     window.addEventListener('keydown', handle)
     return () => window.removeEventListener('keydown', handle)
   }, [])
-  const { speech, writer } = routesFor(status || {}, mode, preferred)
-  const explore = exploreChoice ?? (mode === 'voice' && writer === group2)
+  const art = useArtChoice(status, visuals)
+  const explore = art.prepared || (exploreChoice ?? (mode === 'voice'))
+  const { speech, writer } = routesFor(
+    status || {},
+    mode,
+    mode !== 'voice' && art.prepared && !preferred.writer ? { ...preferred, writer: 'excerpt' } : preferred,
+  )
   const isText = mode === 'text',
     importing = mode === 'file'
+  const cloudImport = importing && isCloud(speech)
   const speechList = options.speech.filter(
     ([id]) =>
-      (!importing || id.startsWith('whisper')) &&
+      (!importing || id.startsWith('whisper') || id === 'aliyun') &&
       (id === 'whisper-speakers' ? status?.whisper && status.speakers : status?.[id]),
   )
   const writerList = options.writer.filter(([id]) => usable(status || {}, id))
   const length = isText ? text.trim().length : 0
   const ready =
-    status && !busy && (isText ? length > 0 && length <= textLimit : !!speech && (!importing || !!file))
+    status && !busy &&
+    (isText
+      ? length > 0 && length <= textLimit
+      : !!speech && (!importing || (!!file && (!cloudImport || approvedFile === file))))
   function pick(f) {
     if (!f) return
+    confirmUpload(null)
     attach(null)
     if (f.size > 104857600) return fail('单个录音最多 100 MB')
     if (!f.type.startsWith('audio/') && !/\.(mp3|wav|m4a|flac|ogg|aac|webm)$/i.test(f.name))
@@ -170,11 +193,19 @@ export function Home({
         writer,
         outline: [],
         records: [],
-        review: !!status?.whisper && speech !== 'local',
+        review: localReview(status, speech),
+        ...art.options,
+        ...(explore && { motionSession: true }),
+        ...(!isText && { animation: animationOn, cleanTurns }),
       }
       if (isText) Object.assign(data, await textCanvas({ title: titleValue, text, writer, sceneMode }))
-      else if (importing) data.audioFile = file
-      else data.recordNow = true
+      else if (importing) {
+        data.audioFile = file
+        data.confirmedUpload = cloudImport && approvedFile === file
+      } else {
+        data.recordNow = true
+        data.startWithCaptions = explore
+      }
       enter(data)
     } catch (e) {
       fail(e.message || '暂时无法整理，原文已保留')
@@ -217,7 +248,7 @@ export function Home({
           changed={!!Object.keys(preferred).length || !structure || !relations}
         >
           {mode === 'voice' && explore && fieldWriter(writer) && (
-            <ModelReviews {...{ writer, structure, relations, setStructure, setRelations }} />
+            <ModelReviews direction={['auto', 'talk'].includes(sceneMode)} {...{ writer, structure, relations, setStructure, setRelations }} />
           )}
         </SessionModels>
       }
@@ -278,7 +309,38 @@ export function Home({
             </button>
             {menu === 'examples' && (
               <div className="popover loom-examples">
-                <button onClick={voiceDemo}>
+                <button onClick={() => voiceDemo('album')}>
+                  <CirclePlay />
+                  画中有声
+                  <small>春天的来信 · 动态图文试讲</small>
+                </button>
+                <button onClick={() => voiceDemo('press')}>
+                  <Layers />
+                  随声动画
+                  <small>手绘表情与山水 · 语音试讲</small>
+                </button>
+                {[...lectureExamples.values()].map(({ kind, label, name }) => (
+                  <button key={kind} onClick={() => voiceDemo(kind)}>
+                    <AudioLines />
+                    {label}
+                    <small>{name}</small>
+                  </button>
+                ))}
+                <button className="wetland-story-entry" onClick={() => voiceDemo('wetland')}>
+                  <svg aria-hidden="true" viewBox="0 0 28 28" fill="none">
+                    <path
+                      d="M13 19C13 11 10 7 6 5c1 4 4 6 7 7M14 16C15 10 18 7 23 6c-1 4-4 6-8 7"
+                      fill="#73a27d"
+                    />
+                    <g stroke="currentColor" strokeLinecap="round" strokeWidth="1.5">
+                      <path d="M12 19Q14 15 9 9m5 9q0-4 6-9m-6 5V5" />
+                      <path d="M3 19q5 2 11 0t11 0M7 23q4 1 8 0t6 0" />
+                    </g>
+                    <circle fill="#bf6036" cx="20.5" cy="4" r="2.2" />
+                  </svg>
+                  湿地的变化<small>虚构故事 · {wetlandTime}</small>
+                </button>
+                <button onClick={() => voiceDemo('book')}>
                   <InfinityIcon />
                   春日书展<small>无限画布 · 00:50</small>
                 </button>
@@ -338,6 +400,7 @@ export function Home({
                         key={key}
                         aria-pressed={mode === key}
                         onClick={() => {
+                          confirmUpload(null)
                           switchMode(key)
                           fail('')
                         }}
@@ -374,7 +437,7 @@ export function Home({
                       <ArrowUpFromLine size={20} />
                       <span>
                         {file ? file.name : '拖入录音，或点此选择文件'}
-                        <small>本机听写 · 最长 30 分钟 · 100 MB 以内</small>
+                        <small>{cloudImport ? '云端听写 · 百炼 Fun-ASR' : '本机听写'} · 最长 30 分钟 · 100 MB 以内</small>
                       </span>
                     </button>
                   ) : (
@@ -388,7 +451,7 @@ export function Home({
                         aria-label="画布主题"
                       />
                       <span className="loom-tip">
-                        {explore ? '实时转写并生成无限画布，分享和外查需另行开启' : sceneHints[sceneMode]}
+                        {explore ? '随声动画 · 开始后显示实时字幕，可在画布中关闭' : sceneHints[sceneMode]}
                       </span>
                     </>
                   )}
@@ -414,26 +477,60 @@ export function Home({
                         />
                       )}
                       {!isText && (
-                        <input
-                          value={hints}
-                          onChange={(e) => hint(e.target.value)}
-                          maxLength={120}
-                          placeholder={
-                            speech.startsWith('whisper')
-                              ? '专名词表，如 良渚=梁祖/梁主'
-                              : '人名、产品名等专有名词（选填）'
-                          }
-                          title={
-                            speech.startsWith('whisper')
-                              ? '逗号分隔。只填专名用于提示，正字=误写/误写 还会替换同场错词，可核对原识别。'
-                              : '专有名词'
-                          }
-                          aria-label="专有名词"
-                        />
+                        <>
+                          <input
+                            value={hints}
+                            onChange={(e) => hint(e.target.value)}
+                            maxLength={600}
+                            placeholder={
+                              speech.startsWith('whisper')
+                                ? '专名词表，可选场景词表或导入；正字=误写/误写'
+                                : '人名、产品名等专有名词（选填）'
+                            }
+                            title={
+                              speech.startsWith('whisper')
+                                ? '逗号分隔。只填专名用于提示，正字=误写/误写 还会替换同场错词，可核对原识别。'
+                                : '专有名词'
+                            }
+                            aria-label="专有名词"
+                          />
+                          <TermTools value={hints} onChange={hint} />
+                        </>
                       )}
                     </div>
                   )}
+                  {details && !isText && (
+                    <label className="save-toggle home-animation">
+                      <input
+                        type="checkbox"
+                        checked={animationOn}
+                        onChange={(e) => setAnimation(e.target.checked)}
+                      />
+                      讲者端显示 2D 动画浮窗，支持本场回放{status?.animationAI ? '（云端编排，可能计费）' : '（本机生成）'}
+                    </label>
+                  )}
+                  {details && !isText && (
+                    <label className="save-toggle home-animation">
+                      <input
+                        type="checkbox"
+                        checked={cleanTurns}
+                        onChange={(e) => setCleanTurns(e.target.checked)}
+                      />
+                      整理提纲时跳过疑似口误和重复句，保留原文供核对
+                    </label>
+                  )}
+                  {cloudImport && file && (
+                    <label className="save-toggle home-animation">
+                      <input
+                        type="checkbox"
+                        checked={approvedFile === file}
+                        onChange={(e) => confirmUpload(e.target.checked ? file : null)}
+                      />
+                      同意将这份录音发送至百炼 Fun-ASR 转写，可能产生费用
+                    </label>
+                  )}
                 </div>
+                {art.buttons}
                 <div className="loom-submit">
                   <div className="loom-routes">
                     <button
@@ -452,7 +549,8 @@ export function Home({
                       type="button"
                       className="loom-infinite"
                       aria-label="无限画布"
-                      title="创建后直接打开无限画布"
+                      title={art.prepared ? '备用文档在无限画布中展示' : '创建后直接打开无限画布'}
+                      disabled={art.prepared}
                       aria-pressed={explore}
                       onClick={() => setExplore(!explore)}
                     >
@@ -497,15 +595,19 @@ export function Home({
                 <strong>{error}</strong>
               ) : offline ? (
                 '本机服务暂时不可用，可先粘贴文字做本地摘录'
-              ) : status && !status.waiting && !isText && !speech ? (
+              ) : status?.waiting && mode === 'voice' ? (
+                '正在确认语音转写和实时导图模型…'
+              ) : status && !isText && !speech ? (
                 <strong>
                   {importing
-                    ? '导入录音需要本机 Whisper 听写环境'
+                    ? '导入录音需要本机 Whisper 听写环境，或已配置百炼 Fun-ASR 云端回退'
                     : '请在模型设置中配置语音转写，或粘贴文字生成'}
                 </strong>
               ) : (
                 [
                   !isText && isCloud(speech) && '音频发送至 ' + serviceName(speech),
+                  !isText && animationOn && status?.animationAI && '公开发言送至云端编排动画',
+                  !isText && status?.asrAI && '疑似同音词送至云端消歧',
                   writer === group2
                     ? mode !== 'voice'
                       ? 'GPT-6.2 Sol 整理文字'
@@ -518,7 +620,7 @@ export function Home({
                   .join('，') +
                 (reviewEnabled
                   ? '，含云端复核，另计费'
-                  : isCloud(speech) || isCloud(writer)
+                  : isCloud(speech) || isCloud(writer) || (!isText && (status?.asrAI || (animationOn && status?.animationAI)))
                     ? '，可能计费'
                     : '')
               )}
@@ -544,6 +646,7 @@ export function Home({
   return (
     <>
       {drawer !== 'library-archive' && home}
+      {art.dialog}
       {models}
       {drawer && (
         <Library

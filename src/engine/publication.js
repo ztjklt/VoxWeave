@@ -77,8 +77,12 @@ export function publicationRights(live, projection, rows, hidden) {
     if (n.formula) equations.set(n.id, { text: n.label, values: n.formula.values })
     if (n.variable?.bound) equations.set(n.id, { text: n.label })
   }
+  const posters = new Map()
+  for (const b of projection.graph?.branches || [])
+    for (const g of b.groups) for (const p of g.items) if (p.poster) posters.set(p.id, p.image)
   return {
     id: live.id,
+    posters,
     equations,
     hidden,
     failed: !!projection.failed,
@@ -90,6 +94,7 @@ export function revoked(before, after) {
   if (after?.failed) return true
   if (!before || !after) return false
   if (before.id !== after.id || (!before.hidden && after.hidden)) return true
+  for (const [id, src] of before.posters || []) if (after.posters?.get(id) !== src) return true
   for (const [id, rev] of before.sources) if (after.sources.get(id) !== rev) return true
   for (const [id, old] of before.equations || []) {
     const next = after.equations?.get(id)

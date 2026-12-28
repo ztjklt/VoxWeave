@@ -2,6 +2,8 @@ import { collect } from './live.js'
 import { pastedExcerpts, sourceRows } from './launch.js'
 import { interviewRows } from './interview.js'
 import { literalTurn } from './topicFlow.js'
+import { explicitRemoval } from './withdrawal.js'
+import { outlineCorrection, correctedOutline } from './outlineCorrection.js'
 
 // Convert explicit pasted speaker prefixes once. Don't reinterpret a hand-written
 // heading as a person's name, or strip whitespace from a previous split.
@@ -22,6 +24,21 @@ export function splitAt(text, offset) {
   return first.trim() && second.trim() ? { text: first, second } : null
 }
 
+// A manual rearrangement must not erase the links of untouched points,
+// or pass a moved/deleted point's evidence to a newly written one.
+export function retainPointSources(list, outline) {
+  return list.map((b) => {
+    const candidates = outline.filter((old) => old.label === b.label)
+    if (candidates.length !== 1 || !Array.isArray(candidates[0].pointSources)) return b
+    const old = candidates[0]
+    const pointSources = b.points.map((point) => {
+      const i = old.points.indexOf(point)
+      return i >= 0 && old.points.lastIndexOf(point) === i ? (old.pointSources[i] ?? null) : null
+    })
+    return { ...b, pointSources }
+  })
+}
+
 function shift(ids, index, split) {
   if (!split) return ids
   return ids.flatMap((i) => (i === index ? [i, i + 1] : [i > index ? i + 1 : i]))
@@ -30,10 +47,36 @@ function shift(ids, index, split) {
 // Rebuild a recording with the same grouping as live capture. Keep the source
 // row for each excerpt even if the same phrase occurs in another turn.
 export function appendExcerpt(outline, sources, record, index) {
+  if (
+    record.recorded &&
+    !record.partial &&
+    record.final !== false &&
+    !record.draft &&
+    !record.speakerReview &&
+    !record.private &&
+    !record.withdrawn &&
+    explicitRemoval.test(record.text.trim())
+  ) {
+    // screenSources still owns redaction. Close the old group so its blocked
+    // source cannot also suppress the next, unrelated public sentence.
+    const previous = outline.at(-1)
+    const closed =
+      previous && !previous.excerptClosed
+        ? [...outline.slice(0, -1), { ...previous, excerptClosed: true }]
+        : outline
+    return { outline: closed, sources, active: -1 }
+  }
   const next = collect(outline, record)
   const last = next.at(-1)
   if (!last || (next.length === outline.length && last.points.length === outline.at(-1).points.length))
-    return { outline, sources }
+    return { outline, sources, active: -1 }
+  // Pin each recorded excerpt to its own final even when a later turn repeats
+  // an earlier phrase. Never infer ownership for legacy points during append.
+  if (record.recorded && Number.isSafeInteger(index)) {
+    last.pointSources = last.points.map((_, i) =>
+      i === last.points.length - 1 ? index : (last.pointSources?.[i] ?? null),
+    )
+  }
   const ids = sources?.[last.label] || []
   return { outline: next, sources: { ...sources, [last.label]: [...ids, index] } }
 }
@@ -84,6 +127,13 @@ export function correctionPatch(session, draft) {
       : {}),
     pendingBatches: (session.pendingBatches || []).map((batch) => shift(batch, index, split)),
   }
+  const plan = outlineCorrection(session, draft)
+  const linked = correctedOutline(session, draft, plan)
+  if (linked) {
+    // Record, summary and provenance advance in one version. An earlier,
+    // unrelated review must not be approved by this edit.
+    return { ...patch, ...linked, needsReview: !!session.needsReview }
+  }
   if (session.writer === 'excerpt' && !session.corrected) {
     const next = excerpts(session, records, split || original.text !== text)
     // A serial number can move after splitting a recording. Follow the source
@@ -109,14 +159,18 @@ export function correctionPatch(session, draft) {
   const sources = Object.fromEntries(
     Object.entries(session.sources || {}).map(([key, ids]) => [key, shift(ids, index, split)]),
   )
-  const remap = (split || original.text !== text) && session.outline.some((b) => Array.isArray(b.pointSources))
-  const outline = !remap ? session.outline : session.outline.map((b) => {
-    if (!Array.isArray(b.pointSources)) return b
-    // The original wording no longer identifies a half after a split.
-    return { ...b, pointSources: b.pointSources.map((i) =>
-      i === index ? null : split && i > index ? i + 1 : i,
-    ) }
-  })
+  const remap =
+    (split || original.text !== text) && session.outline.some((b) => Array.isArray(b.pointSources))
+  const outline = !remap
+    ? session.outline
+    : session.outline.map((b) => {
+        if (!Array.isArray(b.pointSources)) return b
+        // The original wording no longer identifies a half after a split.
+        return {
+          ...b,
+          pointSources: b.pointSources.map((i) => (i === index ? null : split && i > index ? i + 1 : i)),
+        }
+      })
   return { ...patch, outline, sources, needsReview: !!session.outline.length }
 }
 

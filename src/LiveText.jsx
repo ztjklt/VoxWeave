@@ -94,6 +94,7 @@ const Utterance = memo(function Utterance({ row, number, speech }) {
         <time>{at ? (to ? at + ' – ' + to : at) : '第 ' + number + ' 段'}</time>
         {speaker && <span>{speaker}</span>}
         {captionCheck && <span>疑似无关字幕 · 待复核</span>}
+        {row.gapReview && <span>听写有分歧 · 待复核</span>}
       </div>
       <p>{text}</p>
       {heard && heard !== text && (
@@ -106,21 +107,23 @@ const Utterance = memo(function Utterance({ row, number, speech }) {
   )
 })
 
-function Draft({ state, long, checking, partial }) {
+function Draft({ state, long, checking, partial, playback }) {
   const importing = state.startsWith('导入') || state === '读取中'
-  const label = long
-    ? '复听中'
-    : checking
-      ? '整句复听中'
-      : state === '收尾中'
-        ? '正在完成最后一句'
-        : importing
-          ? '识别录音中'
-          : partial
-            ? '识别中 · 尚未定稿'
-            : state === '连接中'
-              ? '正在连接'
-              : '正在听'
+  const label =
+    playback ||
+    (long
+      ? '复听中'
+      : checking
+        ? '整句复听中'
+        : state === '收尾中'
+          ? '正在完成最后一句'
+          : importing
+            ? '识别录音中'
+            : partial
+              ? '识别中 · 尚未定稿'
+              : state === '连接中'
+                ? '正在连接'
+                : '正在听')
   return (
     <div className="live-draft" role="status">
       <div>
@@ -159,6 +162,7 @@ export function LiveText({
   minutes,
   session,
   partial,
+  narrating,
   clearDrafts,
   state,
   seconds,
@@ -194,14 +198,15 @@ export function LiveText({
   const active = !!state
   const pending = !summary && (long ? active && reviewing : active || (demo && !!partial))
   const engine = demo
-    ? '模拟转写'
+    ? session.writer === 'excerpt'
+      ? '历史听写'
+      : '模拟转写'
     : manual
       ? onlyOutline
         ? '手写提纲'
         : '文字输入'
       : engines[session.speech]
-  const status =
-    state || (demo ? '书展试讲' : manual ? session.title : session.records.length ? '已停止' : '等待收音')
+  const status = state || (demo || manual ? session.title : session.records.length ? '已停止' : '等待收音')
   const [emptyTitle, emptyDescription] = emptyText({ long, summary, demo, manual })
   const name = names[mode]
   function follow() {
@@ -327,7 +332,15 @@ export function LiveText({
               <button onClick={clearDrafts}>清除临时稿</button>
             </details>
           )}
-          {pending && <Draft long={long} state={state} checking={checking} partial={partial} />}
+          {pending && (
+            <Draft
+              long={long}
+              state={state}
+              checking={checking}
+              partial={partial}
+              playback={demo && (narrating ? '回放中 · 尚未定稿' : '已暂停 · 尚未定稿')}
+            />
+          )}
           {!rows.length && !pending && !drafts.length && (
             <div className="text-empty">
               {summary ? <ListTree size={26} /> : <AudioLines size={26} />}

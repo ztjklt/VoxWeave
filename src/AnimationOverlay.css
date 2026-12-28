@@ -1,0 +1,979 @@
+.animation-overlay {
+  position: fixed;
+  left: 28px;
+  bottom: 88px;
+  z-index: 60;
+  width: min(300px, calc(100vw - 56px));
+  max-height: calc(100dvh - 160px);
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--vs-secondary, #9992);
+  border-radius: var(--vs-round, 14px);
+  background: var(--vs-card, #fff);
+  color: var(--vs-ink, #222);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.09);
+  animation: anim-card-in 260ms ease-out both;
+  transition: left 460ms cubic-bezier(0.22, 0.74, 0.17, 1), top 460ms cubic-bezier(0.22, 0.74, 0.17, 1);
+}
+
+/* Comparison backdrops need a wider 16:9 frame so boxed names and notes stay legible. */
+.animation-overlay[data-duel='1'] {
+  width: min(380px, calc(100vw - 56px));
+}
+.animation-overlay[data-duel='1'] .animation-stage {
+  height: 214px;
+}
+
+.animation-overlay.is-dragging {
+  transition: none;
+  cursor: grabbing;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.18);
+}
+
+.animation-overlay.is-pinned {
+  border-style: dashed;
+}
+
+.animation-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  opacity: 0.72;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.animation-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.animation-head .tool {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.animation-head .tool:hover {
+  background: var(--vs-secondary, #9992);
+}
+
+.animation-replay {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 6px;
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.animation-replay .tool {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.animation-progress {
+  flex: 1;
+  min-width: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--vs-primary, #1d6652) var(--progress, 0%),
+    var(--vs-secondary, #9994) var(--progress, 0%)
+  );
+  cursor: pointer;
+}
+
+.animation-progress::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--vs-primary, #1d6652);
+}
+
+.animation-progress::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--vs-primary, #1d6652);
+}
+
+.animation-progress-text {
+  font-variant-numeric: tabular-nums;
+  min-width: 30px;
+  text-align: right;
+}
+
+/* Whole-run chapters: the opening, middle and ending stay visible as one piece. */
+.animation-chapters {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.animation-chapter {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 120px;
+  padding: 2px 6px;
+  border: 1px solid var(--vs-secondary, #9992);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vs-ink, #222);
+  font-size: 10px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.animation-chapter i {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.animation-chapter span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.animation-chapter.is-current,
+.animation-chapter:hover {
+  opacity: 1;
+  border-color: var(--vs-primary, #1d6652);
+}
+
+.animation-overview {
+  width: 100%;
+  padding: 6px 4px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: center;
+  height: 100%;
+}
+
+.animation-overview-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  opacity: 0.78;
+}
+
+.animation-overview-track {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+}
+
+.animation-overview-node {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 5px;
+  border: 1px solid var(--vs-secondary, #9992);
+  border-radius: 8px;
+  background: var(--vs-card, #fff);
+  color: var(--vs-ink, #222);
+  text-align: left;
+  cursor: pointer;
+}
+
+.animation-overview-node:hover {
+  border-color: var(--vs-primary, #1d6652);
+}
+
+.animation-overview-role {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--vs-primary, #1d6652);
+}
+
+.animation-overview-text {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 10px;
+  line-height: 1.35;
+  opacity: 0.82;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.animation-overview-link {
+  align-self: center;
+  flex: none;
+  font-size: 10px;
+  opacity: 0.55;
+}
+
+.animation-overview-hint {
+  margin: 0;
+  font-size: 10px;
+  opacity: 0.6;
+  text-align: center;
+}
+
+.animation-continuity {
+  position: absolute;
+  left: 6px;
+  top: 4px;
+  display: flex;
+  gap: 3px;
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+.animation-continuity span {
+  font-size: 9px;
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 1px solid var(--vs-secondary, #9992);
+  background: var(--vs-card, #fff);
+  color: var(--vs-ink, #222);
+}
+
+.animation-stage {
+  height: 190px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.animation-beat {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: anim-beat-emerge 620ms cubic-bezier(0.22, 0.74, 0.17, 1) both;
+}
+.animation-beat.beat-chart {
+  align-items: flex-start;
+}
+
+/* Consecutive beats share one persistent card; only the beat transitions, so
+   the animation reads as one continuous piece instead of unrelated flashes. */
+.animation-overlay[data-transition='emerge'] .animation-beat {
+  animation-name: anim-beat-emerge;
+}
+.animation-overlay[data-transition='morph'] .animation-beat {
+  animation-name: anim-beat-morph;
+}
+.animation-overlay[data-transition='pan'] .animation-beat {
+  animation-name: anim-beat-pan;
+}
+.animation-overlay[data-transition='ink-flow'] .animation-beat {
+  animation-name: anim-beat-ink;
+}
+.animation-overlay[data-transition='split'] .animation-beat {
+  animation-name: anim-beat-split;
+}
+.animation-overlay[data-transition='settle'] .animation-beat {
+  animation-name: anim-beat-settle;
+}
+.animation-overlay[data-transition='data-to-reaction'] .animation-beat {
+  animation: anim-reaction-in 780ms cubic-bezier(0.22, 0.74, 0.17, 1) 180ms both;
+}
+.animation-overlay[data-transition='reaction-to-data'] .animation-beat {
+  animation-name: anim-beat-morph;
+}
+.animation-overlay[data-phase='waiting'] .animation-beat {
+  animation: anim-beat-settle 700ms ease-out both;
+}
+
+.animation-cast {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+  max-height: 40px;
+  overflow: hidden;
+}
+
+.cast-chip {
+  font-size: 10px;
+  line-height: 1.5;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--vs-secondary, #9992);
+  background: transparent;
+  color: var(--vs-ink, #222);
+  opacity: 0.62;
+  animation: anim-cast-in 420ms ease-out both;
+}
+
+.cast-value {
+  border-color: var(--vs-primary, #4a7);
+  color: var(--vs-primary, #4a7);
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.animation-wait {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  position: relative;
+}
+
+.wait-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.72;
+}
+
+.wait-character {
+  position: relative;
+  z-index: 1;
+  max-height: 112px;
+  animation: anim-wait-clip-in 480ms ease-out both, anim-wait-idle 2200ms ease-in-out 480ms infinite alternate;
+}
+
+.wait-dots {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  padding-bottom: 1px;
+}
+.wait-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--vs-secondary, #999);
+  opacity: 0.35;
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+.wait-dots i.is-on {
+  background: var(--vs-primary, #1d6652);
+  opacity: 1;
+  transform: scale(1.45);
+}
+
+.wait-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: anim-wait-ripple 2400ms ease-out infinite;
+}
+.wait-ripple-b {
+  animation-delay: 1200ms;
+}
+.wait-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: anim-pulse 1800ms ease-in-out infinite alternate;
+}
+.wait-brush {
+  stroke-dasharray: 160;
+  animation: anim-wait-brush 2600ms ease-in-out infinite alternate;
+}
+.wait-label {
+  position: relative;
+  z-index: 1;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  opacity: 0.68;
+  padding-bottom: 2px;
+}
+
+.animation-stage img {
+  max-width: 100%;
+  max-height: 128px;
+  object-fit: contain;
+  user-select: none;
+}
+
+/* Line-art assets keep their original contours; theme and style only supply
+   the ink color through a screen blend over a theme-tinted wash. */
+.lineart-tint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  isolation: isolate;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.lineart-tint::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--vs-primary, #1d6652) 62%, var(--vs-ink, #182f29));
+  z-index: 0;
+}
+
+.lineart-tint img {
+  position: relative;
+  z-index: 1;
+  display: block;
+  mix-blend-mode: screen;
+  user-select: none;
+}
+
+[data-art='woodcut'] .lineart-tint::before,
+[data-art='graphite'] .lineart-tint::before,
+[data-art='hand'] .lineart-tint::before {
+  background: var(--vs-ink, #182f29);
+}
+[data-art='screenprint'] .lineart-tint::before {
+  background: color-mix(in srgb, var(--vs-accent, #ee684c) 70%, var(--vs-ink, #fff5df));
+}
+[data-art='natural'] .lineart-tint::before {
+  background: color-mix(in srgb, var(--vs-primary, #244eea) 72%, var(--vs-ink, #0c193e));
+}
+
+.animation-overlay[data-lineart-dark] .lineart-tint::before {
+  background: color-mix(in srgb, var(--vs-card, #252320) 82%, var(--vs-primary, #79e7ff));
+}
+.animation-overlay[data-lineart-dark] .lineart-tint img {
+  filter: invert(1);
+}
+
+.animation-companion {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  animation: anim-companion-in 620ms cubic-bezier(0.22, 0.74, 0.17, 1) both;
+}
+.animation-companion .lineart-tint img {
+  /* The companion wrapper owns the entrance. Do not also move its
+     contents with the main chart or crop them against the stage. */
+  animation: none;
+  max-height: 100%;
+  object-fit: contain;
+}
+.companion-corner {
+  right: 3px;
+  bottom: 6px;
+  width: 62px;
+  height: 56px;
+  opacity: 0.92;
+  animation: anim-companion-in 620ms ease-out both, anim-companion-idle 2600ms ease-in-out 620ms infinite alternate;
+}
+.companion-corner img {
+  width: 62px;
+  height: 56px;
+}
+.companion-explain {
+  left: 8px;
+  bottom: 6px;
+  width: 70px;
+  height: 58px;
+}
+.companion-explain img {
+  width: auto;
+  height: 58px;
+}
+/* Tier-1 shock art gets more of the blank corner without covering chart values. */
+.companion-peak {
+  right: 2px;
+  bottom: 6px;
+  width: 108px;
+  height: 82px;
+}
+.companion-peak img {
+  width: 108px;
+  height: 82px;
+}
+
+.blackboard-arrow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--vs-primary, #1d6652);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.blackboard-arrow-line {
+  stroke-dasharray: 110;
+  animation: anim-blackboard-arrow 900ms ease-out 240ms both, anim-arrow-pulse 1800ms ease-in-out 1140ms infinite alternate;
+}
+.blackboard-arrow-head {
+  animation: anim-arrow-head 420ms ease-out 900ms both;
+}
+
+.motion-chart,
+.motion-chart-ghost {
+  width: 100%;
+  height: 130px;
+  font-family: var(--vs-face, inherit);
+}
+
+/* When the Soyjak pointer frame is active, the chart sits lower so the
+   emphasized word/value stays in the middle gap where the finger points. */
+.animation-overlay[data-pointer='1'] .motion-chart {
+  transform: translateY(52px) scale(0.82);
+  transform-origin: center bottom;
+}
+.animation-overlay[data-pointer='1'] .motion-verb {
+  visibility: hidden;
+}
+
+.pointer-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+}
+.pointer-filter-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.animation-stage .pointer-figure {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  object-position: center top;
+  user-select: none;
+}
+
+.pointer-focus {
+  position: absolute;
+  left: 32%;
+  top: 24%;
+  width: 27%;
+  min-height: 42px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border-radius: 10px;
+  border: 1px solid var(--vs-primary, #1d6652);
+  background: var(--vs-card, #fff);
+  color: var(--vs-primary, #1d6652);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--vs-primary, #1d6652) 12%, transparent);
+  animation: anim-pointer-focus 1600ms ease-in-out infinite alternate;
+}
+.pointer-focus-verb {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.pointer-focus-value {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  opacity: 0.86;
+  white-space: nowrap;
+}
+
+.motion-verb {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.cue-rise {
+  animation: anim-verb-rise 1100ms ease-out infinite alternate;
+}
+.cue-fall {
+  animation: anim-verb-fall 1100ms ease-out infinite alternate;
+}
+.cue-record {
+  animation: anim-verb-record 900ms ease-out infinite alternate;
+}
+.cue-flow {
+  animation: anim-verb-flow 1400ms ease-in-out infinite alternate;
+}
+.cue-approve {
+  animation: anim-verb-approve 900ms ease-out infinite alternate;
+}
+
+.record-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: anim-record-spark 1000ms ease-in-out infinite alternate;
+}
+
+.compare-bar {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: anim-bar-grow 750ms cubic-bezier(0.22, 0.74, 0.17, 1) both;
+}
+.compare-bar-right {
+  transform-origin: left center;
+  animation-delay: 160ms;
+}
+.compare-left {
+  animation: anim-compare-focus 1800ms ease-in-out infinite alternate;
+}
+.compare-right {
+  animation: anim-compare-focus 1800ms ease-in-out 900ms infinite alternate;
+}
+
+.asset-figure {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 128px;
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+.asset-figure img {
+  max-width: 100%;
+  max-height: 128px;
+  object-fit: contain;
+  user-select: none;
+}
+.animation-outgoing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  animation: anim-zoom-blur-out 780ms cubic-bezier(0.22, 0.74, 0.17, 1) forwards;
+}
+
+.motion-number {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.motion-chip {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.motion-note {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.animation-source {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  opacity: 0.78;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.anim-pop img,
+.anim-highlight img {
+  animation: anim-pop 700ms ease-out infinite alternate;
+}
+.anim-pulse img {
+  animation: anim-pulse 1100ms ease-in-out infinite alternate;
+}
+.anim-rise img,
+.anim-forward img {
+  animation: anim-rise 900ms ease-out infinite alternate;
+}
+.anim-fall img {
+  animation: anim-fall 900ms ease-out infinite alternate;
+}
+.anim-connect img,
+.anim-orbit img,
+.anim-emerge img,
+.anim-balance img,
+.anim-split img,
+.anim-contrast img,
+.anim-loop img {
+  animation: anim-sway 1600ms ease-in-out infinite alternate;
+}
+.anim-rise .motion-line,
+.anim-fall .motion-line,
+.anim-flat .motion-line {
+  stroke-dasharray: 280;
+  animation: anim-draw 900ms ease-out both;
+}
+.diagram-link {
+  animation: anim-diagram-in 700ms ease-out both;
+}
+.diagram-ring {
+  opacity: 0.75;
+}
+.motion-ring,
+.motion-node {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: anim-pulse 1100ms ease-in-out infinite alternate;
+}
+
+@keyframes anim-card-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes anim-pop {
+  from { transform: scale(0.92); }
+  to { transform: scale(1.06); }
+}
+@keyframes anim-pulse {
+  from { opacity: 0.62; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1.04); }
+}
+@keyframes anim-rise {
+  from { transform: translateY(6px); }
+  to { transform: translateY(-6px); }
+}
+@keyframes anim-fall {
+  from { transform: translateY(-6px); }
+  to { transform: translateY(6px); }
+}
+@keyframes anim-sway {
+  from { transform: rotate(-2deg) translateY(2px); }
+  to { transform: rotate(2deg) translateY(-2px); }
+}
+@keyframes anim-diagram-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes anim-draw {
+  from { stroke-dashoffset: 280; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes anim-beat-emerge {
+  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes anim-beat-morph {
+  from { opacity: 0.45; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes anim-beat-pan {
+  from { opacity: 0.35; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes anim-beat-ink {
+  from { opacity: 0.2; filter: blur(3px); transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; filter: blur(0); transform: translateY(0) scale(1); }
+}
+@keyframes anim-beat-split {
+  from { opacity: 0.3; transform: scaleX(0.86); }
+  to { opacity: 1; transform: scaleX(1); }
+}
+@keyframes anim-beat-settle {
+  from { opacity: 0.55; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes anim-cast-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 0.82; transform: translateY(0); }
+}
+@keyframes anim-wait-ripple {
+  from { opacity: 0.65; transform: scale(0.72); }
+  to { opacity: 0; transform: scale(1.8); }
+}
+@keyframes anim-wait-brush {
+  from { stroke-dashoffset: 160; opacity: 0.35; }
+  to { stroke-dashoffset: 0; opacity: 0.8; }
+}
+@keyframes anim-verb-rise {
+  from { transform: translateY(5px) scale(0.96); opacity: 0.78; }
+  to { transform: translateY(-5px) scale(1.06); opacity: 1; }
+}
+@keyframes anim-verb-fall {
+  from { transform: translateY(-5px) scale(0.96); opacity: 0.78; }
+  to { transform: translateY(5px) scale(1.06); opacity: 1; }
+}
+@keyframes anim-verb-record {
+  from { transform: scale(0.92); opacity: 0.8; }
+  to { transform: scale(1.12); opacity: 1; }
+}
+@keyframes anim-verb-flow {
+  from { transform: translateX(-6px); opacity: 0.72; }
+  to { transform: translateX(6px); opacity: 1; }
+}
+@keyframes anim-verb-approve {
+  from { transform: scale(0.94); opacity: 0.82; }
+  to { transform: scale(1.08); opacity: 1; }
+}
+@keyframes anim-record-spark {
+  from { opacity: 0.35; transform: scale(0.7) rotate(-12deg); }
+  to { opacity: 1; transform: scale(1.15) rotate(12deg); }
+}
+@keyframes anim-bar-grow {
+  from { transform: scaleX(0.05); }
+  to { transform: scaleX(1); }
+}
+@keyframes anim-compare-focus {
+  from { opacity: 0.62; }
+  to { opacity: 1; }
+}
+@keyframes anim-wait-idle {
+  from { transform: translateY(3px) scale(0.97); }
+  to { transform: translateY(-3px) scale(1.02); }
+}
+@keyframes anim-wait-clip-in {
+  from { opacity: 0; transform: translateX(10px) scale(0.94); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes anim-pointer-focus {
+  from { transform: scale(0.97); box-shadow: 0 0 0 2px color-mix(in srgb, var(--vs-primary, #1d6652) 10%, transparent); }
+  to { transform: scale(1.03); box-shadow: 0 0 0 7px color-mix(in srgb, var(--vs-primary, #1d6652) 20%, transparent); }
+}
+@keyframes anim-companion-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.9); }
+  to { opacity: 0.92; transform: translateY(0) scale(1); }
+}
+@keyframes anim-companion-idle {
+  from { transform: translateY(0) rotate(-1.2deg); }
+  to { transform: translateY(-3px) rotate(1.2deg); }
+}
+@keyframes anim-blackboard-arrow {
+  from { stroke-dashoffset: 110; opacity: 0.3; }
+  to { stroke-dashoffset: 0; opacity: 1; }
+}
+@keyframes anim-arrow-pulse {
+  from { opacity: 0.65; }
+  to { opacity: 1; }
+}
+@keyframes anim-arrow-head {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes anim-zoom-blur-out {
+  from { opacity: 0.95; transform: scale(1); filter: blur(0px); }
+  to { opacity: 0.12; transform: scale(0.66); filter: blur(6px); }
+}
+@keyframes anim-reaction-in {
+  from { opacity: 0; transform: translateY(24px) scale(0.86); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Comparison backdrops: white-paper line art is mapped to the current theme
+   ink with a transparent background, so names and notes stay crisp on top. */
+.duel-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.duel-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+.duel-backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  animation: anim-duel-in 520ms ease-out both;
+}
+.duel-name {
+  position: absolute;
+  z-index: 3;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border: 1px solid var(--vs-primary, #1d6652);
+  border-radius: 3px;
+  background: var(--vs-card, #fff);
+  color: var(--vs-primary, #1d6652);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  max-width: 44%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  animation: anim-duel-note 460ms ease-out both;
+}
+.duel-name-other {
+  border-color: var(--vs-accent, #ee684c);
+  color: var(--vs-accent, #ee684c);
+}
+.duel-note {
+  position: absolute;
+  z-index: 3;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--vs-primary, #1d6652) 55%, transparent);
+  background: color-mix(in srgb, var(--vs-card, #fff) 93%, transparent);
+  color: var(--vs-ink, #182f29);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  word-break: break-word;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  animation: anim-duel-note 560ms ease-out both;
+}
+.duel-note-victory {
+  border-color: var(--vs-accent, #ee684c);
+  color: var(--vs-primary, #1d6652);
+}
+@keyframes anim-duel-in {
+  from { opacity: 0.35; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes anim-duel-note {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.motion-off .animation-overlay .animation-stage img,
+.motion-off .animation-overlay .motion-ring,
+.motion-off .animation-overlay .motion-node {
+  animation: none;
+}

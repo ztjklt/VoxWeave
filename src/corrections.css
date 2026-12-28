@@ -185,7 +185,7 @@
   background: #38578d;
 }
 .studio .outline-recovery button:disabled {
-  opacity: .55;
+  opacity: 0.55;
 }
 .studio .review-tools ~ .record-item:disabled {
   cursor: wait;
@@ -206,4 +206,118 @@
 }
 .studio .record-scroll:has(.review-nav) ~ .studio-form:not(:focus-within) textarea:placeholder-shown + .cta {
   display: none;
+}
+
+.studio .correction-outline {
+  color: var(--pen, #233049);
+  border: 1px solid var(--line, #dbe4f6);
+  border-radius: 10px;
+  background: var(--panel-paper, #fff);
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.studio .correction-heading,
+.studio .correction-review {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.studio .correction-heading {
+  color: var(--accent, #345bcb);
+  font-size: 13px;
+  font-weight: 620;
+}
+.studio .correction-heading button {
+  margin-left: auto;
+  background: transparent;
+  color: inherit;
+  min-height: 24px;
+  font-size: 12px;
+  padding: 0 2px;
+}
+.studio .correction-point {
+  padding: 7px 0;
+  border-top: 1px solid var(--line, #dbe4f6);
+  margin-top: 6px;
+}
+.studio .correction-outline small {
+  display: block;
+  color: var(--muted, #53617b);
+  line-height: 1.55;
+  font-size: 12px;
+}
+.studio .correction-point input {
+  width: 100%;
+  margin-top: 4px;
+}
+.studio .correction-diff {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 3px;
+  font-size: 14px;
+}
+.studio .correction-diff del {
+  color: var(--muted, #626e81);
+  text-decoration-thickness: 1px;
+}
+.studio .correction-diff svg {
+  flex-shrink: 0;
+  color: var(--muted, #626e81);
+}
+.studio .correction-diff ins {
+  color: var(--accent, #345bcb);
+  font-weight: 620;
+  text-decoration: none;
+}
+.studio .correction-review {
+  accent-color: var(--accent, #345bcb);
+  cursor: pointer;
+}
+.studio .correction-review input {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+.studio .edit-row.correction-actions {
+  margin: 6px 0 0;
+  gap: 5px;
+}
+.studio .edit-row.correction-actions .confirm {
+  color: white;
+  background: var(--accent, #345bcb);
+  min-height: 34px;
+  padding: 6px 14px;
+  border-radius: 8px;
+}
+.is-ink .studio .transcript-correction {
+  background: var(--panel-wash);
+}
+.is-ink .studio .transcript-correction :is(header, .rename-all) {
+  color: var(--muted);
+}
+.is-ink .studio .transcript-correction :is(input:not([type='checkbox']), textarea) {
+  background: var(--panel-paper);
+  color: var(--pen);
+  border-color: var(--line);
+}
+
+/* In a floating transcript the engine and archive controls otherwise leave
+   just two lines beneath the original, hiding both the diff and its action. */
+.studio:has(.transcript-correction) .studio-body > :not(.record-scroll),
+.studio:has(.transcript-correction) .side-bottom {
+  display: none;
+}
+.studio:has(.transcript-correction) .record-scroll {
+  padding-block: 12px;
+  margin-top: 0;
+}
+.studio .transcript-correction .correction-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel-wash, #f2f6ff);
+  padding-block: 6px;
 }

@@ -108,18 +108,18 @@ export function districtIllustrations(branches) {
   }
   return icons
 }
-export const FieldGlyph = memo(function FieldGlyph({ title, kind, context, preferred }) {
+export const FieldGlyph = memo(function FieldGlyph({ title, kind, context, preferred, sceneName }) {
   const Icon =
     preferred ||
     library.find(([re]) => re.test(title))?.[1] ||
     library.find(([re]) => re.test(context))?.[1] ||
     genres[kind] ||
     Layers3
-  const scene = scenes.get(Icon)
+  const scene = sceneName || scenes.get(Icon)
   if (scene)
     return (
-      <span className="field-print field-panorama" aria-hidden="true">
-        <FieldScene scene={scene} />
+      <span className="field-print field-panorama" data-motif={scene} aria-hidden="true">
+        <FieldScene scene={scene} compact={!!sceneName} />
       </span>
     )
   return (

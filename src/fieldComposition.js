@@ -181,8 +181,8 @@ export function composeTopic(b, weight, links, measureGroup, mode) {
     }))
     const series = mode !== 'debate' && hasSeries(cards, links)
     const balance = !chronological && mode !== 'debate' && !series
-    const short = balance && mode !== 'brainstorm' && !inside && groups.length === 1 && total <= 2
-    const compact = balance && (short || (inside ? dense || cards.length >= 4 : cards.length >= 14))
+    const short = !cards.some(n => n.performance) && balance && mode !== 'brainstorm' && !inside && groups.length === 1 && total <= 2
+    const compact = !cards.some(n => n.performance) && balance && (short || (inside ? dense || cards.length >= 4 : cards.length >= 14))
     const rows = rowsFor(cards, series ? [] : links, mode, compact)
     // Keep an existing comparison below its fork when the speaker adds
     // one clarification. A full two-wing reshuffle would move both values
@@ -192,6 +192,7 @@ export function composeTopic(b, weight, links, measureGroup, mode) {
       !inside &&
       groups.length === 1 &&
       total === 3 &&
+      !cards.some(n => n.performance) &&
       rows[0]?.kind === 'compare' &&
       rows[1]?.cards.length === 1
     if (short || followUp) {

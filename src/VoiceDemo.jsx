@@ -1,87 +1,11 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { Pause, Play, RotateCcw } from 'lucide-react'
 import { drafts, microphoneLevel } from './listen.js'
+import { voiceRehearsal } from './voiceRehearsal.js'
+import './voiceRehearsal.css'
 
-// Local narrated rehearsal. These are ASR hypotheses and approved example
-// outlines only. The normal Studio projection decides placement and motion.
-const lines = [
-  [0, 5700, '开场', '这次的书展筹备，包括场馆选择、乙馆试展和入场路线。'],
-  [7500, 3500, '选址', '今年的春日书展，我们在看两个场地。'],
-  [12800, 5300, '两馆对比', '对比一下，甲馆总容量 300 人，乙馆总容量 200 人。'],
-  [19900, 4400, '乙馆试展', '先看乙馆。周六，我们会举办一场内部试展。'],
-  [26100, 5100, '入场路线', '读者从南门入场，沿着花园小径，走到绘本区。'],
-  [33000, 5300, '回到甲馆', '再说说甲馆。扣掉设备区，可用座位只有 260 个。'],
-  [40100, 4000, '取消试展', '刚收到通知，乙馆周六的试展已经取消了。'],
-]
-const overview = 46600
-export function bookFair(step) {
-  const outline = [],
-    sources = {}
-  function branch(label, items) {
-    const pointSources = items.map(([, i]) => i)
-    outline.push({ label, points: items.map(([point]) => point), pointSources })
-    sources[label] = [...new Set(pointSources)]
-  }
-  if (step) {
-    branch('书展筹备', [])
-    sources['书展筹备'] = [0]
-  }
-  if (step >= 2) {
-    const venues =
-      step === 2
-        ? [['两个候选场馆', 1]]
-        : [
-            ['甲馆总容量 300 人', 2],
-            ['乙馆总容量 200 人', 2],
-          ]
-    if (step >= 6) venues.push(['甲馆可用座位 260 个', 5])
-    branch('场馆选择', venues)
-  }
-  if (step >= 4) branch('乙馆试展', [step >= 7 ? ['周六试展已取消', 6] : ['周六举办内部试展', 3]])
-  if (step >= 5)
-    branch('入场路线', [
-      ['南门入场', 4],
-      ['沿花园小径到绘本区', 4],
-    ])
-  return {
-    title: '春日书展',
-    subtitle: '现场试讲',
-    theme: 'ink',
-    speech: 'local',
-    writer: 'excerpt',
-    saving: false,
-    showcase: true,
-    voiceDemo: true,
-    topicStep: step,
-    overview: true,
-    records: lines.slice(0, step).map(([, , , text]) => ({ text })),
-    outline,
-    sources,
-  }
-}
-
-function events() {
-  const cues = []
-  for (const [id, [start, duration, , text]] of lines.entries()) {
-    const words = Array.from(text)
-    for (let k = 1; k < words.length; k++) {
-      if (/\d/u.test(words[k]) && /\d/u.test(words[k - 1])) continue
-      const partial = words.slice(0, k).join('')
-      cues.push({
-        at: start + Math.round(((duration - 380) * k) / words.length),
-        item: {
-          id,
-          replace: true,
-          partial: id === 2 && k <= 9 ? partial.replace('甲馆', '甲管') : partial,
-        },
-      })
-    }
-    cues.push({ at: start + duration - 120, item: { id, final: text } })
-    cues.push({ at: start + duration + 350, step: id + 1 })
-  }
-  return cues
-}
-const timeline = events()
+export { bookFair } from './voiceRehearsal.js'
+export { wetlandStory } from './wetlandStory.js'
 
 export function VoiceDemo({
   channel,
@@ -93,20 +17,34 @@ export function VoiceDemo({
   onBlocked,
   controller,
   onPlaying,
+  onSeek,
   onDraft,
   reading,
 }) {
+  const {
+    label,
+    description,
+    audio: src,
+    lines,
+    timeline,
+    build,
+    overview,
+    duration,
+    original,
+    after,
+  } = voiceRehearsal(live.voiceDemo)
   const [playing, play] = useState(false)
   const [chapter, show] = useState(0)
   const [error, warn] = useState(false)
+  const [ended, finish] = useState(false)
   const audio = useRef(null),
     progress = useRef(null),
     engine = useRef(null)
   const latest = useRef()
   const draft = useRef('')
   const chapters = useRef(null)
-  latest.current = { live, advance, reading, paused }
-  const done = chapter === lines.length
+  latest.current = { live, advance, reading, paused, onSeek }
+  const done = ended || chapter === lines.length
   useEffect(() => {
     if (!stage) chapters.current?.children[chapter]?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
   }, [chapter, stage])
@@ -124,6 +62,7 @@ export function VoiceDemo({
   }
   useImperativeHandle(controller, () => ({
     toggle,
+    attachProjection: () => engine.current?.attachProjection(),
     step: (delta) => jump((chapter + delta + lines.length + 1) % (lines.length + 1)),
   }))
   useEffect(() => {
@@ -138,6 +77,12 @@ export function VoiceDemo({
     let merge = reset(),
       index = 0,
       timer,
+      settle,
+      publishDue = false,
+      atOverview = false,
+      hypothesis,
+      newProjection = false,
+      holdLine,
       context,
       analyser,
       pcm,
@@ -147,10 +92,20 @@ export function VoiceDemo({
       const time = player.currentTime * 1000
       while (index < timeline.length && timeline[index].at <= time) {
         const cue = timeline[index++]
-        if (cue.item) draft.current = merge(cue.item) || cue.item.final || ''
-        else {
-          draft.current = ''
-          latest.current.advance(bookFair(cue.step))
+        if (cue.item) {
+          // The signed excerpts contain complete, public hypotheses. Treat
+          // the next packet as the new projector's start, without replaying
+          // an older packet or changing the live microphone privacy rule.
+          if (newProjection && (cue.item.replace || cue.item.final)) {
+            merge = reset()
+            newProjection = false
+          }
+          hypothesis = cue.item.partial ? cue.item : undefined
+          draft.current = merge(cue.item) || cue.item.final || ''
+        }
+        if (cue.step != null) {
+          if (!original || cue.item?.final) draft.current = ''
+          latest.current.advance(build(cue.step))
         }
         if (latest.current.reading) onDraft(draft.current)
       }
@@ -158,12 +113,12 @@ export function VoiceDemo({
         analyser.getFloatTimeDomainData(pcm)
         channel.level(microphoneLevel(pcm))
       }
-      if (time >= overview && !fitted) {
+      if (!original && time >= overview && !fitted) {
         fitted = true
         if (!camera.current?.current.mode && !camera.current?.current.selecting) camera.current?.fit()
       }
       show(
-        time >= overview
+        !original && time >= overview
           ? lines.length
           : Math.max(
               0,
@@ -174,33 +129,101 @@ export function VoiceDemo({
     }
     const stop = () => {
       clearInterval(timer)
+      clearInterval(holdLine)
       play(false)
       channel.level(0)
+      if (original && !player.ended && !atOverview && player.currentTime && channel.hold()) {
+        holdLine = setInterval(() => {
+          if (!channel.hold()) clearInterval(holdLine)
+        }, 1600)
+      }
     }
     const start = () => {
+      finish(false)
+      clearInterval(holdLine)
+      clearTimeout(settle)
+      publishDue = false
       play(true)
       clearInterval(timer)
       timer = setInterval(tick, 40)
       tick()
     }
     function seek(i) {
-      channel.clear()
-      draft.current = ''
-      onDraft('')
-      merge = reset()
-      fitted = false
+      clearInterval(holdLine)
+      clearTimeout(settle)
+      publishDue = false
+      atOverview = i === lines.length
+      finish(false)
       const at = lines[i]?.[0] ?? overview
+      const cue = original && !atOverview ? timeline.findLast((c) => c.item && c.at < at) : null
+      const target = cue?.item?.partial && at - cue.at < 4200 ? cue.item : undefined
+      // A forward cut inside one expanding utterance must not clear its
+      // earlier actions. Otherwise the filled channel briefly opens up
+      // while the debounce for the tree-felling clause is running.
+      const continuous =
+        target?.replace &&
+        hypothesis &&
+        hypothesis.id === target.id &&
+        at >= player.currentTime * 1000 &&
+        target.partial.startsWith(hypothesis.partial)
+      if (!continuous) {
+        channel.clear()
+        newProjection = false
+        draft.current = ''
+        onDraft('')
+        merge = reset()
+      }
+      hypothesis = target
+      fitted = false
       player.currentTime = at / 1000
       index = timeline.findIndex((c) => c.at >= at)
       if (index < 0) index = timeline.length
-      latest.current.advance(bookFair(i))
+      if (original) {
+        latest.current.onSeek?.()
+        // Jump straight to the hypothesis already on screen at the target.
+        // Do not run through earlier utterances or replay their actions.
+        if (target) {
+          draft.current = merge(target) || ''
+          if (latest.current.reading) onDraft(draft.current)
+        }
+      }
+      latest.current.advance(build(original ? (atOverview ? (after ?? at) : at) : i))
       if (i === lines.length) camera.current?.fit()
       else camera.current?.follow()
       show(i)
       progress.current.value = at
     }
+    function publish() {
+      if (!publishDue || latest.current.paused || !player.ended || atOverview) return
+      publishDue = false
+      latest.current.advance(build(after))
+    }
+    const complete = () => {
+      if (!original || atOverview) return
+      clearInterval(holdLine)
+      tick()
+      if (draft.current) {
+        channel.clear()
+        hypothesis = undefined
+        draft.current = ''
+        onDraft('')
+      }
+      finish(true)
+      if (after)
+        settle = setTimeout(
+          () => {
+            publishDue = true
+            publish()
+          },
+          Math.max(0, after - player.currentTime * 1000),
+        )
+    }
     engine.current = {
       seek,
+      publish,
+      attachProjection() {
+        if (original && hypothesis) newProjection = true
+      },
       run() {
         if (!context && window.AudioContext) {
           context = new AudioContext()
@@ -218,9 +241,13 @@ export function VoiceDemo({
     }
     player.addEventListener('playing', start)
     player.addEventListener('pause', stop)
+    player.addEventListener('ended', complete)
     return () => {
       player.removeEventListener('playing', start)
       player.removeEventListener('pause', stop)
+      player.removeEventListener('ended', complete)
+      clearInterval(holdLine)
+      clearTimeout(settle)
       clearInterval(timer)
       player.pause()
       context?.close()
@@ -228,19 +255,47 @@ export function VoiceDemo({
       onDraft('')
       onPlaying(false)
     }
-  }, [channel, camera, onDraft, onPlaying])
+  }, [channel, camera, onDraft, onPlaying, lines, timeline, build, overview, original, after])
   useEffect(() => {
     if (paused) audio.current.pause()
+    else engine.current?.publish()
   }, [paused])
   return (
-    <div className="voice-demo" hidden={stage} role="group" aria-label="书展现场试讲">
-      <audio src="/art/book-fair.mp3" ref={audio} preload="auto" />
+    <div
+      className="voice-demo"
+      hidden={stage}
+      role="group"
+      aria-label={label}
+      data-voice-story={live.voiceDemo === true ? 'book' : live.voiceDemo}
+    >
+      <audio src={src} ref={audio} preload="auto" />
       <button type="button" className="voice-run" onClick={toggle}>
         {playing ? <Pause size={15} /> : done ? <RotateCcw size={15} /> : <Play size={15} />}
-        {playing ? '暂停' : done ? '重新试讲' : audio.current?.currentTime ? '继续试讲' : '播放试讲'}
+        {playing
+          ? '暂停'
+          : original
+            ? done
+              ? '重新回放'
+              : audio.current?.currentTime
+                ? '继续回放'
+                : '播放原声'
+            : done
+              ? '重新试讲'
+              : audio.current?.currentTime
+                ? '继续试讲'
+                : '播放试讲'}
       </button>
-      <span>{error ? '声音加载失败，请重试' : '合成旁白 · 模拟转写'}</span>
-      <div ref={chapters}>
+      <span role="status" data-error={error || undefined}>
+        {error ? (
+          '声音加载失败，请重试'
+        ) : (
+          <>
+            {live.voiceDemo === 'wetland' && <strong>虚构故事</strong>}
+            <span>{description}</span>
+          </>
+        )}
+      </span>
+      <div ref={chapters} role="group" aria-label="试讲章节">
         {[...lines.map((l) => l[2]), '全图'].map((name, i) => (
           <button
             type="button"
@@ -252,7 +307,7 @@ export function VoiceDemo({
           </button>
         ))}
       </div>
-      <progress ref={progress} max={49900} value={0} aria-label="试讲进度" />
+      <progress ref={progress} max={duration} value={0} aria-label="试讲进度" />
     </div>
   )
 }

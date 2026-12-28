@@ -4,15 +4,55 @@ import {
   captionChannel,
   captionTail,
   previousLine,
+  carryTime,
+  voiceChange,
   voiceLines,
   voicePosition,
   voiceOverlap,
 } from '../src/fieldVoice.js'
+
+test('快速切句时用空行读完否定和数字，原过期时刻、清空和单行上限仍有效', () => {
+  const final = { text: '就没有法律的强制性要求', final: true, settledAt: 100, expires: 2450 }
+  assert.equal(carryTime(final, 1100), 1100)
+  assert.equal(carryTime({ ...final, text: '这里有五条河涌' }, 1100), 1100)
+  assert.equal(carryTime({ ...final, text: '下面我们换个话题' }, 1100), 0)
+  assert.equal(carryTime({ ...final, expires: 1780 }, 1100), 680)
+  assert.equal(carryTime({ ...final, expires: 1250 }, 1100), 0)
+  assert.equal(carryTime({ ...final, final: false }, 1100), 0)
+  assert.equal(carryTime(null, 100), 0)
+})
 import { publisher, subscriber } from '../src/engine/publication.js'
 import { layoutField, stabilizeField } from '../src/fieldLayout.js'
 import { resolveFieldView } from '../src/fieldCamera.js'
 import { continuousScale } from '../src/continuousCanvas.js'
 import { planField } from '../src/engine/plan.js'
+
+test('换行、整词扩展和同句纠正时，只有变化的字才重新入场', () => {
+  const frame = (text, extra) => ({ serial: 4, text, ...extra })
+  const first = frame('这片沿海湿地面积为700')
+  const next = frame(first.text + '亩')
+  assert.deepEqual(voiceChange(first, next), { from: first.text.length, until: next.text.length, append: true })
+  assert.deepEqual(voiceChange(next, { ...next, final: true }),
+    { from: next.text.length, until: next.text.length, append: false })
+  assert.deepEqual(voiceChange(frame('这片街区会拆迁'), frame('这片街区不会拆迁', { final: true })),
+    { from: 4, until: 5, append: false })
+  assert.deepEqual(voiceChange(frame('这里  会保留'), frame('这里 会保留红树')),
+    { from: 6, until: 8, append: true })
+  const words = voiceLines('𠀀会保留700亩', 18).visible.flat()
+  assert.equal(words.at(-1).offset, 4)
+  assert.deepEqual(voiceChange(frame('𠀀会保留'), frame('𠀀会保留700亩')),
+    { from: 4, until: 8, append: true })
+})
+
+test('截窗只延续同一句的重叠部分，新发言与清空均独立入场', () => {
+  const input = Array.from({ length: 97 }, (_, i) => String.fromCodePoint(0x20000 + i)).join('')
+  const first = { serial: 9, text: captionTail(input.slice(0, -2)) }
+  const next = { serial: 9, text: captionTail(input), clipped: true, continued: true }
+  assert.deepEqual(voiceChange(first, next), { from: 64, until: 65, append: true })
+  assert.deepEqual(voiceChange(first, { ...next, serial: 10 }), { from: 0, until: 65, append: true })
+  assert.deepEqual(voiceChange(null, next), { from: 0, until: 65, append: true })
+  assert.equal(voiceChange(first, { ...first, serial: 10 }).from, 0)
+})
 
 test('长句的字幕窗口分段前进，优先从标点后开始，保留完整的 Unicode 字符', () => {
   const clause = '很久以前，' + '山'.repeat(92)
@@ -41,6 +81,40 @@ test('两句同帧时第二行留给新话，上一句更正从结尾回排一�
   assert.equal(previousLine('东郊一个小小的区域。可是传教士先把那个。', 18), '可是传教士先把那个。')
   assert.equal(previousLine('甲馆不是三百座。', 18), '甲馆不是三百座。')
   assert.equal(previousLine('请注意这个时间已经改到周六上午。', 9).endsWith('周六上午。'), true)
+})
+
+test('同一长稿逐次增加后等待 5104 毫秒仍未淡出，正式更正立即接手，两端清屏不延迟', () => {
+  let now = 0
+  const host = [], screen = []
+  const remote = captionChannel(undefined, () => now)
+  remote.subscribe(e => screen.push(e))
+  const source = captionChannel(e => remote.receive(e), () => now)
+  source.subscribe(e => host.push(e))
+  source.configure('demo', true)
+  source.connect(true)
+  const words = '在这个时间点部门是必须把他相关的文件地图数据公开而且得邀请公众去给意见他也一定会回馈'
+  const id = {}
+  source.text(words.slice(0, 12), false, id)
+  now += 1250
+  source.text(words.slice(0, 26), false, id, words.slice(0, 12))
+  assert.equal(host.at(-1).expires - now, 4200)
+  now += 1300
+  source.text(words, false, id, words.slice(0, 26))
+  assert.equal(host.at(-1).expires - now, 5500)
+  now += 5104
+  assert.ok(screen.at(-1).expires - 320 > now)
+  source.text(words + '。', true, id, words)
+  assert.equal(screen.at(-1).expires - now, 2350)
+  source.text(words, false, {})
+  assert.equal(screen.at(-1).expires - now, 4200, '孤立长稿不续时')
+  source.clear()
+  const count = screen.length
+  remote.receive({ text: words, serial: 3, final: false, expires: now + 5501 })
+  remote.receive({ text: '短句', serial: 3, final: false, expires: now + 5300 })
+  remote.receive({ text: words, serial: 3, final: true, expires: now + 5300 })
+  assert.equal(screen.length, count)
+  assert.deepEqual(screen.at(-1), { clear: true })
+  assert.deepEqual(host, screen)
 })
 
 test('字幕仅在本场开启，禁播时已开始的句子、重连前的稿子不补播', () => {

@@ -8,6 +8,22 @@
 
 ## 用一张画布做现场投影
 
+**随声入图**　[春日书展](./previews/书展现场·跟随发言.html) · [湿地试讲](./previews/随讲场景/湿地试讲.html) · [本机 Mac 试用版入口](#mac-应用管理)
+
+书展开场说到第一句时，书页会翻开。点「回到甲馆」，留意原有的「总容量 300 人」。听到明确的回访指令，镜头会先回到这个位置。等新信息确认后，画布才会单列「可用座位 260 个」。点「全图」可查看两处记录。湿地试讲可点「幸存」，观察原话在提纲下方换行，右侧插画仍完整可见。
+
+这两个离线试讲使用合成旁白和预设转写。真实收音请用本机应用，在征得现场同意后开启「字幕上屏」和「跟随发言」。明确指向唯一已公开节点的中文回访指令才会触发提前取景。改口或撤回时取消预览。字幕优先用当前分支附近的空白，必要时退到底部。系统开启「减少动态效果」时，书页直接显示翻完的样子。
+
+**湿地随讲述变化 · 本机复核**　[原声双屏回看](./previews/随讲场景/从这里看.html) · [Mac 实听受损段](./previews/随讲场景/Mac实听·湿地受损.mp4) · [Mac 实听承诺段](./previews/随讲场景/Mac实听·补种承诺.mp4) · [验收记录](./previews/随讲场景/验收.md)
+
+这次复核用的是[随讲精修版归档](./release/历史归档/2026-12-28-应用整理/07-随讲精修版-织语试用版.zip)。打开带本机原声节选的试用版，在「示例画布」选「原声 · 湿地受损」或「原声 · 保留与补种」。点「演示选项」打开独立投影窗口，再点「播放原声」。按 `T` 可核对听写和本场专名修正。补种段播完后约四秒，正式要点落在画布上。口头承诺只增加测量线与计划旗，保留原有树桩。想看实际栽苗和后续恢复，可另选虚构试讲「湿地的变化」。
+
+试用包只带两段原声、对应的历史听写和公开湿地分支。标准构建及网页不附带这些录音。「Mac 实听」录像用 1 倍速原声代替麦克风输入，经试用版的「开始收音」重新听写。「Mac 示例」重放包内两段，「转写侧栏」可对照当时的听写时序与完整导图。在回看页暂停后切换版本，可在同一秒对比。可单看讲者端或大屏，按逗号或句号逐帧看动作。
+
+**落笔成画 · 本机试用**　[书展、原声双屏与笔触特写](./previews/落笔成画/从这里看.html) · [湿地和结语的新旧对照](./previews/落笔成画/原声·两版对照.mp4)
+
+在「无限画布」选择「视觉」，打开「播放动效与 GIF」。镜头停稳后，新插画从轮廓画到细节，成品图片按笔刷轨迹逐渐显现。数字与正文可以先读。回访同一张图时保留成品，手动取景、全图、静态导出与系统「减少动态效果」也保留成品。插画只提示公开要点里提到的事物，建筑、路线与景物不表达真实比例和数量。笔绘试用版单独构建，已发布的桌面版和网站保持原样。
+
 **春日书展 · 跟随发言**　[离线交互试讲](./previews/书展现场·跟随发言.html)　仅开发机可看 [50 秒独立大屏实录](./previews/书展现场·大屏实录.mp4) · [同段音频交给本机 Whisper](./previews/书展现场·本机听写实录.mp4)
 
 在首页选「示例画布 → 春日书展」，点「播放试讲」。试讲用合成旁白、预设转写和已整理的示例要点，声音电平从播放中的音频读取。可直接点「两馆对比」看临时错字修正，点「回到甲馆」看可用座位和总容量的区别，再点「全图」。本机听写实录则把同一段旁白送进 Chrome 虚拟麦克风，使用本机 Whisper、专名词表和原文摘录，保留识别错误及实际等待时间。离线页面可试讲，真实收音需启动本机服务或使用支持收音的版本。
@@ -86,7 +102,8 @@
 | --- | --- | --- |
 | 本机开发 | `npm run dev` | Vite 加载 [前端](./src/main.jsx)，通过 [开发配置](./vite.config.js) 挂载本机 API |
 | Railway 网页版 | `bash scripts/railway-build.sh` | 输出独立上传目录，包含静态页面、[生产服务器](./server/railway.js) 和 Dockerfile。构建命令不会发布 |
-| Apple 芯片 Mac | `npm run build:mac` | [Electron 主进程](./desktop/main.js) 启动[本机服务](./desktop/service.js)，生成 `release/织语.app` |
+| Mac 试用版 | `npm run build:mac` | 原位更新 `~/Applications/织语试用版.app`，由 [Electron 主进程](./desktop/main.js) 启动[本机服务](./desktop/service.js) |
+| Mac 正式版 | `npm run build:mac:release` | 只生成 `release/织语.zip`，安装与升级见 [Mac 应用管理](#mac-应用管理) |
 | 离线单页 | `npm run build` | 生成 `Forma.html`、两套视觉引擎试演和四轮实测页面，单页不包含服务端 API |
 
 修改画布和交互可从 [App.jsx](./src/App.jsx)、[Studio.jsx](./src/Studio.jsx) 和 [Board.jsx](./src/Board.jsx) 入手。两端通过 [backend.js](./server/backend.js) 共用 AI、语音和手机配对逻辑。独立的部署入口负责处理登录、访问权限和连接方式。
@@ -211,13 +228,27 @@ M0 / M1 已接入本机并行核对，默认关闭。可查看 [79 秒关键片�
 - ⌘0 回到全景，⌘1 至 ⌘4 聚焦这一页的对应话题。⌘Return 进入或退出演示，⇧⌘P 打开独立投影窗口。外接显示器处于扩展模式时优先使用另一块屏幕。
 - 网页版和桌面版共用系统钥匙串的已保存密钥与本机用量账本。桌面端启动只检查已存密钥的条目。首次使用某家服务时，macOS 可能请求读取「Forma Canvas · API」里的对应密钥。选择现场收音时系统可能请求麦克风权限。临时密钥、最近画布、收藏和界面偏好按应用分别存储。为兼容旧数据，保留 Forma 的内部标识和离线文件名。
 - 在信任的织语版本中，如果希望记住某家服务的授权，可在系统弹窗中选择「始终允许」。不同服务的密钥分别授权。从临时签名切换到开发签名后，首次使用每项密钥时可能再问一次。拒绝后，本次运行的自动任务会暂停读取该项。需要重新授权时，在「模型设置 → API 密钥」选中该服务，点「测试连接」。
-- 构建时在 Apple 芯片 Mac 上运行 `npm ci` 和 `npm run build:mac`，随后用 `npm run install:mac` 安装到 `~/Applications/织语.app`。退出织语后使用 `npm run install:mac -- --update` 升级。也可追加 `--when-closed`，让安装程序等织语正常退出后再替换。构建会验证 Electron 包的 SHA-256 与本地应用签名，目前仅供本机使用，未做开发者公证。
+
+### Mac 应用管理
+
+Apple 芯片 Mac 在个人「应用程序」目录只保留「织语」和「织语试用版」。首次构建先运行 `npm ci`。两版独立保存画布与偏好。
+
+- **日常打包**　先保存并退出试用版，再运行 `npm run build:mac`。每次只更新 `~/Applications/织语试用版.app`。原程序仍在运行、目标是其他文件或签名不匹配时，保留旧版。旧命令中的 `ZHIYU_BUILD_EDITION` 只用于区分录制素材目录。确需附带本机节选时，可加 `ZHIYU_LOCAL_EXCERPTS=1`，含这些录音的包仅限本机。
+- **正式版**　运行 `npm run build:mac:release` 生成 `release/织语.zip`。首次安装使用 `npm run install:mac`。已有正式版时用 `npm run install:mac -- --update` 更新 `~/Applications/织语.app`。可追加 `--when-closed` 等待应用正常退出。安装程序从压缩包提取并核验签名，完成后清理临时文件。构建会验证 Electron 包的 SHA-256 与本地应用签名，目前仅供本机使用，未做开发者公证。
+- **历史演示**　[本机版本索引](./release/版本索引.md)记录了旧版和实录的对应关系。录制工具在系统临时目录组装测试程序，完成后清理，保留视频、图片和日志。
 - 构建默认用本机有效的 Apple Development 证书。同一开发者有多张证书时优先选到期最晚的。有多个开发者时，用环境变量 `ZHIYU_SIGN_IDENTITY` 指定证书的 SHA-1 指纹。没有可用证书时仅能临时签名。构建和安装在替换已有开发签名版前，会用 macOS 检查新版能否沿用原应用的签名身份，校验失败会保留原版。
 - 桌面服务只监听本机 48376 端口，应用关闭后停止。安装脚本在有本机听写环境时将其复制到 `~/Library/Application Support/织语/Speech`，继续使用当前 Mac 的 Python 解释器和已缓存的 Whisper 模型。单独复制应用到另一台电脑不会带走本机模型、密钥或会议记录。
 
+## 语音与动画集成版
+
+- 在首页选「现场收音」或「导入录音」，展开「更多设置」。场景词表、CSV / TXT 专名导入、整理时跳过疑似口误、讲者端 2D 浮窗可分别选择。疑似口误的原话仍保留。录音转写后可暂停、继续、回放和按节点回访，浮窗可拖动或恢复自动避让。浮窗只用于本场讲者预览，独立投影仍以原有的公开画布为准。
+- 默认关闭额外的 2D 浮窗。勾选后默认在本地编排，已有的无限画布随声动画继续使用原设置。可在开发服务或桌面进程中设置 `ZHIYU_ANIMATION=1` 预选浮窗。只有显式设置 `ZHIYU_ANIMATION_AI=1` 才会为开启的浮窗请求云端编排，`ZHIYU_ASR_AI=1` 单独开启云端同音词校对。两者会发送相应的定稿或待核对语句及上下文，可能产生费用。若需全程本机处理，请同时选择本机听写、原文摘录或本机千问、本地配图，并保持额外云服务关闭。
+- 本机访谈联调可运行 `node scripts/check-local-animation.mjs`。需本机 Whisper、已安装的项目依赖、可用的测试内核路径 `CHROME_BIN`。可用 `ZHIYU_SPEECH_HOME` 指向现有语音环境，`UI_SHOTS` 指定截图目录。脚本使用本机测试服务和仓库样本，按普通话文件导入路径统计识别误差。分段听写基准请另跑 `npm run check:asr`。
+- Windows x64 可用 `start.bat` 启动开发版。按需运行 `node scripts/setup-whisper-win.mjs` 安装本机听写，默认使用当前账户的 `%APPDATA%\织语\Speech`，显式指定的语音环境优先。桌面打包使用 `npm run build:win`，须在 Windows x64 实机执行。
+
 ## 先看效果
 
-在 Mac App 或[本机演示台](http://127.0.0.1:5173/)首页选择「现场收音」「导入录音」或「粘贴文字」，选好风格后直接开始。导入录音仅用本机 Whisper，单个文件最大 100 MB，最长 30 分钟。粘贴文字最多 12000 字，选择云端整理后整段只请求一次。原文和提纲会保存在本机的「画布库」。
+在 Mac App 或[本机演示台](http://127.0.0.1:5173/)首页选择「现场收音」「导入录音」或「粘贴文字」，选好风格后直接开始。导入录音优先用本机 Whisper。选择百炼 Fun-ASR 时，需逐个文件确认上传。单个文件最大 100 MB，最长 30 分钟。粘贴文字最多 12000 字，选择云端整理后整段只请求一次。原文和提纲会保存在本机的「画布库」。
 
 打开右上角「示例画布」可以播放[创作者访谈](http://127.0.0.1:5173/?open=demo)，也可以查看虚构的河岸图表与两份老码头市集同稿实测。[DeepSeek Flash 结果](./previews/voxweave-deepseek.png)和[GPT-4o mini 结果](./previews/voxweave-gpt.png)使用同一段中文虚构发言，封面取自本地图库，查看示例不会产生新的模型调用。访谈声音由语音合成生成，人名、数字和情境仅用于展示。
 
@@ -293,7 +324,10 @@ M0 / M1 已接入本机并行核对，默认关闭。可查看 [79 秒关键片�
 
 1. 点「现场画布」，填主题，按需填人名、地名、产品名等专有名词。默认勾选当前浏览器自动保存。共用电脑可取消，发言前先征得现场参与者同意。
 2. 点「开始收音」，或在本机听写模式点「导入录音」。支持浏览器可解码的音频，每个文件最长 30 分钟、最大 100 MB。同一场画布按收音或导入的时长累计时间，停录后的间隔不计入。点击原文能校对文字和发言人。程序不另存音频文件。
-3. 点话题聚焦，点要点单独展示。在讲者的「现场记录」里，可定位模型整理该话题时参考的发言段落。高亮表示同一批相关原文，无法证明每个要点逐字准确。停录后可校对提纲、撤销上一次提纲改动，或在整理失败时重试。修改原文后，请另行核对模型提纲。
+3. 点话题聚焦，点要点单独展示。高亮标出整理该话题时参考的同一批原话。收音结束、整理完成后，可以在讲者端校对。
+   - **数字或原话有误**。打开「现场记录」，点选对应发言，直接修改转写。系统在本机根据发言来源、引文、数值和单位预览关联要点，不另发模型请求。比如甲乙两馆的容量分别是 300 人、200 人，改甲馆为 350 人，预览里只应出现甲馆。点击「保存并更新画布」，原文、提纲和公开节点一起更新。「取消」不改变投影，「撤销」恢复上一次修改。
+   - **有歧义时**，在原话下方检查标有「待核对」的要点，必要时直接改写，勾选核对后再保存。点「调整」也可以修改系统给出的建议。仅讲者能看到草稿。拆分发言、隐私限制和缺少依据等情况仍按原有流程处理。若界面提示提纲待核对，请先检查提纲再重新展示。
+   - **仅调整结构或表述**，用「校对提纲」再点「更新画布」。这一步保留现场原话。整理失败时可以重试。
 4. 点击「配图」可以给主题或某一分支上传图片。点「搜图」才会将关键词发给 Wikimedia Commons，选择后可核对许可与来源。[接口说明](https://www.mediawiki.org/wiki/API:Imageinfo)和[复用说明](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia)可供参考。配置云服务后可单独按需生图。
 5. 点右上角「全屏演示」放映。用左右键翻话题，0 回到全景，F 切换全屏，T 打开或收起转写。滚轮缩放，拖动空白处平移。播放示例时，用空格暂停或继续，用时间轴跳转。自动跟随关闭后可自由取景。
 6. 「全屏演示」旁的下拉菜单可以打开独立投影窗口。将窗口移到扩展显示器并双击全屏。独立窗口同步画布和镜头，保留逐字稿、原始输入、密钥和校对按钮在主窗口。使用系统镜像投屏时，观众会看到整个主窗口。
@@ -314,14 +348,25 @@ M0 / M1 已接入本机并行核对，默认关闭。可查看 [79 秒关键片�
 
 ### 本机语音和观点整理
 
-在 macOS 上复现本机听写环境可用以下命令。Python 依赖和权重独立于可携带的 HTML。
+Python 依赖和权重独立于可携带的 HTML。虚拟环境解释器路径各平台不同：macOS/Linux 为 `.venv/bin/python`，Windows 为 `.venv\Scripts\python.exe`，启动脚本会自动探测。
+
+macOS / Linux：
 
 ```sh
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements-local.txt
 ```
 
-- 安装 [faster-whisper 中文可用的多语种权重](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo)到 `.models/whisper`，或在启动服务前用环境变量 `FORMA_ASR_PATH` 指向完整模型目录。服务也能读取本机对应的 Hugging Face 缓存。Apple Silicon 默认用 MPS，若设备不支持可设 `FORMA_ASR_DEVICE=cpu`。
+Windows（PowerShell，先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)）：
+
+```powershell
+uv venv .venv --python 3.12
+uv pip install --python .venv\Scripts\python.exe -r requirements-local.txt
+```
+
+Windows 的语音合成重建脚本 `scripts/audio.mjs` 改用系统自带的 SAPI 中文语音（无需 macOS 的 `say`），需先安装 FFmpeg。API 密钥在 Windows 上存入系统凭据管理器（Credential Manager），macOS 存钥匙串，均不写入前端。
+
+- 安装 [faster-whisper 中文可用的多语种权重](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo)到 `.models/whisper`，或在启动服务前用环境变量 `FORMA_ASR_PATH` 指向完整模型目录。服务也能读取本机对应的 Hugging Face 缓存。Apple Silicon 默认用 MPS，Windows 与其它设备默认用 CPU/int8，可用 `FORMA_ASR_DEVICE` 覆盖。
 - 分人选项还需要 [3D-Speaker ONNX 模型](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_large_sv_zh-cn_3dspeaker_16k.onnx)，存为 `.models/speaker.onnx`。参考 [sherpa-onnx 示例](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/speaker-identification-with-vad-dynamic.py)。每次收音单独按声音特征聚类，最多 6 个匿名编号，声纹向量只在工作进程内保留。短句、回声和重叠发言容易错分。
 - 本机运行 Ollama 并安装 Qwen3 GGUF 模型即可启用千问。此次使用 `qwen3:4b-instruct-2507-q4_K_M`。程序只询问本机 11434 端口的已有模型，不自动拉取权重。参见 [Ollama 结构化输出](https://docs.ollama.com/capabilities/structured-outputs)。没有可用模型时仍能输入提纲或选「原文摘录」。
 - [中文转写评测](./中文转写评测.md)记录样例成绩和实录验收建议。
@@ -333,7 +378,7 @@ uv pip install --python .venv/bin/python -r requirements-local.txt
 在「默认模型」分别选转写、实时导图、纪要、按需配图。新建现场画布时会再次显示所选服务。首次默认优先本机 Whisper，有 DeepSeek 密钥时默认用其处理实时导图和纪要。切换到纯本机可选 Whisper 和本机千问或原文摘录，按需配图选「仅本地配图」。试跑 92 秒入口始终走本机。云端操作可能计费。
 
 - 可在「模型设置」→「阿里百炼」配置北京地域工作空间 ID 和该空间的密钥，再为新画布选择 Fun-ASR 实时。参考[百炼客户端事件](https://help.aliyun.com/zh/model-studio/fun-asr-client-events)和[服务端事件](https://help.aliyun.com/zh/model-studio/fun-asr-server-events)。音频和专名提示发送到选定服务，复听仅在本机执行。
-- 选择 [OpenAI 实时转写](https://developers.openai.com/api/docs/guides/realtime-transcription/) 会向 gpt-live-transcribe 发送单声道语音和专名提示，采用简体中文和英文语言提示。Gemini 可分段转写。云端不自动区分发言人。录音文件导入使用本机 Whisper。
+- 选择 [OpenAI 实时转写](https://developers.openai.com/api/docs/guides/realtime-transcription/) 会向 gpt-live-transcribe 发送单声道语音和专名提示，采用简体中文和英文语言提示。Gemini 可分段转写。云端不自动区分发言人。录音文件导入支持本机 Whisper 和经确认的百炼 Fun-ASR。
 - 选择云端实时导图时，会发送主题、相关提纲和新发言。DeepSeek Flash 还会收到最多 80 个已有话题的编号及名称，随提纲返回有原话依据的事件。手动 Pro 复核另行计费，范围见[视觉判断](./织语视觉引擎设计.md)。「AI 纪要」发送标题、发言人标签和文字。纪要不包含音频请求。DeepSeek Flash 和 GPT-4o mini 做过同稿文案测试。Gemini 可读取模型列表，生成请求因项目预付额度耗尽未完成。
 - 点击「现场记录」→「配图」，可为封面或某个话题输入画面描述。DeepSeek 输出几何形状，程序按限定画板与色板绘制 SVG。也可调用 [OpenAI Image API](https://developers.openai.com/api/docs/guides/image-generation/) 或 Gemini 图像模型。生成前会提交画面描述和风格提示，确认应用后再替换图片。默认自动配图仅使用本机素材。本场单独开启 GPT 补图后，返回的图片会再次核对适用条件，再自动应用。
 

@@ -1,3 +1,12 @@
+import { hits } from './fieldWires.js'
+import { headingTerms } from './engine/publicTerms.js'
+import { liveSourceSafe } from './motion/album.js'
+
+// Allow a visibly growing, multi-line draft to survive one slow local
+// final. This is a ceiling from the last update, never a text queue.
+const longDraftMs = 5500
+const longLine = (text) => Array.from(text).length >= 28
+
 // The caption channel deliberately has no snapshot or history. A new
 // destination can join at the next utterance, never halfway through a draft.
 export function captionChannel(send, now = Date.now) {
@@ -10,6 +19,8 @@ export function captionChannel(send, now = Date.now) {
     publicScreen = false,
     remoteBlocked
   let visibleUntil = 0,
+    growth = 0,
+    followingChinese = false,
     lastLevel = -Infinity,
     serial = 0
   function emit(event) {
@@ -20,6 +31,7 @@ export function captionChannel(send, now = Date.now) {
     if (connected && publicScreen && current !== remoteBlocked) send(data)
   }
   function clear() {
+    followingChinese = false
     if (current) blocked.add(current)
     if (visibleUntil) publish({ clear: true })
     visibleUntil = 0
@@ -35,7 +47,15 @@ export function captionChannel(send, now = Date.now) {
     receive(data) {
       if (data?.clear) emit({ clear: true })
       else if (Number.isFinite(data?.level)) emit({ level: Math.max(0, Math.min(1, data.level)) })
-      else if (typeof data?.text === 'string' && data.expires > now() && data.expires <= now() + 5000)
+      else if (
+        data?.hold === true &&
+        Number.isSafeInteger(data.serial) &&
+        data.expires > now() &&
+        data.expires <= now() + 5000
+      )
+        emit({ hold: true, serial: data.serial, expires: data.expires })
+      else if (typeof data?.text === 'string' && data.expires > now() &&
+          data.expires <= now() + (data.final === false && longLine(data.text.slice(-192)) ? longDraftMs : 5000))
         // Bound work on received strings while keeping the same 96 Unicode
         // code points the presenter sent, including characters outside BMP.
         emit({
@@ -43,6 +63,14 @@ export function captionChannel(send, now = Date.now) {
           final: !!data.final,
           serial: data.serial,
           expires: data.expires,
+          ...(data.clipped || data.text.length > 192 || Array.from(data.text).length > 96
+            ? { clipped: true }
+            : {}),
+          ...(data.clipped && data.continued === true ? { continued: true } : {}),
+          ...(data.clipped === true && data.continued === true && data.final === false &&
+              data.pictureSafe === true && data.text.length <= 192 && Array.from(data.text).length <= 96
+            ? { pictureSafe: true }
+            : {}),
         })
     },
     configure(id, allowed, project = true) {
@@ -56,7 +84,15 @@ export function captionChannel(send, now = Date.now) {
       remoteBlocked = current
     },
     clear,
-    text(text, final, token) {
+    // Pausing a local rehearsal may keep a still-visible line in place.
+    // It never retransmits text or revives an expired/blocked utterance.
+    hold() {
+      if (!enabled || !current || now() >= visibleUntil) return false
+      visibleUntil = now() + 4200
+      publish({ hold: true, serial, expires: visibleUntil })
+      return true
+    },
+    text(text, final, token, previous) {
       if (!text?.trim()) return clear()
       if (!enabled || blocked.has(token)) {
         blocked.add(token)
@@ -64,12 +100,37 @@ export function captionChannel(send, now = Date.now) {
       }
       if (current !== token) {
         current = token
+        growth = 0
         serial++
       }
       // Trim transmission, not the Studio transcript. Never send a source
       // id, voice label, recording handle, or even the local utterance token.
-      visibleUntil = now() + (final ? 2350 : 4200)
-      publish({ text: captionTail(text), final, serial, expires: visibleUntil })
+      // A short, isolated first guess in a different script often lasts
+      // only one packet ("Wait" → "我们"). Keep acronyms, mixed lines,
+      // continued English and all finals. Never edit the transcript.
+      if (!final && followingChinese && !previous && /^\s*[a-zA-Z][a-z]{1,3}\s*$/u.test(text)) return
+      if (final) followingChinese = /\p{Script=Han}/u.test(text)
+      const display = final ? text : captionDraft(text)
+      if (!display.trim()) return
+      const tail = captionTail(display)
+      if (!final && previous && text.length > previous.length) growth = Math.min(2, growth + 1)
+      const keep = growth >= 2 && longLine(tail)
+      visibleUntil = now() + (final ? 2350 : keep ? longDraftMs : 4200)
+      // A rolling window may still describe an *existing* highlight. Permit
+      // continuation only when every omitted character is unchanged. Do not
+      // send the omitted prefix or hold a transcript in the caption channel.
+      const cut = display.trim().length - tail.length
+      const continued = cut > 0 && previous?.trim().startsWith(display.trim().slice(0, cut))
+      publish({
+        text: tail,
+        final,
+        serial,
+        expires: visibleUntil,
+        ...(cut > 0 ? { clipped: true } : {}),
+        ...(continued ? { continued: true } : {}),
+        // Only pass the result of the full-source check. The prefix stays local.
+        ...(cut > 0 && continued && !final && liveSourceSafe(text) ? { pictureSafe: true } : {}),
+      })
       if (final) blocked.add(token)
     },
     level(value) {
@@ -81,6 +142,32 @@ export function captionChannel(send, now = Date.now) {
       publish({ level: Math.round(Math.min(1, Math.max(0, value)) * 32) / 32 })
     },
   }
+}
+
+// Dictation may briefly emit mixed scales ("300百多") or just the
+// first digit of an area. Wait for the unit, preserving everything
+// already spoken before it. The transcript and final stay verbatim.
+export function captionDraft(text) {
+  // A lone Latin letter is commonly replaced by an entire first word.
+  // Keep it in the raw transcript and show it if it is the final answer.
+  if (/^\s*[A-Za-z]\s*$/u.test(text)) return ''
+  return text
+    .replace(/\d{3,}百多(?:亩)?(?:的?红树林?)?[，。]?$/u, '')
+    // A unit is still being decoded after an area. Never supply an area
+    // unit ourselves, or trim a duration with a verb such as 停留.
+    .replace(/(湿地(?:的?面积)?(?:大概|大约|约)?有\s*)(?:\d+|[零〇一二两三四五六七八九十百千万]+)多?分钟[。]?$/u, '$1')
+    // In a spatial count, a cut on the classifier can sound like a
+    // price. Hold just that trailing quantity until its noun or final.
+    // Do not delay an actual quote, a cost, or a completed count.
+    .replace(
+      /((?:上面|下面|里面|两边|两岸|沿岸|岸边|周边|附近|这里|那里)(?:还|原来)?有(?:大概|大约|约)?\s*)(?:\d+(?:,\d{3})*(?:\.\d+)?|[零〇一二两三四五六七八九十百千万]+)\s*块\s*$/u,
+      '$1',
+    )
+    // The acoustic cut can land on the first sound of a unit ("700亿"
+    // before "700亩"). Never guess its replacement or show a partial
+    // number. A following unit, a complete clause or the final releases it.
+    .replace(/(?<![\d.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?\s*(?:万亿|亿|万)\s*$/u, '')
+    .replace(/(补种|补植|补栽|砍伐)\s*\d{1,6}$/u, '$1')
 }
 
 // Move the bounded transport window in blocks, not one glyph at a time.
@@ -95,10 +182,52 @@ export function captionTail(text) {
 }
 
 const segmenter = typeof Intl.Segmenter === 'function' && new Intl.Segmenter('zh', { granularity: 'word' })
+
+// A pause alone says nothing about a topic change. During continuous
+// speech, let the line carry emphasis once a full new thought has passed
+// without referring to the highlighted card. This is a visual hint only:
+// it never selects a destination or remembers words from a live draft.
+function mentionsPoint(line, label) {
+  if (!segmenter || !label) return false
+  const tail = line.slice(-36).toLowerCase()
+  for (const { segment } of segmenter.segment(label)) {
+    if (segment.length < 2) continue
+    if (/^[a-z][a-z0-9]{2,}$/iu.test(segment) && tail.includes(segment.toLowerCase())) return true
+    if (headingTerms(segment).some((term) => tail.includes(term))) return true
+  }
+  return false
+}
+
+export function captionFocus(prior, camera, event, now) {
+  const world = camera?.world
+  const point = world?.byId?.get(world.activeId)
+  if (!point || point.opening || camera.mode || camera.settled === false || world.previewFocus ||
+      !camera.captionHeight || event.clear || !event.text) return null
+  const size = Array.from(event.text).length
+  const same = prior?.id === point.id
+  const before = same && prior.serial === event.serial ? prior.size : 0
+  const growth = Math.max(0, size - before)
+  const state = { id: point.id, serial: event.serial, size }
+  if (!same || mentionsPoint(event.text, point.label))
+    return { ...state, since: now, added: 0, leading: false }
+  const added = prior.added + growth
+  return {
+    ...state,
+    since: prior.since,
+    added,
+    leading: prior.leading || (growth > 0 && added >= 20 && now - prior.since >= 4200),
+  }
+}
 const emphatic =
-  /并未|没有|不再|取消|更正|尚未|不能|不会|不要|不是|[二三四五六七八九十百千万两〇\d]|(?:周|星期)[日天]/u
-const protectedWord =
-  /[甲乙丙丁戊己庚辛壬癸]馆|(?:并未|没有|不再|尚未|不能|不要|不会|未能|不是|已经|已)?(?:取消|开放|举办|确定|开始|通过|结束|签约|公布|完成|改期|延期)|(?:周|星期)[日天一二三四五六]|[0-9]+(?:[.,:]\d+)*\s*(?:%|％|万|亿)?(?:分钟|小时|公里|万元|个人|人次|天|元|人|个|座|场|点|年|月|日|米|秒|页|次|家|岁)?|[零一二三四五六七八九十百千万两〇]+(?:个人|分钟|小时|个|人|座|场|点|天|元|次)?/gu
+  /并未|没有|不再|取消|更正|尚未|不能|不会|不要|不是|并非|暂不|未能|还没|不应|[二三四五六七八九十百千万两〇\d]|(?:周|星期)[日天]/u
+// Keep the sign and qualifier inside the same accent as the amount.
+// A line break between "不是" or a minus sign and the number reverses
+// its meaning for a viewer catching only the last row.
+const quantity =
+  /(?:(?:并非|不是|不超过|不到|至少|至多|超过|大约|约)\s*)?(?:(?<!\d)[+＋−－负-]\s*|零下)?[¥￥$]?(?:\d+(?:[.,:]\d+)*|[零一二三四五六七八九十百千万亿两〇]+(?:点[零一二三四五六七八九〇]+)?)(?:\s*[%％万亿])?(?:\s*(?:多?(?:公顷|亩|条|棵|块钱?|美元|欧元|港元|元)|摄氏度|度|个人|人次|分钟|小时|公里|天|人|个|座|场|点|年|月|日|米|秒|页|次|家|岁))?/u
+const fixedPhrase =
+  /[甲乙丙丁戊己庚辛壬癸]馆|(?:并未|没有|不再|尚未|不能|不要|不会|未能|不是|并非|暂不|还没|不应|已经|已|未|没|不)?(?:取消|开放|举办|确定|开始|通过|结束|签约|公布|完成|改期|延期|推平|填平|填埋|补种|保留|砍掉|拆迁)|(?:周|星期)[日天一二三四五六]/u
+const protectedWord = new RegExp(fixedPhrase.source + '|' + quantity.source, 'gu')
 const pause = /^[，、。！？：；,.!?…）”」]/u
 const sizeOf = (word) =>
   Array.from(word).reduce(
@@ -106,12 +235,109 @@ const sizeOf = (word) =>
     0,
   )
 
+const captionGlyphs = (text) => Array.from(text.replace(/\s+/gu, ' '))
+const graphemes = typeof Intl.Segmenter === 'function' && new Intl.Segmenter('zh', { granularity: 'grapheme' })
+const glyphsOf = (word) =>
+  graphemes ? Array.from(graphemes.segment(word), (g) => g.segment) : Array.from(word)
+
+// The browser can remount an entire line after a word wraps. Only the
+// changed glyphs in this turn should enter again. Store offsets, no text.
+export function voiceChange(prior, next) {
+  const before = prior && prior.serial === next.serial ? captionGlyphs(prior.text) : []
+  const after = captionGlyphs(next.text)
+  let from = 0
+  while (from < before.length && before[from] === after[from]) from++
+  if (next.continued && next.clipped && from < before.length) {
+    // The bounded 96-glyph window advances by a clause or by a block.
+    // Only reuse a matching tail from this same, confirmed continuation.
+    for (let shift = 1; shift + from < before.length; shift++) {
+      const n = before.length - shift
+      if (n <= after.length && before.slice(shift).every((c, i) => c === after[i])) {
+        return { from: n, until: after.length, append: !next.final }
+      }
+    }
+  }
+  let tail = 0
+  while (tail < Math.min(before.length, after.length) - from &&
+    before.at(-tail - 1) === after.at(-tail - 1)) tail++
+  return { from, until: after.length - tail, append: !next.final && from === before.length }
+}
+
+// ASR can fix the opening and append a new clause in one message. Keep
+// the ordered middle on the page, even when its absolute offsets moved.
+// Only the 96-character caption window is compared, never the transcript.
+export function voiceMotionChange(prior, next) {
+  const change = voiceChange(prior, next)
+  const { from, until, append } = change
+  if (append || !prior || prior.serial !== next.serial || from === until) return change
+  const before = captionGlyphs(prior.text)
+  const after = captionGlyphs(next.text)
+  const a = before.slice(from, before.length - (after.length - until))
+  const b = after.slice(from, until)
+  if (!a.length || a.length > 96 || b.length > 96) return change
+  const rows = Array.from({ length: a.length + 1 }, () => new Uint8Array(b.length + 1))
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      rows[i][j] = a[i] === b[j] ? rows[i + 1][j + 1] + 1 : Math.max(rows[i][j + 1], rows[i + 1][j])
+  const still = new Set()
+  let i = 0, j = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      still.add(from + j)
+      i++
+      j++
+    } else if (rows[i + 1][j] >= rows[i][j + 1]) i++
+    else j++
+  }
+  return { ...change, still, addedAt: !next.final && until === after.length && i === a.length ? from + j : until }
+}
+
+// Use the recognizer's packet as one short beat. Keep digits, units and
+// corrections together. Never delay a new packet behind the preceding one.
+export function voiceBeats({ visible, tail, accent }, change, final) {
+  let beat = 0
+  const lines = visible.map((line) => line.flatMap((part) => {
+    const glyphs = glyphsOf(part.word)
+    const stressed = part === accent
+    const revision = /并非|不是|不再|还没|不能|未能|撤回|取消|更正|没有|暂不|尚未/u.test(part.word)
+    const amount = /\d|[零一二两三四五六七八九十百千万亿]+(?:多块|块|元|个|人|天|次|小时|分钟|度|米|岁|年)/u.test(part.word)
+    const emphasis = !stressed ? null : revision ? 'revision' : amount ? 'amount' : 'word'
+    const atomic = amount || revision
+    let offset = part.offset, arrivals = 0
+    const output = glyphs.map((glyph, index) => {
+      const start = offset
+      offset += Array.from(glyph).length
+      const fresh = start >= change.from && start < change.until && !change.still?.has(start)
+      const append = !final && (change.append || start >= change.addedAt)
+      const motion = fresh ? (!append ? 'correct' : emphasis || 'reveal') : undefined
+      const delay = append && fresh ? beat + (atomic ? 0 : arrivals * 13) : 0
+      if (fresh && append) arrivals++
+      return {
+        glyph,
+        offset: start,
+        motion,
+        delay,
+        emphasis,
+        edge: stressed && (glyphs.length === 1 ? 'single' : !index ? 'first' : index === glyphs.length - 1 ? 'last' : null),
+        recent: part === tail && !final,
+      }
+    })
+    if (arrivals && part.word.trim()) beat += atomic ? 44 : 34 + (arrivals - 1) * 13
+    return output
+  }))
+  // Compress a large burst as a whole so its last few groups don't all
+  // snap into view on the same frame.
+  if (beat > 128) for (const line of lines) for (const glyph of line)
+    glyph.delay = Math.round(glyph.delay * 128 / beat)
+  return lines
+}
+
 // Greedy from the start, so appending a syllable never rebalances prior
 // lines. Preserve numbers with their units and negations with the verb.
 export function voiceLines(text, columns, limit = 2) {
   const words = []
   const push = (word) => {
-    if (sizeOf(word) > columns - 1) words.push(...Array.from(word))
+    if (sizeOf(word) > columns - 1) words.push(...glyphsOf(word))
     else words.push(word)
   }
   function phrase(s) {
@@ -144,7 +370,7 @@ export function voiceLines(text, columns, limit = 2) {
       lines.at(-1).push({ word, offset })
       used += width
     }
-    offset += word.length
+    offset += Array.from(word).length
   }
   const visible = lines.slice(-limit)
   const spans = visible.flat().filter(({ word }) => /[\p{L}\p{N}]/u.test(word))
@@ -170,11 +396,26 @@ export function previousLine(text, columns) {
   return line.trim()
 }
 
+// A short final can be the first time a negation or corrected number is
+// legible. Its spare row must expire with the original utterance. Avoid
+// bringing back a line for just a few frames when speech resumes late.
+export function carryTime(final, now) {
+  if (!final?.final || !Number.isFinite(final.settledAt)) return 0
+  const important = emphatic.test(final.text.slice(-24)) || /暂不|并非|不曾|不应/u.test(final.text.slice(-24))
+  const until = Math.min(final.expires, final.settledAt + (important ? 2100 : 1450))
+  return until - now > 500 ? until - now : 0
+}
+
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
 const collides = (a, b, pad) =>
   Math.abs(a.x - b.x) * 2 < a.w + b.w + pad * 2 && Math.abs(a.y - b.y) * 2 < a.h + b.h + pad * 2
 
-export function voiceOverlap({ world, view, width, height, scale }, box) {
+export function voiceOverlap({ world, view, width, height, scale, scene, captionHeight = 0 }, box) {
+  if (box.x < box.w / 2 || box.x + box.w / 2 > width ||
+      box.y < box.h / 2 || box.y + box.h / 2 > height + captionHeight + 0.01) return true
+  if (box.docked) return box.y - box.h / 2 < height - 0.01
+  if (scene?.gutter && collides(box, scene.gutter, 1)) return true
+  if (scene?.reading) return collides(box, scene.reading.bounds, 1)
   const area = {
     x: view.x + (box.x - width / 2) / scale,
     y: view.y + (box.y - height / 2) / scale,
@@ -187,17 +428,95 @@ export function voiceOverlap({ world, view, width, height, scale }, box) {
   )
 }
 
+// A speech line belongs to the projected object. Reserve the two-line
+// footprint before the first syllable, so its length never moves the anchor.
+function besidePoint(info, extras, font, edge, space) {
+  const { world, mode, view, width, height, captionHeight, scale, scene } = info
+  if (info.settled === false || mode?.fit || mode?.region || mode?.anchor ||
+      (mode && !mode.focusId) || info.covered) return
+  const id = info.focusId || mode?.focusId || world.activeId
+  const point = world.byId?.get(id) || world.nodes.find(n => n.id === id) || world.nodes.find(n => n.opening)
+  if (!point && !scene?.reading) return
+  const anchor = scene?.reading?.bounds || {
+    x: width / 2 + (point.x - view.x) * scale,
+    y: height / 2 + (point.y - view.y) * scale,
+    w: point.w * scale,
+    h: point.h * scale,
+  }
+  if (anchor.x < 0 || anchor.x > width || anchor.y < 0 || anchor.y > height) return
+  const gap = Math.max(10, Math.ceil(font * 0.76))
+  const padding = Math.round(font * 0.36)
+  const left = anchor.x - anchor.w / 2
+  const top = anchor.y - anchor.h / 2
+  const limit = height + captionHeight - 3
+  const h = font * 3.6
+  // A connector can cross empty paper even where no label is present.
+  function crossesLine(b) {
+    if (scene?.reading || b.y - h / 2 > height) return false
+    const x = view.x + (b.x - width / 2) / scale
+    const y = view.y + (b.y - height / 2) / scale
+    const dx = (b.w / 2 + padding) / scale
+    const dy = (h / 2 + padding) / scale
+    const rect = { l: x - dx, r: x + dx, t: y - dy, b: y + dy }
+    return world.wires.some(({ points }) =>
+      points?.some((p, i) => i > 0 && hits(points[i - 1], p, rect)),
+    )
+  }
+  // Stay on the same side when switching from a title to a numbered list.
+  // Prefer below, then a side with free space, and only then above.
+  for (const side of ['below', 'right', 'left', 'above']) {
+    for (const length of [20, 16, 12]) {
+      const columns = Math.min(length, Math.floor(space / font - 2.5))
+      if (columns < 9) continue
+      const w = (columns + 2.5) * font
+      const beside = side === 'left' || side === 'right'
+      const x = beside
+        ? anchor.x + (side === 'left' ? -1 : 1) * ((anchor.w + w) / 2 + gap)
+        : clamp(point?.opening ? anchor.x : left + w / 2, edge + w / 2, width - edge - w / 2)
+      const y = beside ? clamp(anchor.y, edge + h / 2, limit - h / 2)
+        : side === 'below' ? top + anchor.h + gap + h / 2 : top - gap - h / 2
+      if (x - w / 2 < edge - 0.01 || x + w / 2 > width - edge + 0.01 ||
+          y - h / 2 < edge || y + h / 2 > limit) continue
+      const b = { x, y, w, h, columns, font, lines: 2, side }
+      if (extras.some(o => collides(b, o, padding))) continue
+      const padded = { ...b, w: w + 2 * padding, h: h + 2 * padding }
+      if (voiceOverlap(info, padded) || crossesLine(b)) continue
+      return point?.opening ? { ...b, opening: true } : b
+    }
+  }
+}
+
 // Work in projected pixels. No zoom, reading or layout decision consumes
 // caption text or audio. A fixed footprint avoids jumping as words arrive.
-export function voicePosition({ world, view, mode, width, height, scale }, extras = []) {
-  const preferred = Math.round(clamp(Math.min(width / 54, height / 29), 17, 36))
-  const edge = Math.max(8, preferred * 0.95)
+export function voicePosition(info, extras = []) {
+  const { world, view, mode, width, height, scale, scene, captionHeight = 0 } = info
+  const preferred = Math.round(clamp(Math.min(width / 64, (height + captionHeight) / 33), 16, 32))
+  const edge = Math.max(8, preferred * 0.65)
   const space = width - 2 * edge
   if (space < 7 * preferred || height < 3 * preferred) return null
-  const focusId = mode?.focusId || mode?.anchor?.primaryId || world.activeId
+  if (captionHeight >= 62) {
+    const near = besidePoint(info, extras, preferred, edge, space)
+    if (near) return near
+    // The dock is sized when captions are enabled. It never depends on
+    // recognized text or the pan/zoom transform. Avoid transcript and QR
+    // panels even when they cover a corner of the reserved strip.
+    const font = Math.min(preferred, Math.floor((captionHeight - 4) / 3.6))
+    const h = 3.6 * font
+    const y = height + captionHeight / 2
+    for (const limit of [28, 22, 16, 10]) {
+      const columns = Math.min(limit, Math.floor(space / font - 2.5))
+      const w = (columns + 2.5) * font
+      for (const x of [width / 2, edge + w / 2, width - edge - w / 2]) {
+        const box = { x, y, w, h, font, columns, lines: 2, docked: true }
+        if (!extras.some((o) => collides(o, box, 4))) return box
+      }
+    }
+  }
+  const focusId = info.focusId || mode?.focusId || mode?.anchor?.primaryId || world.activeId
   const center = { x: width / 2, y: height * 0.46, w: 0, h: 0 }
   let anchor = center
-  const obstacles = [...extras]
+  let far
+  const obstacles = scene?.gutter ? [...extras, scene.gutter] : [...extras]
   const frame = { x: width / 2, y: height / 2, w: width, h: height }
   function project(n) {
     const b = {
@@ -210,8 +529,13 @@ export function voicePosition({ world, view, mode, width, height, scale }, extra
     obstacles.push(b)
     if ((n.id && n.id === focusId) || n.opening) anchor = b
   }
-  for (const n of world.nodes) project(n)
-  for (const e of world.wires) if (e.caption) project(e.caption)
+  if (scene?.reading) {
+    anchor = scene.reading.bounds
+    obstacles.push(anchor)
+  } else {
+    for (const n of world.nodes) project(n)
+    for (const e of world.wires) if (e.caption) project(e.caption)
+  }
   // A dense branch may have just a narrow gutter. Try a slightly smaller
   // two-line setting before losing the previous clause and its corrections.
   for (const [cols, lines, compact] of [
@@ -245,6 +569,12 @@ export function voicePosition({ world, view, mode, width, height, scale }, extra
       best = b
       cost = score
     }
+    // The numbered notes may switch from two lines to four while a
+    // sentence is still being spoken. Reserve the same baseline for both.
+    if (scene?.reading && !captionHeight && lines === 2 && Number.isFinite(scene.reading.captionY)) {
+      offer(scene.map.x, scene.reading.captionY)
+      if (best) return { ...best, font, columns, lines }
+    }
     for (const b of [anchor, ...obstacles, frame]) {
       const dy = (b.h + h) / 2 + gap,
         dx = (b.w + w) / 2 + gap
@@ -257,8 +587,15 @@ export function voicePosition({ world, view, mode, width, height, scale }, extra
         offer(b.x - dx, y)
       }
     }
+    // A narrow one-line space beside this clause is preferable to
+    // skipping over a second card to the far side of the map.
+    if (best && scene && !scene.reading && lines === 2 && cost > anchor.h / 2 + font * 7) {
+      far ??= { ...best, font, columns, lines }
+      continue
+    }
     if (best) return { ...best, font, columns, lines }
   }
+  if (far) return far
   // An extreme manual crop can fill every pixel with a single formula.
   // Let that crop own the screen instead of covering its contents.
   return null

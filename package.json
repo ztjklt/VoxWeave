@@ -13,7 +13,10 @@
     "check:asr": "node scripts/check-asr.mjs",
     "check:writer": "node scripts/check-writer.mjs",
     "build:mac": "vite build --mode desktop --outDir release/site && node scripts/icons.mjs && node scripts/build-mac.mjs",
+    "build:mac:release": "npm run build:mac -- --release",
     "install:mac": "node scripts/install-mac.mjs",
+    "install:win": "npm install @napi-rs/keyring-win32-x64-msvc@2.1.2 --no-save",
+    "build:win": "vite build --mode desktop --outDir release/site && node scripts/icons-win.mjs && node scripts/build-win.mjs",
     "check:ui": "node scripts/check-ui.mjs"
   },
   "dependencies": {
@@ -27,6 +30,7 @@
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@resvg/resvg-js": "2.6.2",
     "playwright-core": "1.58.2",
     "prettier": "^3.10.2",

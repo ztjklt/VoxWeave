@@ -1,0 +1,176 @@
+.presentation-doc {
+  container-type: inline-size;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 14px;
+  color: inherit;
+  --pd-muted: color-mix(in srgb, var(--muted) 80%, currentColor);
+}
+.presentation-doc .pd-heading,
+.presentation-doc .pd-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+.presentation-doc .pd-heading h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.presentation-doc .pd-heading button {
+  margin-left: auto;
+  padding: 7px 10px;
+  color: var(--accent);
+  background: var(--panel-wash, var(--soft));
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.presentation-doc .pd-heading button:hover:enabled {
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel-paper, white));
+}
+.presentation-doc .pd-meta,
+.presentation-doc .pd-heading span,
+.presentation-doc .pd-empty span {
+  color: var(--pd-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.presentation-doc .pd-meta {
+  gap: 5px;
+  line-height: 1.5;
+}
+.presentation-doc .pd-meta svg {
+  flex: none;
+}
+.presentation-doc .pd-meta span:last-child {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.presentation-doc input:not([hidden]),
+.presentation-doc textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font: 14px/1.55 var(--ui, sans-serif);
+  color: var(--pen, #222e45);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, white 60%, var(--panel-paper, white));
+}
+.presentation-doc input:not([hidden]):focus,
+.presentation-doc textarea:focus {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.presentation-doc .pd-notes {
+  margin: 9px 0 0;
+  min-height: 84px;
+  line-height: 1.7;
+  padding: 10px 12px;
+}
+.presentation-doc .pd-images {
+  margin-top: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.presentation-doc .pd-images[data-dragging='true'] {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+.presentation-doc p.pd-help {
+  margin: 4px 0 12px;
+  color: var(--pd-muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.presentation-doc .pd-empty {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+  padding: 20px 10px;
+  width: 100%;
+  background: color-mix(in srgb, var(--panel-wash, var(--soft)) 54%, transparent);
+  color: var(--accent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 33%, var(--line));
+  border-radius: 12px;
+}
+.presentation-doc .pd-empty:hover:enabled {
+  border-color: var(--accent);
+  background: var(--panel-wash, var(--soft));
+}
+.presentation-doc .pd-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 32px;
+  align-items: start;
+  gap: 14px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.presentation-doc .pd-thumb {
+  width: 100%;
+  height: 108px;
+  object-fit: contain;
+  border-radius: 7px;
+  background: var(--panel-wash, var(--soft));
+  border: 1px solid var(--line);
+}
+.presentation-doc .pd-fields {
+  display: grid;
+  gap: 8px;
+}
+.presentation-doc .pd-fields label {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--pd-muted);
+}
+.presentation-doc .pd-remove {
+  width: 32px;
+  height: 36px;
+  border-radius: 8px;
+  color: var(--pd-muted);
+}
+.presentation-doc .pd-remove:hover {
+  color: #b13724;
+  background: #b1372410;
+}
+.presentation-doc [role='alert'],
+.presentation-doc [role='status'] {
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+}
+.presentation-doc [role='alert'] {
+  color: #b13724;
+}
+@container (max-width: 500px) {
+  .presentation-doc .pd-row {
+    grid-template-columns: 66px minmax(0, 1fr) 32px;
+    gap: 8px;
+  }
+  .presentation-doc .pd-fields label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+  .presentation-doc .pd-meta {
+    margin-top: 6px;
+  }
+  .presentation-doc .pd-thumb {
+    height: 86px;
+  }
+  .presentation-doc .pd-heading {
+    flex-wrap: wrap;
+  }
+}

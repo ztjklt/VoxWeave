@@ -2,9 +2,10 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { desktopEdition } from '../desktop/edition.js'
 
 const codesign = '/usr/bin/codesign'
-export const bundleId = 'studio.zhiyu.canvas'
+export const bundleId = desktopEdition(false).id
 const security = (...args) => execFileSync('/usr/bin/security', args, { encoding: 'utf8' })
 
 // A renewed certificate for the same developer can keep the same designated requirement.
@@ -40,7 +41,7 @@ export function signingIdentity() {
   return chooseIdentity(candidates, process.env.ZHIYU_SIGN_IDENTITY)
 }
 
-export function signApp(bundle, identity) {
+export function signApp(bundle, identity, trial = false) {
   const resources = join(bundle, 'Contents/Resources/app')
   const frameworks = join(bundle, 'Contents/Frameworks')
   const electron = join(frameworks, 'Electron Framework.framework/Versions/A')
@@ -60,11 +61,12 @@ export function signApp(bundle, identity) {
     encoding: 'utf8',
   })
   if (signed.status !== 0) throw Error('织语签名失败。' + signed.stderr?.trim())
-  verifyApp(bundle)
+  verifyApp(bundle, trial)
 }
 
-export function verifyApp(bundle) {
-  execFileSync(codesign, ['--verify', '--strict', '--deep', '-R=identifier "' + bundleId + '"', bundle])
+export function verifyApp(bundle, trial = false) {
+  const expected = desktopEdition(trial).id
+  execFileSync(codesign, ['--verify', '--strict', '--deep', '-R=identifier "' + expected + '"', bundle])
 }
 
 function designatedRequirement(bundle) {

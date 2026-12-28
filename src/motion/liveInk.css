@@ -1,0 +1,29 @@
+.live-ink {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, #fcf9ef 35%, #faf8ef 70%, transparent);
+}
+.live-ink[hidden] {
+  display: none;
+}
+.live-ink > canvas {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 1;
+}
+@media print {
+  .live-ink {
+    display: none;
+  }
+}

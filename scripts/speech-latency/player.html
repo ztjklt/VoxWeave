@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>织语 · 本机听写对照</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f8f6ee;
+        color: #173f38;
+        font:
+          16px/1.55 system-ui,
+          'PingFang SC',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        width: min(1150px, 94vw);
+        margin: 18px auto 50px;
+      }
+      header,
+      .tools,
+      nav,
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      header {
+        padding-bottom: 12px;
+        border-bottom: 1px solid #c7d0c1;
+      }
+      header b {
+        font-size: 24px;
+        letter-spacing: 0.12em;
+      }
+      header span {
+        border-left: 1px solid #b7c5b9;
+        padding-left: 16px;
+        font-size: 19px;
+      }
+      small,
+      .hint,
+      aside,
+      footer {
+        font-size: 14px;
+        color: #576e65;
+      }
+      header small,
+      .row small {
+        margin-left: auto;
+      }
+      h1 {
+        font-size: clamp(22px, 3vw, 34px);
+        letter-spacing: 0.03em;
+        margin: 22px 0 3px;
+      }
+      .hint {
+        margin: 0 0 18px;
+      }
+      nav {
+        gap: 8px;
+      }
+      button {
+        border: 1px solid #bbcabf;
+        background: transparent;
+        color: #174436;
+        padding: 9px 16px;
+        border-radius: 99px;
+        cursor: pointer;
+        font: inherit;
+      }
+      button[aria-pressed='true'] {
+        color: white;
+        background: #20584a;
+      }
+      button:focus-visible {
+        outline: 3px solid #d28238;
+        outline-offset: 3px;
+      }
+      button:hover {
+        border-color: #1f5d4d;
+      }
+      .tools {
+        padding: 12px 0;
+      }
+      audio {
+        min-width: 210px;
+        flex: 1;
+      }
+      #time {
+        color: #8f4e28;
+        min-width: 120px;
+      }
+      .twins,
+      .metrics {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 15px;
+      }
+      article {
+        background: #fffef9;
+        border: 1px solid #d7dacf;
+        border-radius: 18px;
+        padding: 17px 24px 19px;
+        min-width: 0;
+      }
+      article:last-child {
+        background: #f1f8ef;
+        border-color: #adc5ae;
+      }
+      .row {
+        font-size: 19px;
+        margin-bottom: 8px;
+      }
+      .status {
+        font-size: 14px;
+        color: #64786e;
+        letter-spacing: 0.04em;
+      }
+      .live {
+        font-size: clamp(19px, 2vw, 26px);
+        line-height: 1.6;
+        min-height: 6.5em;
+        overflow-wrap: anywhere;
+      }
+      .live:empty::before {
+        content: '等待声音…';
+        color: #86988f;
+      }
+      mark {
+        background: linear-gradient(transparent 68%, #f4ddae 68%);
+        color: inherit;
+      }
+      aside {
+        border-top: 1px solid #d4dccf;
+        padding-top: 8px;
+        min-height: 4.4em;
+      }
+      .metrics {
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+        margin: 20px 0;
+      }
+      .metric {
+        padding-left: 15px;
+        border-left: 2px solid #b1c5b7;
+      }
+      .metric strong {
+        display: block;
+        font-size: clamp(17px, 1.85vw, 24px);
+        font-weight: 580;
+        letter-spacing: 0.01em;
+      }
+      .metric small {
+        display: block;
+      }
+      footer {
+        border-top: 1px solid #cbd4c8;
+        padding-top: 10px;
+      }
+      footer p {
+        margin: 4px 0;
+      }
+      @media (max-width: 760px) {
+        .twins {
+          grid-template-columns: 1fr;
+        }
+        .metrics {
+          grid-template-columns: 1fr 1fr;
+        }
+        article {
+          padding: 12px;
+        }
+        .live {
+          min-height: 3.3em;
+        }
+        aside {
+          min-height: 2em;
+        }
+        header small {
+          margin-left: 0;
+        }
+        nav button {
+          padding: 7px 11px;
+        }
+        .tools {
+          gap: 6px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <b>织语</b><span>本机听写对照</span><small>真实录音 · Whisper 本机分人 · 1× 原速回放</small>
+      </header>
+      <h1>一座城市的发展方向，谁说了算？</h1>
+      <p class="hint">选一段原声，按播放键，两边按各自实测时间出字。浅金色标出这一刻新增或改写的部分。</p>
+      <nav aria-label="录音片段"></nav>
+      <div class="tools">
+        <audio controls preload="auto" aria-label="播放原声"></audio><span id="time"></span
+        ><small id="range"></small>
+      </div>
+      <section class="twins"></section>
+      <section class="metrics"></section>
+      <footer>
+        <p id="load" style="color: #80421c"></p>
+        <p id="method"></p>
+        <p id="sim"></p>
+        <p id="terms"></p>
+        <p>
+          本页回放识别服务发出的原始事件。用相同的本地音频分两次送入系统，每 100
+          毫秒一帧。录音结束后留有静音，便于核对最后的定稿。未计入麦克风启动、画布渲染和投影延迟。
+        </p>
+        <p>
+          字组以这场演讲历史定稿对齐的结束时刻为起点，只统计可与当次定稿逐字对应的字组。首字从本机检测到该段说话算起，定稿响应从检测到段落结束算起。参考文本也有错听，机器负载会改变测量结果。
+        </p>
+      </footer>
+    </main>
+    <script>
+      const { clips, stats, names, same, controlled } = __LOCAL_MEASUREMENTS__
+      const el = (s) => document.querySelector(s),
+        audio = el('audio'),
+        nav = el('nav')
+      const clock = (t) =>
+        String(Math.floor(t / 60)).padStart(2, '0') + ':' + (t % 60).toFixed(1).padStart(4, '0')
+      const seconds = (n) => (n / 1000).toFixed(2) + ' 秒'
+      const panels = ['修改前', '当前版'].map((label) => {
+        const article = document.createElement('article')
+        article.innerHTML =
+          '<div class="row"><b>' +
+          label +
+          '</b><small class="status"></small></div><div class="live"></div><aside></aside>'
+        el('.twins').append(article)
+        return {
+          line: article.querySelector('.live'),
+          status: article.querySelector('.status'),
+          prev: article.querySelector('aside'),
+        }
+      })
+      let chosen,
+        drawn = []
+      function draw() {
+        const ms = audio.currentTime * 1000
+        el('#time').textContent =
+          ms > chosen.duration * 1000 ? '等待收尾' : '原声 ' + clock(chosen.start + ms / 1000)
+        chosen.streams.forEach((events, i) => {
+          const idx = events.findLastIndex((e) => e[0] <= ms)
+          if (drawn[i] === idx) return
+          drawn[i] = idx
+          const { line, status, prev } = panels[i]
+          const [at, id, text, final] = events[idx] || []
+          status.textContent = idx < 0 ? '尚未出字' : (final ? '定稿' : '临时稿') + '　' + seconds(at)
+          line.replaceChildren()
+          if (idx >= 0) {
+            const before = events[idx - 1]?.[1] === id ? events[idx - 1][2] : ''
+            let a = 0,
+              b = 0
+            while (a < Math.min(before.length, text.length) && text[a] === before[a]) a++
+            while (b < Math.min(before.length, text.length) - a && text.at(-1 - b) === before.at(-1 - b)) b++
+            const mark = document.createElement('mark')
+            mark.textContent = text.slice(a, text.length - b)
+            line.append(text.slice(0, a), mark, text.slice(text.length - b))
+          }
+          const last = events.slice(0, idx < 0 ? 0 : idx).findLast((s) => s[3])
+          prev.textContent = last ? '上一段　' + last[2] : ''
+        })
+      }
+      function select(i) {
+        chosen = clips[i]
+        drawn = []
+        audio.pause()
+        audio.src = 'data:audio/wav;base64,' + chosen.audio
+        el('#range').textContent = clock(chosen.start) + ' – ' + clock(chosen.start + chosen.duration)
+        ;[...nav.children].forEach((item, j) => item.setAttribute('aria-pressed', String(i === j)))
+        draw()
+      }
+      clips.forEach(({ title }, i) => {
+        const btn = document.createElement('button')
+        btn.textContent = '0' + (i + 1) + '　' + title
+        btn.onclick = () => select(i)
+        nav.append(btn)
+      })
+      for (const [title, val] of [
+        ['每段首次出字 · 中位', (d) => seconds(d.turnOpener.median)],
+        ['字组首次匹配 · 中位', (d) => seconds(d.first.median)],
+        ['字组首次匹配 · P90', (d) => seconds(d.first.p90)],
+        ['定稿响应 · 中位', (d) => seconds(d.finalDelay.median)],
+      ]) {
+        const metric = document.createElement('div')
+        metric.className = 'metric'
+        metric.innerHTML = '<small>' + title + '</small><strong>' + stats.map(val).join(' → ') + '</strong>'
+        el('.metrics').append(metric)
+      }
+      el('#load').textContent =
+        '两次实测的机器负载不同。单次临时稿解码中位耗时分别为 ' +
+        stats.map((v) => seconds(v.draftWork.median)).join(' 和 ') +
+        '，最大送帧偏差分别为 ' +
+        stats.map((v) => v.maxFrameJitter + ' 毫秒').join(' 和 ') +
+        '。两轮实测差值包含系统负载的影响。'
+      el('#sim').textContent =
+        '另做等时模拟，统一每次解码耗时。每段首次返回中位 ' +
+        [controlled.before, controlled.after].map((v) => seconds(v.first.median)).join(' → ') +
+        '，定稿响应中位 ' +
+        [controlled.before, controlled.after].map((v) => seconds(v.final.median)).join(' → ') +
+        '。模拟只比较任务排队，播放器采用实际识别时间。'
+      el('#method').textContent =
+        '共 ' +
+        clips.reduce((n, e) => n + e.duration, 0).toFixed(1) +
+        ' 秒，' +
+        stats[0].turnOpener.n +
+        ' 段。上方汇总按修改前 → 当前版排列。' +
+        stats[0].eligible +
+        ' 个参考字组中，两版分别匹配 ' +
+        stats.map((s) => s.matched).join(' 和 ') +
+        ' 个。' +
+        (same ? '两版定稿一致。' : '两版定稿有差别。')
+      el('#terms').textContent =
+        '两版都填写了 ' +
+        names +
+        '。其中 ' +
+        stats[0].terms +
+        ' 处可比对，定稿前已稳定出现的专名从 ' +
+        stats[0].termInDraft +
+        ' 处变为 ' +
+        stats[1].termInDraft +
+        ' 处。'
+      function tick() {
+        draw()
+        if (!audio.paused) requestAnimationFrame(tick)
+      }
+      audio.onplay = tick
+      audio.onseeked = audio.onpause = audio.onended = draw
+      select(0)
+    </script>
+  </body>
+</html>

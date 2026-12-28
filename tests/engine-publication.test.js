@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { judgeTurn } from '../src/engine/liveTurns.js'
+import { analysisInput } from '../src/meetingGraph.js'
 import { createShadow } from '../src/engine/adapters.js'
 import { projectStage, bindProposals } from '../src/engine/project.js'
 import { publicationRights, revoked, publisher, subscriber, leaseMs } from '../src/engine/publication.js'
@@ -195,4 +197,68 @@ test('不同标题下两条独立发言的共同词组只能作为导航，不�
     { text: '介绍别的公共服务。' },
   ])
     assert.deepEqual(commonReferences(nodes, [], [a.rows[0], { ...a.rows[1], ...patch }]), [])
+})
+
+test('模型画面逐条绑定定稿，重排、同词、校对和恢复不会串到相邻要点', () => {
+  const live = {
+    id: 'stage-cues', title: '现场', theme: 'ink', writer: 'deepseek', speech: 'aliyun',
+    outline: [], sources: {}, records: [],
+  }
+  const shadow = createShadow(live.id)
+  const read = '每次坐下来翻阅典籍'
+  const trust = '我们靠彼此的信任走到今天'
+  const arrange = '这本典籍是本次展览的主角'
+  function append(notes) {
+    const ref = live.records.length, refs = [ref]
+    const text = notes.map(([point]) => point).join('。')
+    live.records.push({ recorded: true, text })
+    shadow.sync(live.records)
+    const result = {
+      outline: notes.map(([point, label]) => ({ label, points: [point] })),
+      audit: { accepted: notes.map(([point]) => {
+        const start = text.indexOf(point)
+        return { ref, start, end: start + point.length }
+      }) },
+      visualCues: notes.map(([point, , word, picture, layout], index) => {
+        const start = point.indexOf(word)
+        return { index, picture, start, end: start + word.length, layout }
+      }),
+    }
+    const turn = judgeTurn({
+      live, shadow, refs, previous: [], ticket: shadow.batch(refs), context: analysisInput(live, refs), result,
+    })
+    Object.assign(live, turn.change, turn.extras)
+  }
+  let previous
+  function show(adapter = shadow) {
+    previous = projectStage(stageView(live), adapter, {}, previous)
+    assert.ok(!Object.hasOwn(previous.fallback, 'motionCues'))
+    assert.doesNotMatch(JSON.stringify(previous.graph), /motionCues|visualCues|sourceId|pointSources|audit/u)
+    const items = previous.graph.branches.flatMap((b) => b.groups.flatMap((g) => g.items))
+    return new Map(items.map((item) => [item.text, item.performance]))
+  }
+  append([[read, '阅读', '典籍', 'book', 'left'], [trust, '合作', '信任', 'none', 'map']])
+  const first = show()
+  assert.equal(first.get(read)?.picture, 'book')
+  assert.equal(first.get(read)?.artSide, 'left')
+  assert.equal(first.get(trust)?.layout, 'map')
+  append([[arrange, '展览', '典籍', 'none', 'map']])
+  live.outline.reverse()
+  const reordered = show()
+  assert.equal(reordered.get(read)?.picture, 'book')
+  assert.equal(reordered.get(trust)?.layout, 'map')
+  assert.equal(reordered.get(arrange)?.layout, 'map')
+  assert.notEqual(reordered.get(read).id, first.get(read).id)
+  live.records[0] = { ...live.records[0], text: live.records[0].text + '。' }
+  shadow.sync(live.records)
+  const revised = show()
+  assert.notEqual(revised.get(read)?.word, '典籍')
+  assert.notEqual(revised.get(trust)?.layout, 'map')
+  assert.equal(revised.get(arrange)?.layout, 'map')
+  const restored = createShadow(live.id)
+  restored.sync(live.records)
+  assert.notEqual(show(restored).get(arrange)?.layout, 'map')
+  live.records[1] = { ...live.records[1], withdrawn: true }
+  shadow.sync(live.records)
+  assert.equal(show().has(arrange), false)
 })

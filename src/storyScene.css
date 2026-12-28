@@ -1,0 +1,751 @@
+.field-camera-window {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+}
+.field-root[data-caption-space] .field-camera-window {
+  /* A last-resort resting place for two lines during long flights. */
+  bottom: min(26%, clamp(66px, 13%, 136px));
+}
+.field-map-window {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.field-map-window > .field-layer {
+  pointer-events: auto;
+}
+.field-camera-window:has(> .story-cue:not([data-complete]))
+  > :is(.field-map-window, .story-scene, .story-preview, .field-mention, .field-direction) {
+  visibility: hidden;
+  pointer-events: none;
+}
+.story-cue {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  container-type: size;
+  color: var(--f-ink);
+}
+.story-cue-grid {
+  display: grid;
+  height: 100%;
+  grid-template-columns: 1fr min(42.5cqw, 103cqh);
+  align-items: center;
+  font-size: clamp(16px, min(2.6cqw, 4.1cqh), 44px);
+}
+.story-cue-grid section {
+  width: 81.4%;
+  margin: auto;
+  border: 1.6px solid color-mix(in srgb, var(--f-ink) 32%, transparent);
+  background: color-mix(in srgb, var(--f-surface) 89%, transparent);
+  border-radius: 14px 19px 12px 16px;
+  padding: 0.9em 1.26em 1.2em;
+}
+.story-cue-grid small {
+  float: right;
+  line-height: 2.5;
+}
+.story-cue small {
+  color: var(--f-sub);
+  font-size: max(12px, 0.61em);
+  letter-spacing: 0.12em;
+}
+.story-cue strong {
+  display: block;
+  font:
+    700 1.46em/1.25 'Songti SC',
+    serif;
+}
+.story-cue-grid section span {
+  display: block;
+  padding-top: 0.72em;
+  font-weight: 550;
+}
+.story-cue-grid figure {
+  width: min(95.5%, (100cqh - 72px) * 1.48);
+  text-align: center;
+  font-size: clamp(14px, 1.62cqw, 26px);
+  margin: auto;
+  line-height: 1.55;
+}
+.story-cue-grid .story-scene {
+  position: relative;
+  transform: none;
+}
+.story-cue-grid .story-preview {
+  position: relative;
+  width: 85%;
+  min-height: 10em;
+  padding: 0.72em 1.15em;
+  border: 0;
+  background: none;
+  --preview-height: 1;
+}
+.story-cue-grid .story-preview strong {
+  font-size: 1.32em;
+}
+.story-cue-grid .story-preview small {
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.field-camera-window:has(> .story-cue) > .field-wait {
+  visibility: hidden;
+}
+.field-root:not([data-motion='true']) .story-cue[data-complete] {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .story-cue[data-complete] {
+    visibility: hidden;
+  }
+}
+.story-cue-topic {
+  position: absolute;
+  inset: 0 8% 10%;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.55em;
+  font-size: clamp(22px, min(3.5cqw, 4.4cqh), 36px);
+}
+.story-cue-topic strong {
+  position: relative;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  padding: 0 0.4em 0.35em;
+}
+.story-cue-topic strong::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--f-divider);
+  transform-origin: left;
+}
+@keyframes story-underline {
+  from { transform: scaleX(0); }
+}
+.story-policy {
+  position: absolute;
+  inset: 0 7%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 8%;
+  font-size: clamp(18px, min(3.7cqw, 6.5cqh), 54px);
+}
+.story-policy > div {
+  display: grid;
+  gap: .42em;
+  padding: .72em 0;
+  color: var(--f-sub);
+  border-top: 2px solid var(--f-divider);
+}
+.story-policy > div:last-child {
+  color: var(--f-ink);
+  border-color: currentColor;
+}
+.story-policy small {
+  font-size: .64em;
+  color: inherit;
+}
+@container (aspect-ratio < 1) {
+  .story-policy {
+    grid-template-columns: 1fr;
+    align-content: center;
+    font-size: min(6.3cqw, 5.7cqh);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true'] .story-policy > div:last-child {
+    animation: story-return .31s .1s ease-out backwards;
+  }
+}
+.field-camera-window:has(> .story-cue, > .field-map-window[data-ending]) > .field-guide {
+  visibility: hidden;
+}
+.field-root .field-map-window[data-ending] .story-paper,
+.field-root
+  .field-map-window[data-ending]
+  .field-layer[data-lens='story']
+  [data-pair='scene-title']
+  .field-piece::after {
+  display: none;
+}
+.field-root
+  .field-map-window[data-ending]
+  .field-layer[data-lens='story']
+  .field-node[data-pair]
+  .field-piece {
+  padding-inline: 1em !important;
+  align-items: center;
+}
+.field-root
+  .field-map-window[data-ending]
+  .field-layer[data-lens='story']
+  .field-node[data-pair]
+  .field-words
+  strong {
+  width: 100%;
+  text-align: center;
+  text-wrap: balance;
+}
+.field-root .field-map-window[data-ending] .field-layer[data-lens='story'] [data-pair='scene-title'] strong {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.24em;
+  text-decoration-color: var(--f-divider);
+}
+/* applyBridge sets the tier before the camera measures newly visible art. */
+.field-root .field-layer[data-lens='story'] [data-pair='scene-line'][data-tier='ending'] .field-panel-main {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--pair-font) * 0.85);
+}
+.field-root
+  .field-layer[data-lens='story']
+  [data-pair='scene-line'][data-tier='ending']
+  .field-panel-main
+  > .field-print {
+  position: relative;
+  display: block;
+  flex: 0 0 calc(var(--pair-font) * 6.4);
+  height: calc(var(--pair-font) * 4.4);
+  overflow: hidden;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--f-color) 76%, var(--f-ink));
+  --print-accent: #d8a050;
+}
+@container (aspect-ratio < 1.05) {
+  .story-cue-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: 43% 57%;
+    font-size: clamp(16px, min(4.5cqw, 3cqh), 40px);
+  }
+  .story-cue-grid section {
+    align-self: end;
+    margin-bottom: 0;
+  }
+  .story-cue-grid figure {
+    width: min(82%, 66cqh);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true']
+    .field-camera-window:has(> .story-cue:not([data-complete]))
+    > :is(.field-map-window, .story-scene, .story-preview) {
+    opacity: 0;
+    transition:
+      opacity 0.22s ease-out,
+      visibility 0s 0.22s;
+  }
+  .field-root[data-motion='true'] .story-cue {
+    animation: story-return 0.32s ease-out;
+  }
+  /* A different live subject can cover a published illustration. Let
+     its ink start immediately, but clear the previous words first. */
+  .field-root[data-motion='true']
+    .story-cue:is([data-cue='town'], [data-cue='grove']):not([data-complete])
+    :is(section, figcaption) {
+    animation: story-return 0.24s 0.22s ease-out backwards;
+  }
+  .field-root[data-motion='true'] .story-cue[data-cue='policy'] {
+    animation: none;
+  }
+  .field-root[data-motion='true'] .story-cue[data-cue='policy'] .story-policy {
+    animation: story-return .30s .075s ease-out backwards;
+  }
+  .field-root[data-motion='true'] .story-cue[data-complete] {
+    opacity: 0;
+    transition: opacity 0.42s 0.12s ease-in-out;
+  }
+  .field-root[data-motion='true']
+    .field-camera-window:has(> .story-cue[data-complete])
+    > :is(.field-map-window, .story-scene, .story-preview) {
+    opacity: 1;
+    transition: opacity 0.42s 0.12s ease-in-out;
+  }
+  .field-root[data-motion='true'] .story-cue[data-covering-move] {
+    transition: opacity 0.26s ease-in;
+  }
+  /* The shoreline, card and first row already have their own entrances.
+     Fading all three ancestors left the first promise almost invisible. */
+  .field-root[data-motion='true'] .story-cue[data-cue='wetland'] {
+    animation: none;
+  }
+  .field-root[data-motion='true'] .story-cue[data-cue='wetland'] .story-preview li:first-child {
+    animation: none;
+  }
+  /* Hand the picture across continuously. Remove the provisional words
+     before the permanent lines arrive in the same space. */
+  .field-root[data-motion='true']
+    .story-cue[data-complete]
+    :is(section, figcaption) {
+    animation: none;
+    opacity: 0;
+    transition: opacity 0.17s 0.08s ease-in;
+  }
+  /* The shorter spoken legend and the published label share a baseline,
+     but the published label also has a divider. Crossfade only the art. */
+  .field-root[data-motion='true']
+    .field-camera-window:has(> .story-cue[data-complete])
+    > .story-scene figcaption {
+    animation: story-return 0.22s 0.25s ease-out backwards;
+  }
+  .field-root[data-motion='true']
+    .field-camera-window:has(> .story-cue[data-complete])
+    > .field-map-window {
+    transition: opacity 0.24s 0.24s ease-out;
+  }
+  /* The policy preview already covers the camera move. Bring its two
+     matching cards in earlier than a change of scene. */
+  .field-root[data-motion='true']
+    .field-camera-window:has(> .story-cue[data-complete][data-covering-move])
+    > .field-map-window {
+    transition: opacity 0.3s 0.12s ease-out;
+  }
+  .field-root[data-motion='true'] .story-cue-grid section span,
+  .field-root[data-motion='true'] .story-cue-topic {
+    animation: story-caption 0.46s ease-out backwards;
+  }
+  .field-root[data-motion='true'] .story-cue-topic strong::after {
+    animation: story-underline .66s .22s ease-in-out backwards;
+  }
+}
+.field-camera-window:has(> .story-preview)
+  :is(.story-paper, .field-layer[data-lens='story'] .field-node[data-pair]) {
+  visibility: hidden;
+  pointer-events: none;
+}
+.story-preview {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  box-sizing: border-box;
+  text-align: left;
+  padding: 0.55em 1.36em;
+  color: var(--f-ink);
+  display: flex;
+  flex-direction: column;
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+.story-preview > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 2em;
+}
+.story-preview strong {
+  font:
+    700 1.46em/1.18 'Songti SC',
+    'Noto Serif CJK SC',
+    serif;
+  letter-spacing: 0.02em;
+}
+.story-preview small {
+  font-weight: 500;
+  font-size: max(0.64em, 12px);
+  color: var(--f-sub);
+  letter-spacing: 0.12em;
+  border-bottom: 1.5px dashed currentColor;
+}
+.story-preview .story-writing {
+  justify-content: flex-start;
+  gap: 0.65em;
+  color: var(--f-sub);
+  margin-top: 0.32em;
+  font-weight: 500;
+}
+.story-writing svg {
+  width: 4em;
+  opacity: 0.6;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true'] .story-writing path {
+    stroke-dasharray: 1;
+    animation: story-writing 1.6s ease-in-out both;
+  }
+}
+@keyframes story-writing {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.story-preview ol {
+  padding: 0;
+  margin: 0.32em 0 0;
+  list-style: none;
+  counter-reset: preview;
+}
+.story-preview li {
+  display: flex;
+  align-items: baseline;
+  min-height: 2.35em;
+  line-height: 1.6;
+  font-weight: 500;
+  counter-increment: preview;
+  transition: color 0.32s;
+}
+.story-preview li::before {
+  content: counter(preview, decimal-leading-zero);
+  width: 2.1em;
+  font:
+    italic 600 0.82em Georgia,
+    serif;
+  opacity: 0.85;
+}
+.story-preview li:last-child {
+  font-weight: 650;
+  color: #a2472b;
+}
+.field-dark .story-preview li:last-child {
+  color: #ffc590;
+}
+.story-preview::before {
+  content: '';
+  inset: 0;
+  z-index: -1;
+  transform-origin: top;
+  transform: scaleY(var(--preview-height));
+}
+.story-paper,
+.story-preview::before {
+  position: absolute;
+  border: 1.6px solid color-mix(in srgb, var(--f-ink) 32%, transparent);
+  border-radius: 14px 19px 12px 16px;
+  background: color-mix(in srgb, var(--f-surface) 89%, transparent);
+  box-shadow: 0 4px 18px #35442006;
+}
+/* The title rule and numbered lines already divide the reading area.
+   Fade into the illustration instead of drawing a second full frame. */
+.field-root[data-caption-space] :is(.story-paper, .story-preview::before, .story-cue-grid section) {
+  background: linear-gradient(97deg, color-mix(in srgb, var(--f-surface) 82%, transparent), transparent 96%);
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.field-root[data-caption-space] :is(.story-paper, .story-preview::before) {
+  border-inline-start: 3px solid color-mix(in srgb, var(--f-wire) 42%, transparent);
+}
+.field-root .field-layer[data-lens='story'] .field-node[data-pair] .field-piece {
+  align-items: flex-start;
+  text-align: left;
+  padding: 0 0.9em !important;
+  box-shadow: none !important;
+}
+.field-root .field-layer[data-lens='story'] .field-node[data-pair] .field-words strong {
+  font-size: var(--pair-font);
+  text-align: left;
+  line-height: 1.37;
+  text-wrap: pretty;
+}
+.field-root .field-layer[data-lens='story'] .field-node[data-pair='scene-title'] strong {
+  font-family: 'Songti SC', 'Noto Serif CJK SC', serif;
+  font-weight: 700;
+}
+.field-root .field-layer[data-lens='story'] .field-node[data-pair='scene-title'] .field-piece::after {
+  display: block;
+  content: '';
+  position: absolute;
+  inset: auto 0.96em 0;
+  height: 1.6px;
+  background: linear-gradient(to right, var(--f-color) 0 2.4em, var(--f-divider) 2.4em 100%);
+}
+.field-root .field-layer[data-lens='story'] .field-node[data-pair='scene-line'] .field-piece {
+  padding: 0 1.64em 0 3.08em !important;
+}
+.field-root .field-layer[data-lens='story'] .field-node[data-pair='scene-line'] .field-words strong {
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-weight: 480;
+}
+.field-root .field-layer[data-lens='story'] .field-panel-main > :not(.field-words),
+.field-root .field-layer[data-lens='story'] [data-list-part][data-pair] .field-words small,
+.field-root .field-layer[data-lens='story'] .field-node[data-pair] .field-piece > .field-print {
+  display: none;
+}
+.field-root .field-layer[data-lens='story'] .field-node[data-route]::before {
+  position: absolute;
+  content: '0' attr(data-route);
+  left: 1.62em;
+  top: 50%;
+  transform: translateY(-50%);
+  font:
+    italic 600 0.82em Georgia,
+    serif;
+  color: var(--f-sub);
+}
+.field-root:not(.field-dark) .field-layer[data-lens='story'] .field-node.is-near {
+  --story-focus: #a2472b;
+}
+.field-root.field-dark .field-layer[data-lens='story'] .field-node.is-near {
+  --story-focus: #ffc590;
+}
+.field-root .field-layer[data-lens='story'] .field-node.is-near[data-route]::before,
+.field-root .field-layer[data-lens='story'] .field-node.is-near[data-route] .field-words strong {
+  color: var(--story-focus);
+  font-weight: 650;
+}
+.field-root .field-layer[data-lens='story'] .field-node[data-route] .field-play {
+  display: flex;
+  width: 1.3em;
+  height: 1.3em;
+  top: 50%;
+  right: 0.25em;
+  transform: translateY(-50%);
+  font-size: inherit;
+}
+.field-root[data-motion='false'] .field-layer[data-lens='story'] .field-node[data-pair],
+.field-root[data-motion='false'] .story-paper {
+  animation: none;
+  transition: none;
+}
+.field-root .field-layer[data-lens='story'] .field-node[data-pair] .field-piece:is(:focus-visible, :hover) {
+  background: color-mix(in srgb, var(--f-wire) 9%, transparent) !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true'] .story-preview::before {
+    transition: transform 0.38s cubic-bezier(0.3, 0.04, 0.24, 1);
+  }
+  .field-root[data-motion='true'] .story-paper {
+    animation: story-return 0.32s ease-out backwards;
+  }
+  .field-root[data-motion='true'] .story-preview,
+  .field-root[data-motion='true'] .story-preview li {
+    animation: story-caption 0.38s ease-out backwards;
+  }
+  .field-root[data-motion='true'] .story-preview li:last-child:not(:first-child) {
+    animation-delay: 95ms;
+  }
+  .field-root[data-motion='true'] .field-layer[data-lens='story'] .field-node[data-pair] {
+    animation: story-line 0.49s ease-out backwards;
+  }
+  .field-root[data-motion='true'] .field-layer[data-lens='story'] [data-route='1'] {
+    animation-delay: 0.05s;
+  }
+  .field-root[data-motion='true'] .field-layer[data-lens='story'] [data-route='2'] {
+    animation-delay: 0.11s;
+  }
+  .field-root[data-motion='true'] .field-layer[data-lens='story'] [data-route='3'] {
+    animation-delay: 0.17s;
+  }
+  .field-root[data-motion='true'] .field-layer[data-lens='story'] [data-route='4'] {
+    animation-delay: 0.23s;
+  }
+  /* Keep the same shoreline underneath the published drawing. Hand over
+     one line at a time, so the other two lines remain readable while
+     a heading or a number changes. Both animations share the same start. */
+  .field-root[data-motion='true'] .story-cue[data-cue='wetland'][data-complete],
+  .field-root[data-motion='true'] .story-cue[data-cue='wetland'][data-complete] .story-preview,
+  .field-root[data-motion='true']
+    .field-camera-window:has(> .story-cue[data-cue='wetland'][data-complete]) > .field-map-window {
+    opacity: 1;
+    animation: none;
+    transition: none;
+  }
+  .field-root[data-motion='true'] .story-cue[data-cue='wetland'][data-complete] .story-preview {
+    &::before,
+    & > div,
+    & li:nth-child(n) {
+      animation: story-retire .115s ease-in both;
+    }
+    & li:nth-child(1) { animation-delay: .085s; }
+    & li:nth-child(2) { animation-delay: .17s; }
+    & li:nth-child(3) { animation-delay: .255s; }
+  }
+  .field-root[data-motion='true']
+    .field-camera-window:has(> .story-cue[data-cue='wetland'][data-complete]) > .field-map-window {
+    & .field-layer[data-lens='story'] .field-node[data-pair] {
+      /* The first line may have been published behind the preview much
+         earlier. Start a separate reveal on handover. Keep the original
+         animation in the list so it doesn't restart on removal. */
+      animation: story-line 0s, story-return .18s .115s ease-out backwards;
+    }
+    & .field-layer[data-lens='story'] .field-node[data-route='1'] { animation-delay: 0s, .20s; }
+    & .field-layer[data-lens='story'] .field-node[data-route='2'] { animation-delay: 0s, .285s; }
+    & .field-layer[data-lens='story'] .field-node[data-route='3'] { animation-delay: 0s, .37s; }
+  }
+}
+@keyframes story-retire {
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .story-paper {
+    transition: none;
+  }
+}
+@keyframes story-line {
+  from {
+    opacity: 0.12;
+    transform: scale(var(--read-scale)) translateY(0.31em);
+  }
+}
+.field-map-window[data-story-side='right'] {
+  right: auto;
+  width: var(--story-split);
+  overflow: clip;
+  mask-image: linear-gradient(to right, black calc(100% - 3.8em), transparent);
+}
+.field-map-window[data-story-side='bottom'] {
+  bottom: auto;
+  height: var(--story-split);
+  overflow: clip;
+  mask-image: linear-gradient(to bottom, black calc(100% - 2.25em), transparent);
+}
+.story-scene {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  color: var(--f-ink);
+  pointer-events: none;
+  z-index: 2;
+  --story-pen: #488566;
+}
+.story-scene[data-stage='damaged'],
+.story-scene[data-signal='risk'] {
+  --story-pen: #c27837;
+}
+.story-scene[data-signal='plan'],
+.story-scene[data-signal='survivor'] {
+  --story-pen: #498c96;
+}
+.story-drawing {
+  width: 100%;
+  aspect-ratio: 800 / 530;
+}
+.story-scene[data-departing] figcaption {
+  visibility: hidden;
+}
+.field-camera-window:has(.field-layer[data-transfer='landing']) > .story-scene[data-departing] {
+  opacity: 0;
+  transition: opacity 165ms ease-in;
+}
+.story-scene figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65em;
+  height: 1.55em;
+  line-height: 1.25;
+  letter-spacing: 0.065em;
+}
+.story-scene figcaption svg {
+  color: var(--story-pen);
+  width: 1.94em;
+  height: 0.55em;
+}
+.story-index {
+  font-size: max(0.7em, 12px);
+  letter-spacing: 0.12em;
+  font-weight: 500;
+  color: var(--f-sub);
+}
+.story-legend,
+.story-live-legend {
+  font-weight: 610;
+}
+.story-scene[data-accent] :is(.story-legend, .story-index:not([data-story-transient])) {
+  display: none;
+}
+.story-scene[data-accent='damaged'] {
+  --story-pen: #bf6328;
+}
+.story-scene:is([data-accent='plan'], [data-accent='plant']) {
+  --story-pen: #277c73;
+}
+.story-scene[data-accent='damaged'][data-layers~='trees']
+  .wet-plate:not([data-trees='damaged'])
+  [data-cut='yes']
+  .wet-crown {
+  transform: rotate(calc(var(--leans) * 0.23));
+  transition-duration: 0.68s;
+  transition-delay: calc(var(--fall) * 0.37);
+}
+.story-scene[data-accent='damaged'][data-layers~='water']
+  .wet-plate:not([data-water='damaged'])
+  .wet-channel {
+  stroke-dashoffset: 0.18;
+}
+.story-scene[data-action='trace'] .wet-side-trace,
+.story-scene[data-action='survey'][data-target='water'] :is(.wet-glint, .wet-side-trace),
+.story-scene[data-action='survey'][data-target='trees'] .wet-tree-kept {
+  opacity: 1;
+}
+.story-scene[data-action='survey'][data-target='water'] .wet-glint path {
+  stroke-dashoffset: -0.49;
+}
+.story-scene[data-action='survey'][data-target='trees'] .wet-crown .wet-tree-risk {
+  opacity: 1;
+  stroke: #e8ffc3;
+  stroke-dasharray: none;
+}
+.story-scene:is([data-accent='damaged'], [data-accent='trace'])[data-layers~='site']
+  .wet-plate:not([data-site='damaged'])
+  .wet-brown {
+  opacity: 0.86;
+}
+.story-scene:is([data-accent='damaged'], [data-accent='trace'])[data-layers~='site']
+  .wet-plate:not([data-site='damaged'])
+  .wet-bare {
+  opacity: 0.77;
+}
+.story-scene:is([data-accent='damaged'], [data-accent='trace'])[data-layers~='site']
+  .wet-plate:not([data-site='damaged'])
+  .wet-clearing {
+  opacity: 0.52;
+}
+.story-scene:is([data-accent='damaged'], [data-accent='trace'])[data-layers~='site'] .wet-marsh {
+  transform: scale(1, 0.42);
+  opacity: 0.24;
+}
+.story-scene[data-accent='damaged'] .city-grove .cg-earth {
+  fill: #c7955b;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true'] .story-scene[data-revisit]:not([data-handoff], [data-resumed]) .story-drawing {
+    animation: story-return 0.38s ease-out;
+  }
+  .field-root[data-motion='true'] .story-scene:not([data-handoff]) figcaption {
+    animation: story-caption 0.7s 0.38s backwards;
+  }
+  .field-root[data-motion='true'] .story-scene:not([data-handoff]) .story-legend {
+    animation: story-caption 0.65s ease-out backwards;
+  }
+  .field-root[data-motion='true'] .story-live-legend {
+    animation: story-caption 0.32s ease-out backwards;
+  }
+  .field-root[data-motion='true'] .story-scene[data-action='survey'][data-target='water'] .wet-glint path {
+    animation: wet-light 1.65s ease-out;
+  }
+  .field-root[data-motion='true'] .story-scene[data-action='survey'][data-target='trees'] .wet-tree-kept,
+  .field-root[data-motion='true']
+    .story-scene:is([data-action='trace'], [data-action='survey'][data-target='water'])
+    .wet-side-trace
+    path {
+    stroke-dasharray: 1;
+    animation: wet-unveil 1.16s ease-out backwards;
+  }
+}
+@keyframes story-return {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes story-caption {
+  from {
+    opacity: 0;
+    transform: translateY(0.28em);
+  }
+}
+@keyframes story-trace {
+  from {
+    stroke-dashoffset: 0.14;
+    opacity: 0;
+  }
+}

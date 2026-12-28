@@ -21,6 +21,110 @@ function capacity(node, context) {
 }
 
 const date = /(?:周|星期|礼拜)[一二三四五六日天]|\d{1,2}月\d{1,2}[日号]|日程|日历|排期|开幕日|工作日|周末/u
+// A receipt is an object, not a computed total. Keep every sign, quantifier
+// and unit in the original sentence. Bare 块 can also count physical pieces.
+const receipt =
+  /账单|查账|对账|转账|报销|扣款|发票|流水单|收据|付款|收款|交易|支付|到账|消费记录|花费|售价|成本|第[一二三四五六七八九十\d]+笔|块钱/u
+const currency =
+  /(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+)\s*(?:万?元(?!素|件|音|数据|旦|宇宙)|块钱?)/gu
+// Prefer the thing being handled over a passing mention of a platform.
+// Only inspect the public label. Do not look through to the speech draft.
+const tools = [
+  [/杠铃|哑铃|力量训练|举重|深蹲|卧推|硬拉|健身房|健身器械|负重训练|举铁/u, 'training'],
+  [
+    /心率|心跳|心电|脉搏|体检|血压|心脏|血氧|睡眠监测|健康(?:数据|指标|记录|监测|管理)|运动手表|智能手表|运动手环|智能手环/u,
+    'pulse',
+  ],
+  [
+    /电影|短片|影片|拍摄|摄像机|拍片|剪辑|分镜|纪录片|拍视频|视频(?:创作|素材|制作|录制|导出|播放)|(?:观看|看|录制|制作|发布|拍了|拍个|导出)了?.{0,5}视频/u,
+    'film',
+  ],
+  [/手机|移动终端|平板电脑|移动设备|智能机|手机屏幕|触摸屏|移动应用|移动端|安卓系统|触控屏/u, 'mobile'],
+  [
+    /齿轮|传动|机械臂|机器设备|自动化(?:工具|设备|流程)|工具链|开发工具|工具箱|驱动程序|系统设置|控制面板|自动执行/u,
+    'mechanism',
+  ],
+  [
+    /计时器|倒计时|耗时|用时|时长|闹钟|秒表|计时|截止时间|持续时间|时钟|计时表|(?:等待|等了|只用|花了|持续).{0,6}(?:分钟|秒钟|小时)|(?:分钟|小时|秒)之?后/u,
+    'timer',
+  ],
+]
+const access = /(?:文件夹|数据[库表]|源代码|插件|应用程序|软件|脚本|服务器|程序代码|\bapp\b)/iu
+const operation =
+  /读取|写入|导入|保存|调用|访问|存入|上传|下载|同步|修改|开发|更新|运行|复制|打开|部署|数据|代码/u
+const payment =
+  /数字钱包|电子钱包|手机支付|移动支付|银行卡|信用卡|借记卡|扫码(?:支付|付款|收款)|免密支付|自动续费|在线支付|支付平台|支付软件|支付应用|支付方[式法]|支付工具/u
+const lookup = /搜索(?!引擎|热度|排名|量|广告|趋势|算法)|检索(?!算法)|查询(?!语言)|(?:搜|查|找)不到/u
+const physical = /搜救|搜身|搜查|失踪|走失|钥匙|宠物|方向|出路|归属|意义|勇气|灵感|伴侣|工作机会|停车位/u
+const develop =
+  /(?:写|编写|开发|制作|搭建|设计|构建|编译|调试|改写|重写|改造|修改|创建|做出|做了|做个|改)(?:好|了|过|成)?[^，,。；]{0,8}(?:软件|代码|程序|应用(?:程序|软件)?(?!场景|价值|范围|前景|领域|案例)|\bapp\b)|(?:软件|应用程序|\bapp\b)(?:开发|编程|调试)/iu
+const compute =
+  /(?:使?用|调用|运行|训练|部署|借助|启用|交给|让|请|通过|交由|接入)(?:了|本地|这个|一个|该)?(?:\bAI\b|人工智能|智能体|大模型|语言模型|模型(?!玩具|飞机|汽车|展览))|(?:\bAI\b|人工智能|智能体|大模型|语言模型|模型)(?:自动|已经|正在|帮我|直接|可以|能|在|来|去|进行){0,3}(?:分析|推理|计算|处理|识别|检测|运行|生成|提取|总结|预测|回答|诊断|学习|训练|整理|判断|执行|调用|给出|推断|筛选|翻译|对比|比较)/iu
+function deferred(text) {
+  return (
+    uncertain(text) ||
+    /并非|否认|假想|假若|设想|传闻|随口|听说|打算|希望|考虑|是否|准备|未来|将要|想要|无需|别再|取消|待核|暂缓/u.test(
+      text,
+    )
+  )
+}
+export function objectArt(n) {
+  if (
+    (!n.panel && n.kind !== 'core') ||
+    n.listPart ||
+    !n.label ||
+    n.label.length > 42 ||
+    n.label.includes('…')
+  )
+    return
+  const s = n.label
+  const compact = s.replace(/\s+/gu, '')
+  // A failed lookup still concerns searching. Don't generalize that
+  // exception to a refusal, a negated action, or a hypothetical result.
+  if (lookup.test(compact) && !physical.test(s)) {
+    const context = (compact + (n.detail || '')).replace(/(?:搜|查|找)不到/gu, '')
+    if (deferred(context) || /(?:别|禁止|拒绝)(?:再)?(?:搜索|检索|查询|查找)/u.test(s)) return
+    if (!/第.{1,3}笔/u.test(s) && !s.match(currency)) return { kind: 'search' }
+  }
+  if (payment.test(s) && !/账单|发票|收据|查账|对账|第.{1,3}笔/u.test(s) && !s.match(currency))
+    return { kind: 'wallet' }
+  if (receipt.test(s) && !/元件|交易所|知识付费|交易规则/u.test(s)) {
+    const matches = [...s.matchAll(currency)]
+    const money =
+      !uncertain(s) && !uncertain(n.detail || '') && !/负|[±+−-]|大约|差不多|接近|多块|左右/u.test(s)
+        ? matches.filter((m) => !/^(?:钱以|以|多|左右|上下|至|钱到)/u.test(s.slice(m.index + m[0].length)))
+        : []
+    return {
+      kind: 'receipt',
+      ...(money.length &&
+        !/\d[,，]\d|\d[到至]|[到至]\d/u.test(s) && {
+          money: money.map((m) => ({ start: m.index, text: m[0] })),
+        }),
+    }
+  }
+  if (/取消/u.test(s) && date.test(s)) return
+  if (!deferred(s)) {
+    if (
+      /(?:制作|导出|生成|转录|识别|检查|编辑|纠正|调整|导入|翻译|同步).{0,7}字幕|字幕(?:轨道|文件|编辑|翻译|同步|制作|时间轴)/u.test(
+        s,
+      )
+    )
+      return { kind: 'captions' }
+    if (/(?:对话框|聊天框|聊天窗口|对话窗口|聊天界面|交互对话|聊天机器人|即时通讯)/u.test(s))
+      return { kind: 'dialogue' }
+    if (/网盘|云盘|云存储|硬盘|文件管理|资料库|数据备份|备份文件|存档文件|数据库文件/u.test(s))
+      return { kind: 'workspace' }
+  }
+  const coding = develop.test(compact)
+  if (coding || compute.test(compact)) {
+    if (deferred(s) || deferred(n.detail || '') || /(?:禁止|拒绝|避免|别再|停用|暂停|放弃)/u.test(s)) return
+    return { kind: coding ? 'program' : 'chip' }
+  }
+  if (access.test(s) && operation.test(s)) return { kind: 'workspace' }
+  if (/不是|并非|没有|不再|取消|据说|不使用|不用|并未|未曾|从未|待核/u.test(s)) return
+  const kind = tools.find(([pattern]) => pattern.test(s))?.[1]
+  if (kind) return { kind }
+}
 function motif(label) {
   if (date.test(label) || /(?:试展|会议|活动|演出|讲座|发布会|展会|书展)(?:已(?:经)?)?取消/u.test(label))
     return 'calendar'
@@ -34,6 +138,31 @@ function motif(label) {
     return 'hall'
   if (/座位|座椅|坐席|观众席/u.test(label)) return 'seat'
 }
+
+// A short book title fits the original one-line cover alongside the art.
+// Longer titles and user covers retain the full measured text column.
+export function bookOpening(node) {
+  return !!(
+    node.opening &&
+    !node.image &&
+    node.label &&
+    Array.from(node.label).length <= 9 &&
+    motif(node.label) === 'book'
+  )
+}
+
+// Illustrate a concrete subject mentioned in a published point. Never put
+// an invented map, head count or chart in the slot for a measurement.
+const landscapes = [
+  [/红树林|滨海|湿地|海岸|河流|湖泊|水鸟|河涌|河冲/u, 'shore'],
+  [/森林|林地|林木|树林|绿道|山林|自然保护区/u, 'green'],
+  [/地铁|轻轨|列车|轨道交通|公交车/u, 'travel'],
+  [/老城区|老建筑|历史街区|老街|古城|旧城|老城/u, 'city'],
+  [/座谈会|听证会|公众参与|居民讨论|社区协商/u, 'meeting'],
+  [/制造厂|工业园|工厂/u, 'work'],
+  [/课堂|教室|教学|校园/u, 'study'],
+  [/计算机|编程|电脑/u, 'desktop'],
+]
 
 function cancellationStatus(label) {
   // Do not stamp a cancellation that is a proposal, negation or question.
@@ -51,6 +180,8 @@ function cancellationStatus(label) {
 export function fieldIllustrations(nodes) {
   const art = new Map()
   const scales = new Map()
+  const illustrated = new Set()
+  const objects = new Map()
   const titles = new Map(nodes.filter((n) => n.kind !== 'note').map((n) => [n.id, n.label]))
   for (const n of nodes) {
     // A panel has a reserved illustration column. Old-style notes, formula
@@ -71,10 +202,39 @@ export function fieldIllustrations(nodes) {
       continue
     // Excerpts share a time slot, not necessarily a topic. Their measured
     // panels have room for artwork, but cannot establish a numeric comparison.
+    const object = objectArt(n)
+    if (object) {
+      // Adjacent cards need not stamp out the same object repeatedly.
+      // A distinct quoted amount always keeps its own receipt and emphasis.
+      const section = n.inside || n.owner || n.id
+      if (!objects.has(section)) objects.set(section, new Set())
+      const used = objects.get(section)
+      if (!used.has(object.kind) || object.money) art.set(n.id, object)
+      used.add(object.kind)
+      continue
+    }
     const amount =
       n.panel && !n.compact && capacity(n, [titles.get(n.owner) || '', titles.get(n.inside) || ''])
     const kind = amount ? (amount.measure?.includes('座位') ? 'seat' : 'hall') : motif(n.label)
-    if (!kind) continue
+    if (!kind) {
+      if (
+        n.kind !== 'note' ||
+        !n.panel ||
+        n.listPart ||
+        n.mood ||
+        n.label.length > 32 ||
+        /[\d０-９%％]/u.test(n.label) ||
+        uncertain(n.label)
+      )
+        continue
+      const landscape = landscapes.find(([re]) => re.test(n.label))?.[1]
+      const section = n.inside || n.owner
+      if (landscape && !illustrated.has(section)) {
+        art.set(n.id, { landscape })
+        illustrated.add(section)
+      }
+      continue
+    }
     const illustration = { kind }
     // Keep the roof colour of a named venue stable when its capacity changes.
     if (kind === 'hall') illustration.cool = n.label.codePointAt(0) % 2 === 1

@@ -3,6 +3,7 @@ import { topicRules } from './emphasis.js'
 import { safeHistory, sceneModes } from './playbook.js'
 import { pollFrame } from './polls.js'
 import { readSnapshot } from './engine/storage.js'
+import { safePresentation } from './presentation.js'
 // Upgrade in place. A version's small, searchable metadata lives separately
 // so listing versions never has to deserialize all the embedded artwork.
 let db
@@ -77,12 +78,15 @@ export function archiveMessage(error) {
 // Private speaker material lives with a local canvas, outside of the live
 // transcript. Never serialize pairing links, pending slides or connections.
 export function deskData(value) {
+  const presentation = safePresentation(value?.presentation)
   const rules = topicRules(value?.topicRules)
   const history = safeHistory(value?.history)
   const reel = safeReel(value?.reel, history)
   const poll = value?.poll
   const stars = Array.isArray(value?.stars) ? [...new Set(value.stars.filter(Number.isInteger))] : []
   return {
+    ...(presentation && { presentation }),
+    ...(presentation && value.presentationOff === true && { presentationOff: true }),
     ...(Object.hasOwn(sceneModes, value?.sceneMode) ? { sceneMode: value.sceneMode } : {}),
     ...(value?.hideNames === true ? { hideNames: true } : {}),
     ...(rules.length ? { topicRules: rules } : {}),
@@ -143,6 +147,7 @@ const fields = [
   'aiReport',
   'positions',
   'page',
+  'motionSession',
   'autoArt',
   // Store existing pictures and consumed attempts. The live permission to
   // send new subjects to GPT (artLimit) never survives closing a canvas.
@@ -244,6 +249,7 @@ function summary({ id, title, updated, outline, records, desk, restoredFrom }) {
     topics: Array.isArray(outline) ? outline.length : 0,
     lines: Array.isArray(records) ? records.length : 0,
     screens: Array.isArray(desk?.history) ? desk.history.length : 0,
+    ...(desk?.presentation && !desk.presentationOff && { prepared: true }),
     labels: Array.isArray(outline) ? outline.map((row) => row?.label).filter(validString) : [],
   }
 }

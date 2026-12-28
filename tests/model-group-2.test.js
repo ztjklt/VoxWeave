@@ -174,3 +174,39 @@ for (const cloud of [undefined, { origin: 'https://sample.invalid', rooms: new M
     assert.equal(calls.mock.callCount(), 0)
   })
 }
+
+test('Sol 返回 429 后暂停同一复核请求，保留实时要点和本轮插画来源', async () => {
+  const text = '新增20个自习座位'
+  const input = { ...source(text), motionDirection: true }
+  const calls = []
+  const models = createGroup2(base, async (_, provider, { model }) => {
+    calls.push(model)
+    if (model === 'gpt-6.2-sol') throw Object.assign(Error('busy'), {status:429,retryAfterMs:30000})
+    return answer({ ...entry(text), visual:{word:'自习',picture:'book',layout:'right'} })
+  })
+  for (let i = 0; i < 2; i++) {
+    const result = await models.outline(input)
+    assert.match(result.warning, /429/)
+    assert.equal(result.writerModel, 'gpt-6-luna')
+    assert.equal(result.visualCues[0].picture,'book')
+  }
+  assert.deepEqual(calls, ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6-luna'])
+})
+
+test('现场明确数值并行核对，同一来源完整通过后才采用，普通发言不预付复核', async () => {
+  const calls = []
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const models = createGroup2(base, async (_, provider, {model, data}) => {
+    calls.push(model)
+    if (model === 'gpt-6-luna') await gate
+    return answer(entry(data.turns[0].text))
+  })
+  const running = models.outline({...source('新增20个自习座位'), motionDirection:true})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls,['gpt-6-luna','gpt-6.2-sol'])
+  release()
+  assert.equal((await running).writerModel, 'gpt-6.2-sol')
+  await models.outline({...source('孩子们来图书馆读书'), motionDirection:true})
+  assert.deepEqual(calls,['gpt-6-luna','gpt-6.2-sol','gpt-6-luna'])
+})

@@ -104,6 +104,7 @@ export function Director({
   inspect,
   repair,
   desk,
+  openPresentation,
   setDesk,
   saveState,
   live,
@@ -448,6 +449,12 @@ export function Director({
         </div>
         <Watch />
         <div className="dr-actions">
+          {openPresentation && (
+            <button aria-label="备用文档" title="查看提纲与本场原图" onClick={openPresentation}>
+              <BookOpen size={17} />
+              <span>备用文档</span>
+            </button>
+          )}
           {recording && (
             <button className="dr-stop" disabled={recording === '收尾中'} onClick={stop}>
               <Square size={12} fill="currentColor" />

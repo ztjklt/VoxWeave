@@ -16,6 +16,7 @@ export function visualSettings() {
     theme: styles.some((s) => s.id === theme) || systemFor(theme) ? theme : defaultTheme,
     emphasis: stored?.emphasis !== false,
     reactions: stored?.reactions !== false,
+    scenes: stored?.scenes !== false,
     motion: stored?.motion ?? !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   }
 }
@@ -53,6 +54,11 @@ const withheld =
 const quantities = /\d+(?:[.．]\d+)?\s*(?:[％%]|分钟|小时|万元|元|人|次|公斤|公里|件|份|场|单|辆)/u
 export function allowDecoration(text) {
   return !withheld.test(text) && !quantities.test(text)
+}
+// Emphasis on data beats (pointer / peak art) still refuses withheld,
+// conditional and private sentences, but may highlight verified quantities.
+export function allowEmphasis(text) {
+  return !withheld.test(text)
 }
 
 const sensitive =

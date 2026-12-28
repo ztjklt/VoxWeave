@@ -1,0 +1,63 @@
+.loom-top .loom-examples .wetland-story-entry {
+  height: 48px;
+  color: #125843;
+  padding-left: 5px;
+}
+.loom-top .wetland-story-entry svg {
+  width: 27px;
+  height: 27px;
+  flex: none;
+  color: #1a6d5a;
+  background: #e6f2eb;
+  border-radius: 8px;
+}
+.loom-top .wetland-story-entry small {
+  color: #486b5f;
+  font-variant-numeric: tabular-nums;
+}
+.voice-demo[data-voice-story='wetland'] > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.voice-demo > span[data-error] {
+  display: inline-block;
+  color: #952918;
+}
+.voice-demo > span strong {
+  color: #235c49;
+  background: #e6f2eb;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-weight: 500;
+}
+.voice-demo button:focus-visible,
+.loom-top .wetland-story-entry:focus-visible {
+  outline: 2px solid #287362;
+  outline-offset: -2px;
+}
+.voice-demo [role='group'] button {
+  flex: none;
+}
+@media (max-width: 920px) {
+  .voice-demo[data-voice-story='wetland'] > span span {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app:not(.motion-off) .wetland-story-entry svg g path {
+    animation: wetland-pen 0.85s ease-out both;
+    stroke-dasharray: 40;
+  }
+  .app:not(.motion-off) .wetland-story-entry svg g path + path {
+    animation-delay: 0.24s;
+  }
+}
+@keyframes wetland-pen {
+  from {
+    stroke-dashoffset: 40;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}

@@ -23,7 +23,7 @@ export const routes = {
       'whisper-speakers': '本机 Whisper · 分人',
       whisper: '本机 Whisper',
       local: '文字输入',
-      aliyun: 'Fun-ASR 实时',
+      aliyun: '百炼 Fun-ASR 实时',
       openai: 'OpenAI 实时',
       gemini: 'Gemini 分段',
     },
@@ -58,6 +58,8 @@ export function usable(status, id) {
   return ['local', 'excerpt'].includes(id) || !!status[providerFor(id)]
 }
 export const prefKey = 'forma.default-models.v1'
+export const localReview = (status, speech) => !!status?.whisper && speech !== 'local' && speech !== 'aliyun'
+
 export function routeDefaults(status) {
   let prefs = {}
   try {
@@ -71,7 +73,7 @@ export function routeDefaults(status) {
         : status.gemini
           ? 'gemini'
           : 'deepseek-flash',
-    speech: status.whisper ? (status.speakers ? 'whisper-speakers' : 'whisper') : 'local',
+    speech: status.aliyun ? 'aliyun' : status.whisper ? (status.speakers ? 'whisper-speakers' : 'whisper') : 'local',
     writer: hasGroup(status) ? group2 : status.deepseek ? 'deepseek' : status.qwen ? 'qwen' : 'excerpt',
     art: status.openai ? 'openai' : status.deepseek ? 'deepseek' : status.gemini ? 'gemini' : 'local',
   }

@@ -38,6 +38,7 @@ for (const writer of ['deepseek', 'qwen', 'excerpt'])
   test(writer + ' 待核对提纲不作为校对后的原话发布', () => {
     const s = {
       id: 'ex',
+      needsReview: true,
       writer,
       corrected: writer === 'excerpt',
       records: [{ text: '甲馆有三十个座位。' }],
@@ -46,6 +47,10 @@ for (const writer of ['deepseek', 'qwen', 'excerpt'])
     }
     const j = createShadow('ex')
     j.sync(s.records, [])
+    // A uniquely linked point can sync locally, but a pre-existing hold must survive it.
+    const synced = edit({ ...s, needsReview: false }, 0, '甲馆有四十个座位。')
+    assert.equal(synced.needsReview, false)
+    assert.deepEqual(synced.outline[0].points, ['甲馆有四十个座位'])
     const n = edit(s, 0, '甲馆有四十个座位。')
     j.sync(n.records, [])
     const p = projectStage(n, j, {})

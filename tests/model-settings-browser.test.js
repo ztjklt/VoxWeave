@@ -120,7 +120,7 @@ test(
     }
     await page.getByPlaceholder('选填，默认为现场试讲').fill('河岸步道')
     await page.getByPlaceholder('一句想讨论的问题（选填）').fill('谁来维护')
-    await page.getByPlaceholder('人名、公司名、英文缩写（选填）').fill('书展')
+    await page.getByRole('textbox', { name: /专有名词/ }).fill('书展')
     await click('模型设置')
     await selection('输入方式').selectOption('whisper')
     await selection('观点整理').selectOption('excerpt')

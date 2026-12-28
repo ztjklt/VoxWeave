@@ -1,3 +1,4 @@
+import { observeFieldPaint } from './field-paint-probe.mjs'
 // Run with npm run check:ui. Requires Chrome (or set CHROME_BIN).
 // A disposable profile and a temporary production build on loopback exercise the
 // app without access to a desktop vault, microphone, LAN guests or providers.
@@ -6,6 +7,7 @@ import { mkdir, mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
+import { setupGuide } from '../server/setupGuide.js'
 import { build, preview } from 'vite'
 
 const shots = process.env.UI_SHOTS
@@ -13,6 +15,7 @@ const filter = new RegExp(process.env.UI_FLOW || '.')
 const windows = (process.env.UI_WINDOWS || '1360x840,900x600,390x780,812x375').split(',')
 const providers = ['deepseek', 'openai', 'gemini', 'aliyun']
 const status = {
+  setup: setupGuide({}),
   speakers: true,
   whisper: true,
   deepseek: true,
@@ -46,6 +49,7 @@ async function inspect(browser, server, size) {
     viewport: { width, height },
     reducedMotion: process.env.UI_MOTION ? 'no-preference' : 'reduce',
   })
+  await ctx.addInitScript(observeFieldPaint)
   if (desktop)
     await ctx.addInitScript(() => {
       globalThis.zhiyu = { desktop: true, onCommand: () => () => {} }
@@ -277,6 +281,7 @@ async function inspect(browser, server, size) {
     assert.notEqual(await el('.budget-total strong').innerText(), total)
     await screen('cost', '.ai-window')
     await click('默认模型')
+    await p.getByText(status.setup.dataFlow.summary, { exact: true }).waitFor()
     await screen('routes', '.ai-window')
     await click('API 密钥')
     for (const provider of ['OpenAI', 'Gemini', '阿里百炼', 'DeepSeek']) await click(provider)
@@ -368,13 +373,13 @@ async function inspect(browser, server, size) {
     await see('.loom-home')
   })
   await flow('examples', '', async () => {
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 10; i++) {
       if (i) await p.goto(origin)
       await click('示例画布')
       const examples = p.locator('.loom-examples button')
-      assert.equal(await examples.count(), 7)
+      assert.equal(await examples.count(), 10)
       await click(examples.nth(i))
-      await see(i === 2 ? '.director' : '.app-header')
+      await see(i === 5 ? '.director' : '.app-header')
     }
   })
   await flow('assets', 'visuals', async () => {
@@ -539,13 +544,13 @@ async function inspect(browser, server, size) {
         assert.doesNotMatch(await view.locator('.field-root').innerText(), /114|116/)
         await click('锁定投影')
         for (const s of ['照明', '门票', '海报', '座位', '场地']) await add('正在复核' + s + '安排。')
-        assert.doesNotMatch(await view.locator('.field-root').innerText(), /场地/)
+        const publicWords = () => [...document.querySelectorAll('.field-node')].map(window.painted).join(' ')
+        assert.doesNotMatch(await view.evaluate(publicWords), /场地/)
         await click('单次上屏')
-        await view
-          .locator('.field-node')
-          .filter({ hasText: '场地' })
-          .first()
-          .waitFor({ timeout: 5000, state: 'attached' })
+        await view.waitForFunction(
+          () => [...document.querySelectorAll('.field-node')].some(n => window.painted(n).includes('场地')),
+          undefined, { timeout: 5000 },
+        )
         await click('恢复同步')
         if (process.env.UI_TIMING) {
           const samples = []

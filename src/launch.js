@@ -9,18 +9,22 @@ export function routesFor(status, mode, preferred = {}) {
   const voice = preferred.speech || defaults.speech
   const file = preferred.fileSpeech
   const offline = status.whisper ? (status.speakers ? 'whisper-speakers' : 'whisper') : ''
+  const importFallback = offline || (status.aliyun ? 'aliyun' : '')
   const speech =
     mode === 'text'
       ? 'local'
       : mode === 'file'
-        ? file?.startsWith('whisper') && usable(status, file)
+        ? (file?.startsWith('whisper') || file === 'aliyun') && usable(status, file)
           ? file
-          : offline
+          : importFallback
         : voice !== 'local' && usable(status, voice)
           ? voice
           : offline || ['aliyun', 'openai', 'gemini'].find((id) => status[id]) || ''
   const writer = preferred.writer && usable(status, preferred.writer) ? preferred.writer : defaults.writer
-  return { speech, writer }
+  // Do not start a different recognizer while desktop credentials are loading
+  // or when the chosen Bailian connection has become unavailable.
+  const unavailable = mode === 'voice' && (status.waiting || (voice === 'aliyun' && !status.aliyun))
+  return { speech: unavailable ? '' : speech, writer }
 }
 
 // Only link a topic if every point can be traced to one unambiguous

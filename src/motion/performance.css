@@ -1,0 +1,217 @@
+.field-root.field-v2 .field-layer .field-node[data-performance] .field-piece {
+  position: relative;
+  display: grid !important;
+  place-items: center;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 14px !important;
+  background: transparent !important;
+  box-shadow: 0 15px 32px #05292625 !important;
+  overflow: hidden;
+}
+.field-root.field-v2 .field-layer .field-node[data-performance] .motion-object {
+  width: 100%;
+  height: auto;
+  max-height: 100%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+}
+.field-root.field-v2 .field-layer .field-node[data-performance] .field-piece::before,
+.field-root.field-v2 .field-layer .field-node[data-performance] .field-piece::after {
+  display: none;
+}
+.field-root.field-v2[data-narration] .field-layer .field-node[data-performance] .field-piece {
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+.field-root.field-v2[data-narration] .field-layer .field-node[data-annotation] .field-piece {
+  display: flex !important;
+  align-items: center;
+  border: 0 !important;
+  padding: 0 24px !important;
+  text-align: left;
+  box-shadow: none !important;
+  background: linear-gradient(90deg, #dae5dcb3, transparent) !important;
+  border-radius: 40px 0 0 40px !important;
+  color: #234c42 !important;
+}
+.actor-note {
+  width: 100%;
+  min-width: 0;
+  font: 500 25px/1.42 var(--ms-hand);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.actor-note::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: #b24828;
+  margin-right: 14px;
+}
+.actor-note .actor-feeling {
+  display: inline;
+  background: none;
+  font: inherit;
+  color: #a54127;
+  font-weight: 650;
+}
+
+.voice-caption .voice-picture {
+  width: 4.16em;
+  height: 3.46em;
+  align-self: center;
+  margin-block: -0.98em;
+  flex: none;
+}
+.field-root.field-v2[data-narration] .field-layer .field-node[data-folio] .field-piece {
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  overflow: visible;
+}
+.album-folio {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  grid-template-columns: 330px 400px;
+  gap: 32px;
+  padding: 16px;
+  box-sizing: border-box;
+  text-align: left;
+  color: #173d35;
+  font-family: var(--ms-hand);
+}
+.album-copy,
+.album-paper {
+  display: grid;
+  gap: 18px;
+}
+.album-heading {
+  font: 600 var(--f-type)/1.37 var(--ms-hand);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.album-heading::before {
+  content: '';
+  display: block;
+  width: 62px;
+  height: 4px;
+  border-radius: 85% 35% 25% 50%;
+  transform: rotate(-2deg);
+  background: #b44c31;
+  margin: 0 0 24px;
+}
+.album-detail {
+  font: 500 22px/1.43 var(--ms-hand);
+  overflow-wrap: anywhere;
+  color: #385f50;
+}
+.album-paper {
+  position: relative;
+  place-items: center;
+  isolation: isolate;
+}
+.album-paper .album-original {
+  width: 400px;
+  height: 380px;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0px 7px 7px #1c362521);
+}
+.album-paper em {
+  position: absolute;
+  bottom: -13px;
+  right: 2px;
+  font: 500 14px/1 sans-serif;
+  color: #344f46;
+  background: #fbf7ec;
+  padding: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true'] .field-node.is-near .album-paper {
+    animation: open-print 0.83s cubic-bezier(0.17, 0.68, 0.22, 1) backwards;
+  }
+  .field-root[data-motion='true'] .field-node.is-near .album-copy {
+    animation: open-caption 0.67s 0.21s ease-out backwards;
+  }
+  .field-root[data-motion='true'] .voice-picture {
+    animation: open-caption 0.28s ease-out backwards;
+  }
+}
+@keyframes open-print {
+  from {
+    opacity: 0;
+    clip-path: inset(0 96% 0 0);
+    transform: translate(17px, 9px) rotate(2deg);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(-7%);
+    transform: none;
+  }
+}
+@keyframes open-caption {
+  from {
+    opacity: 0;
+    transform: translateY(13px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A live preview never displaces the map or acquires a hit target. */
+.live-plate {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  z-index: 4;
+  pointer-events: none;
+}
+.live-plate[hidden] {
+  display: none;
+}
+.field-node:has(> .live-plate:not([hidden])) > .field-piece {
+  opacity: 0 !important;
+}
+.field-node.is-opening > .live-plate {
+  height: 149%;
+  top: -28%;
+}
+.field-root:has(.live-plate:not([hidden])) .voice-picture {
+  display: none;
+}
+@media print {
+  .live-plate {
+    display: none;
+  }
+  .field-node:has(> .live-plate) > .field-piece {
+    opacity: 1 !important;
+  }
+}
+
+/* The route reappears while travelling, panning or returning to overview.
+   On a settled close-up keep fragments of the preceding page out of shot. */
+@media screen {
+  .field-root[data-narration] .field-layer[data-reading-page] > :is(.field-wires, .field-node:not(.is-near), .field-atlas-links) {
+    visibility: hidden;
+  }
+}
+
+/* In a long talk only rasterize pages on, or approaching, the camera.
+   Each positioned page already has an explicit size in the world. */
+@media screen {
+  .field-root[data-narration] .field-layer[data-following] .field-node[data-performance]:not(.is-near) .motion-object {
+    content-visibility: auto;
+  }
+}
