@@ -1,5 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-const read = (file) => readFileSync(new URL('../dist/' + file, import.meta.url))
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const motionOnly = process.argv.includes('--motion-only')
+const outDir = process.argv.indexOf('--outDir')
+const build = outDir < 0 ? fileURLToPath(new URL('../dist/', import.meta.url)) : resolve(process.argv[outDir + 1])
+const read = (file) => readFileSync(join(build, file))
 // Web and desktop fetch the handwriting font only when the sketch theme
 // is used. Keep the offline page completely self-contained.
 function offlineStyle(path) {
@@ -16,7 +22,10 @@ function offlineStyle(path) {
 let html = read('index.html').toString()
 const media = Array.from(html.matchAll(/src="([^"]+\.js)"/g))[0][1]
 let js = read(media).toString()
-for (const filename of ['muse.png', 'lake.png', 'interview.mp3', 'book-fair.mp3', 'celebrate.gif']) {
+const assets = ['muse.png', 'lake.png', 'interview.mp3', 'book-fair.mp3', 'wetland-story.mp3', 'celebrate.gif']
+if (motionOnly || js.includes('/art/print-talk.mp3')) assets.push('print-talk.mp3')
+if (js.includes('/art/album-talk.mp3')) assets.push('album-talk.mp3')
+for (const filename of assets) {
   const type = filename.endsWith('mp3') ? 'audio/mpeg' : filename.endsWith('.gif') ? 'image/gif' : 'image/png'
   const url = '/art/' + filename
   if (!js.includes(url)) throw Error('Missing bundled asset ' + url)
@@ -50,6 +59,24 @@ const voiceDemo = () =>
     new URL('../previews/书展现场·跟随发言.html', import.meta.url),
     html.replace('<html ', '<html data-start="voice" '),
   )
+if (motionOnly) {
+  const folder = new URL('../release/画中有声/', import.meta.url)
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(
+    new URL('织语·画中有声.html', folder),
+    html.replace('<html ', '<html data-start="album" data-field="trial" '),
+  )
+  process.exit(0)
+}
+if (process.argv.includes('--wetland-only')) {
+  const folder = new URL('../previews/随讲场景/', import.meta.url)
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(
+    new URL('湿地试讲.html', folder),
+    html.replace('<html ', '<html data-start="wetland" '),
+  )
+  process.exit(0)
+}
 if (process.argv.includes('--voice-only')) {
   voiceDemo()
   process.exit(0)

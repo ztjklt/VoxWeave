@@ -236,6 +236,7 @@ export function InterviewPicker({
 }
 
 export function ProjectionBar({
+  notice,
   blackout,
   toggleBlackout,
   capturing,
@@ -250,6 +251,7 @@ export function ProjectionBar({
 }) {
   return (
     <div className="iv-bar" data-held={connected && !!held}>
+      {notice}
       {blackout ? (
         <>
           <span>投影已黑屏</span>
@@ -267,7 +269,9 @@ export function ProjectionBar({
             {held && (
               <small>
                 观众正在看
-                {held.quote?.scene
+                {held.quote?.poster
+                  ? '原图'
+                  : held.quote?.scene
                   ? '演示画面'
                   : held.quote
                     ? '访谈原话'

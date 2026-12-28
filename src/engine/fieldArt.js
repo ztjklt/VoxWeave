@@ -1,5 +1,6 @@
 import { artLimits, planArtwork } from '../artPlan.js'
 import { hasResource } from './enrichment.js'
+import { excerptHeading } from '../publicMap.js'
 
 // Material requests are owned by the live presenter. A history preview,
 // audience, manual crop or a camera in flight can never authorize one.
@@ -37,7 +38,7 @@ export function fieldArtView(graph, viewport, interaction = {}) {
     for (const group of branch.groups) {
       const parent = group.label ? group : branch
       for (const p of group.items) {
-        if (!inView.has(p.id) || !p.text || p.formula || p.variable) continue
+        if (p.performance || p.actorId || !inView.has(p.id) || !p.text || p.formula || p.variable) continue
         const entry = { pointId: p.id, label: parent.label, text: p.text }
         if (p.image) visible.push(entry)
         // A reference or real institution is never a prompt to invent a photograph.
@@ -64,7 +65,7 @@ export function fieldArtView(graph, viewport, interaction = {}) {
 function match(stage, { label, text }) {
   const matches = stage.outline.filter(
     (b, i) =>
-      (label === b.label || (label === '片段 ' + (i + 1) && (b.from || /·\d+$/u.test(b.label)))) &&
+      (label === b.label || (label === excerptHeading(b, i) && (b.from || /·\d+$/u.test(b.label)))) &&
       b.points.filter((t) => t === text).length === 1,
   )
   return matches.length === 1 ? matches[0] : null

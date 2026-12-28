@@ -24,18 +24,21 @@ import {
 } from 'lucide-react'
 import { identifyTopics, literalTurn, mergeTopics, topicStructure, writerContext, withholdRecordedOutline } from './topicFlow.js'
 import './topicFlow.css'
-import { judgeTurn, repairPool, liveWait, splitLiveTurn } from './engine/liveTurns.js'
+import { judgeTurn, liveBatchCount, localCard, localDictationText, localTurnBoundary, repairPool, liveWait, splitLiveTurn, localTurnReady } from './engine/liveTurns.js'
 import { threadRequest, reviewSchedule } from './engine/threads.js'
 import { relationSchedule } from './engine/relationWindows.js'
-import { api as call, routeDefaults, routes, usable, isCloud, vendors, serviceName, serverAvailable, isDesktop } from './ai'
+import { api as call, localReview, routeDefaults, routes, usable, isCloud, vendors, serviceName, serverAvailable, isDesktop } from './ai'
 import { fieldWriter, group2, liveOptions } from './modelGroup.js'
 import { AiSettings, SessionModels, ModelReviews } from './AiPanel'
 import worklet from './pcm.js?raw'
 import { recordingGroups, appendRecording } from './terms.js'
 import { LiveText, TranscriptHeading, MinutesButton } from './LiveText'
-import { clockLabel, drafts, microphoneLevel, speakerSession } from './listen'
+import { clockLabel, drafts, levelFromRms, speakerSession } from './listen'
 import { lakeAsset, soundtrack } from './model'
 import { Illustrate } from './Illustrate'
+import { useArtChoice } from './ArtModes.jsx'
+import { SpeakerNotes } from './PresentationPanel.jsx'
+import { activePresentation, initialArtLimit } from './presentation.js'
 import { useVisualGuide } from './VisualGuide.jsx'
 import { analysisInput, attachEvents, isPrivate, forecast } from './meetingGraph.js'
 import { stageView } from './editorial'
@@ -65,7 +68,8 @@ import {
 import { SaveDialog } from './CanvasLibrary.jsx'
 import { parseNotes, asNotes, startsTurn, fieldTextLimits } from './live'
 import { TranscriptReview } from './Corrections.jsx'
-import { appendExcerpt, correctionPatch, correctionUndo, transcriptRows } from './corrections.js'
+import { appendExcerpt, correctionPatch, correctionUndo, transcriptRows, retainPointSources } from './corrections.js'
+import { correctionTarget } from './outlineCorrection.js'
 
 const speakerNotes = {
   short: '语音太短，未编号',
@@ -76,7 +80,7 @@ const speakerNotes = {
 const example =
   '公共空间：把河岸留给步行的人；让街角有地方坐下\n通勤时间：步行 30 分钟；骑车 10 分钟\n城市记忆：保住老店和街坊；旧厂房变成展厅\n社区关系：在公园里认识邻居；一起照料小花园'
 
-export function StudioSetup({ close, enter }) {
+export function StudioSetup({ close, enter, visuals }) {
   const [keys, setKeys] = useState({})
   const [exploreChoice, startExploring] = useState(() =>
     new URLSearchParams(location.search).has('engine') ? engineMode(location.search) === 'on' : null)
@@ -134,18 +138,19 @@ export function StudioSetup({ close, enter }) {
     return () => controller.abort()
   }, [settings])
   const defaults = routeDefaults(keys)
+  const art = useArtChoice(keys, visuals)
   const speech = usable(keys, overrides.speech) ? overrides.speech : defaults.speech
   const writers = { ...(speech === 'local' && { local: '本地提纲' }), ...routes.writer.options }
   const writer = Object.hasOwn(writers, overrides.writer) && usable(keys, overrides.writer)
     ? overrides.writer
-    : defaults.writer
+    : art.prepared && speech === 'local' ? 'excerpt' : defaults.writer
   const cloud = [writer, speech].some(isCloud)
   const modelNote = cloud
     ? [isCloud(speech) && '音频送至 ' + vendors[speech], isCloud(writer) && '文字送至 ' + serviceName(writer)]
         .filter(Boolean)
         .join('，') + ' · 可能计费'
     : '本机处理 · 无 API 费用'
-  const explore = exploreChoice ?? (writer === group2)
+  const explore = art.prepared || (exploreChoice ?? (writer === group2 || speech === 'aliyun'))
   function create(recordNow) {
     enter({
       title: title.trim() || '现场试讲',
@@ -156,8 +161,9 @@ export function StudioSetup({ close, enter }) {
       saving,
       outline: [],
       records: [],
-      review: !!keys.whisper && speech !== 'local',
+      review: localReview(keys, speech),
       ...liveOptions(writer, explore, reviewStructure, reviewRelations),
+      ...art.options,
       recordNow,
     })
   }
@@ -277,8 +283,9 @@ export function StudioSetup({ close, enter }) {
                 />
               </label>
             )}
+            {art.buttons}
             <label className="save-toggle">
-              <input type="checkbox" checked={explore} onChange={(e) => startExploring(e.target.checked)} />
+              <input type="checkbox" disabled={art.prepared} checked={explore} onChange={(e) => startExploring(e.target.checked)} />
               启用实时画布与知识补充（分享和联网另行开启）
             </label>
             {explore && fieldWriter(writer) && (reviewStructure || reviewRelations) && (
@@ -304,14 +311,10 @@ export function StudioSetup({ close, enter }) {
                     '当前流程不调用收费 API。'}
                 {speech !== 'local' ? '请先征得发言者同意。' : ''}
                 {speech === 'whisper-speakers' ? '按声音粗分发言人。' : ''}
-                {keys.whisper &&
-                  speech === 'aliyun' &&
-                  (explore
-                    ? '百炼定稿直接送入画布，本机复听短句和公式。'
-                    : '百炼实时出字，停顿后本机复听整句再定稿。')}
+                {speech === 'aliyun' && '实时字幕和定稿均由百炼 Fun-ASR 返回。'}
                 {explore && fieldWriter(writer) && '定稿后会较快逐段整理，连续发言时可能增加请求次数。'}
                 {keys.whisper && speech === 'gemini' && '本机实时出字，停顿后 Gemini 听完整段再定稿。'}
-                {speech !== 'local' && keys.whisper ? '长段复听在本机进行，音频不落盘。' : ''}
+                {localReview(keys, speech) ? '长段复听在本机进行，音频不落盘。' : ''}
                 {writer === 'excerpt' ? '摘录保留原句片段，可随时校对。' : ''}
               </p>
             </details>
@@ -361,6 +364,7 @@ export function StudioSetup({ close, enter }) {
           </form>
         )}
       </section>
+      {art.dialog}
       {settings && (
         <AiSettings
           initialTab="session"
@@ -391,6 +395,7 @@ export function StudioSetup({ close, enter }) {
             >
               {explore && fieldWriter(writer) && (
                 <ModelReviews
+                  direction
                   writer={writer}
                   structure={reviewStructure}
                   relations={reviewRelations}
@@ -407,7 +412,7 @@ export function StudioSetup({ close, enter }) {
   )
 }
 
-function microphone(service, hints, report, finish, meter, review, clauses, captions) {
+function microphone(service, hints, report, finish, meter, review, captions) {
   let context,
     stream,
     link,
@@ -434,7 +439,11 @@ function microphone(service, hints, report, finish, meter, review, clauses, capt
   async function start() {
     try {
       if (!navigator.mediaDevices?.getUserMedia) return close('当前环境不支持收音，请检查麦克风权限')
-      context = new AudioContext({ sampleRate: 24000 })
+      // On-device transcription and drawing share the Mac with the audio
+      // thread. Allow a little scheduling headroom inside the 100 ms PCM
+      // block. The worklet still forwards each block as soon as it is full.
+      const localMic = isDesktop && (service === 'whisper' || service === 'whisper-speakers')
+      context = new AudioContext({ sampleRate: 24000, ...(localMic && { latencyHint: 0.04 }) })
       await context.resume()
       const url = URL.createObjectURL(new Blob([worklet], { type: 'text/javascript' }))
       try {
@@ -466,7 +475,6 @@ function microphone(service, hints, report, finish, meter, review, clauses, capt
         service,
         hints,
         review,
-        clauses,
         finish: close,
         report(item) {
           if (item.reconnecting) reconnecting = true
@@ -477,14 +485,14 @@ function microphone(service, hints, report, finish, meter, review, clauses, capt
         },
         start() {
           try {
-            worker = new AudioWorkletNode(context, 'mic-frames')
+            worker = new AudioWorkletNode(context, 'mic-frames', { processorOptions: { meter: true } })
             worker.port.onmessage = ({ data }) => {
               if (closed) return
               if (data === 'stop') return drain()
-              const strength = microphoneLevel(data)
+              if (typeof data !== 'number') return link.frame(data)
+              const strength = levelFromRms(data)
               meter.current?.style.setProperty('--strength', String(strength))
               if (!stopping && !reconnecting) captions?.level(strength)
-              link.frame(data)
             }
             worker.onprocessorerror = () => {
               if (closed || stopping) return
@@ -526,6 +534,7 @@ function microphone(service, hints, report, finish, meter, review, clauses, capt
 export function useStudio({
   say,
   captionInput,
+  narrating,
   openPanel,
   panelOpen,
   openMinutes,
@@ -541,8 +550,11 @@ export function useStudio({
   resetField,
   artBlocked,
   fieldDecision,
+  activateField,
+  showPoster,
 }) {
   const [desk, setDesk] = useState(deskData)
+  const presentation = activePresentation(desk)
   const [archive, showArchive] = useState(false)
   const [saveError, setSaveError] = useState(false)
   const [session, set] = useState(null),
@@ -554,12 +566,13 @@ export function useStudio({
   const [partial, preview] = useState(''),
     [checking, setChecking] = useState(false),
     [thinking, wait] = useState(false),
-    [saved, mark] = useState(false)
+    [committed, mark] = useState(null)
   const [error, setError] = useState(''),
     [edit, setEdit] = useState(false),
     [picture, pick] = useState(false)
   const [correction, correct] = useState(null),
     [prior, setPrior] = useState(null)
+  const [revisedTurn, showRevision] = useState(null)
   const current = useRef(null),
     capture = useRef(null),
     queue = useRef([]),
@@ -592,6 +605,7 @@ export function useStudio({
   const shortGate = useRef(null)
   function clearProofs() {
     repairs.current = repairPool()
+    showRevision(null)
     setUnpublished(new Map())
     setQuick(null)
     setProofs(new Map())
@@ -618,13 +632,13 @@ export function useStudio({
     }
     if (value === 'legacy' && !trial.current) shadow.current = null
   }
-  function changeEngine(nextMode) {
+  function changeEngine(nextMode, preserveHold = false) {
     setQuick(null)
     const next = { ...current.current, artLimit: 0 }
     connectEngine(next, nextMode)
     current.current = next
     set(next)
-    resetField()
+    resetField(preserveHold)
     say(
       nextMode === 'on'
         ? '本场已启用新版画布，自动生图需单独授权'
@@ -634,6 +648,7 @@ export function useStudio({
     )
   }
   const turn = useRef([]),
+    micStart = useRef(Infinity),
     boundary = useRef(0),
     nextBatch = useRef(),
     followNew = useRef(followPage),
@@ -642,6 +657,7 @@ export function useStudio({
     failed = useRef(false)
   followNew.current = followPage
   function update(patch) {
+    if (patch.records || patch.outline) showRevision(null)
     if (!followNew.current && patch.records && !Object.hasOwn(patch, 'overview'))
       patch = { ...patch, overview: showingOverview.current }
     if (patch.outline) patch = { ...patch, outline: identifyTopics(patch.outline, current.current?.outline) }
@@ -664,12 +680,17 @@ export function useStudio({
     if (jumpTo.current != null || recordNodes.current?.filtered) return
     bottom.current?.scrollIntoView({ block: 'nearest' })
   }, [session?.records.length, partial])
+  // A new note must invalidate "saved" on its very first render, even
+  // before the effect starts the new IndexedDB transaction.
+  const saveRevision = useMemo(() => Symbol(), [session, desk, draft, edit, positions, visuals.theme])
+  const saved = !!session?.saving && committed === saveRevision
   // Use exactly the same payload for a named version and the working copy.
   // Restore interrupted requests as manual retries, never as automatic calls.
   function canvas() {
     const pendingBatches = [...inFlight.current, ...queue.current]
     if (turn.current.length) pendingBatches.push([...turn.current])
     const data = { ...session, pendingBatches, desk, positions, draft, edit, theme: visuals.theme }
+    delete data.motionCues
     delete data.structureReview
     delete data.relationReview
     delete data.reviewRelations
@@ -685,7 +706,7 @@ export function useStudio({
     if (!session.saving) update({ saving: true })
     else if (current.current === session) {
       setSaveError(false)
-      mark(true)
+      mark(saveRevision)
     }
     say('已存档「' + info.name + '」')
   }
@@ -713,23 +734,24 @@ export function useStudio({
     let valid = true
     setSaveError(false)
     if (session?.saving) {
-      mark(false)
       saveSession(canvas())
         .then(() => {
-          if (valid) mark(true)
+          if (valid) mark(saveRevision)
         })
         .catch(() => {
           if (valid) {
+            mark(null)
             setSaveError(true)
             say('自动保存失败，请及时导出纪要并另存工作台内容')
           }
         })
-    } else mark(false)
+    }
     return () => {
       valid = false
     }
-  }, [session, desk, draft, edit, positions, say, visuals.theme])
+  }, [saveRevision, say])
   const hasDesk = !!(
+    desk.presentation ||
     desk.notes ||
     desk.ideas.length ||
     desk.history?.length ||
@@ -751,14 +773,18 @@ export function useStudio({
     window.addEventListener('beforeunload', guard)
     return () => window.removeEventListener('beforeunload', guard)
   }, [!!session, saved, !!state, thinking, untouched, hasDesk])
-  function enter({ sample, audioFile, recordNow, startExploring, desk: restored, ...data }) {
+  function enter({ sample, audioFile, recordNow, startExploring, startArtLimit, desk: restored, ...data }) {
     captionInput?.clear()
     if (typeof startExploring === 'boolean') liveCanvas.current = startExploring
     clearProofs()
     sound.stop()
     showArchive(false)
-    setDesk(deskData(restored))
-    const next = { id: crypto.randomUUID(), page: 0, photos: {}, ...data, artLimit: 0 }
+    const privateDesk = deskData(restored)
+    setDesk(privateDesk)
+    const next = { id: crypto.randomUUID(), page: 0, photos: {}, ...data,
+      artLimit: initialArtLimit(data, privateDesk, startArtLimit) }
+    delete next.motionCues
+    if (activePresentation(privateDesk)) next.autoArt = false
     next.outline = identifyTopics(next.outline)
     browsing.current = false
     next.records = transcriptRows(next.records || [])
@@ -857,7 +883,7 @@ export function useStudio({
       const next = judgeTurn({ ...request, live, result, shadow: adapter })
       if (!next.change) return
       adapter.mark('repair-decision', ticket)
-      if (next.extras.routeBook) update({routeBook:next.extras.routeBook})
+      if (Object.keys(next.extras).length) update(next.extras)
       applyTurn({ ...next.change, active: -1 })
       observeCommit(ticket, refs)
       const remain = turn.coverage.filter((r) => r.ref === focus.ref && (r.status === 'held' || (r.status === 'missing' && (r.start !== focus.start || r.end !== focus.end))))
@@ -892,7 +918,10 @@ export function useStudio({
             continue
           }
         }
-        const batch = queue.current.splice(0, wholeFile || ['qwen', 'deepseek', group2].includes(s.writer) ? 1 : 4)
+        const count = !wholeFile && activeEngine.current === 'on' && liveCanvas.current && s.writer === group2
+          ? liveBatchCount(s, queue.current, shadow.current, micStart.current)
+          : wholeFile || ['qwen', 'deepseek', group2].includes(s.writer) ? 1 : 4
+        const batch = queue.current.splice(0, count)
         inFlight.current = batch
         try {
           if (wholeFile) {
@@ -914,17 +943,39 @@ export function useStudio({
             if (summaryReview) warn('请检查提纲 · ' + summaryReview)
             continue
           }
-          const refs = batch.flat().filter((i) => !isPrivate(s.records[i].text) && !forecast(s.records[i]))
+          const queued = batch.flat()
+          const eligible = queued.filter((i) => {
+            const row = s.records[i]
+            return row && !row.private && !row.withdrawn && !row.draft && !isPrivate(row.text) && !forecast(row)
+          })
+          // The model sees both halves of an in-batch qualification. A
+          // previous batch may have ended in a negation whose object starts
+          // this one. Keep the original record and its source id intact.
+          const lines = eligible.map((i, pos) =>
+            s.writer === 'qwen' && eligible[pos - 1] !== i - 1
+              ? localDictationText(s, i)
+              : s.records[i].text)
+          const refs = eligible.filter((_, pos) => lines[pos].trim())
           if (!refs.length) continue
+          const complete = refs.length === eligible.length &&
+            refs.every((i, pos) => lines[pos] === s.records[i].text)
           const ticket = shadow.current?.batch(refs)
-          const direct = refs.length === 1 && literalTurn(s, s.records[refs[0]], refs[0])
+          const card = complete && refs.length === queued.length && localCard(s, refs)
+          if (card && shadow.current) {
+            const { blocked } = screenSources(stageView(s), shadow.current.rows)
+            if (!shadow.current.valid(ticket) ||
+                refs.some((i) => blocked.has(i) || shadow.current.rows[i]?.text !== s.records[i].text)) continue
+          }
+          const direct = card
+            ? mergeTopics(s, [card], refs)
+            : complete && refs.length === 1 && literalTurn(s, s.records[refs[0]], refs[0])
           if (direct) {
             shadow.current?.mark('local', ticket)
             applyTurn(direct)
             observeCommit(ticket, refs)
             continue
           }
-          const text = refs.map((i) => s.records[i].text).join('\n')
+          const text = lines.filter((line) => line.trim()).join('\n')
           const previous = writerContext(s.outline, text)
           const context = fieldWriter(s.writer) ? analysisInput(s, refs) : null
           shadow.current?.mark('request', ticket)
@@ -932,9 +983,12 @@ export function useStudio({
             activeEngine.current === 'on' && liveCanvas.current && context?.turns.length === refs.length
           const response = await call('outline', {
             ...(context?.turns.length === refs.length ? context : {}),
+            ...(s.writer === 'qwen' && refs.every((i) => s.records[i].recorded && !s.records[i].imported) &&
+              { liveDictation: true }),
             ...(fieldRequest && { engineVersion: 2 }),
             ...(fieldRequest && refs.every((i) => s.records[i].recorded && !s.records[i].imported) && {
               threads: threadRequest(previousProjection.current),
+              ...(['auto', 'talk'].includes(s.sceneMode || 'auto') && { motionDirection: true }),
               ...(s.writer === group2 && { sessionId: s.id, liveReview: true }),
             }),
             provider: s.writer,
@@ -952,7 +1006,7 @@ export function useStudio({
           )
             throw Error('提纲或原文已更新，已保留当前画面')
           if (warning) say(warning)
-          const recorded = batch.flat().map((index) => s.records[index])
+          const recorded = refs.map((index) => s.records[index])
           const checkSpoken = fieldRequest && recorded.every((r) => r.recorded)
           if (checkSpoken) {
             if (activeEngine.current !== 'on') continue
@@ -1080,20 +1134,41 @@ export function useStudio({
       // A very short final exchange belongs with the last answer, not on an empty page.
       const recent = turn.current.slice(boundary.current).map((i) => records[i])
       const realtime = !file && activeEngine.current === 'on' && fieldWriter(s.writer) && liveCanvas.current
-      if (startsTurn(recent, record) || (realtime && splitLiveTurn(recent.at(-1), record))) {
+      const local = !file && localTurnBoundary({ ...s, records }, turn.current, records.length - 1)
+      if (local?.flush || startsTurn(recent, record) || (realtime && splitLiveTurn(recent.at(-1), record))) {
         if (file) boundary.current = turn.current.length
         else flushTurn()
       }
       turn.current.push(records.length - 1)
+      if (local?.ready !== undefined) {
+        // Give only an open observation the duration of one ASR final.
+        // Complete lists and unrelated next turns need no extra delay.
+        if (local.ready) flushTurn()
+        else {
+          clearTimeout(nextBatch.current)
+          nextBatch.current = setTimeout(() => flushTurn(), 14500)
+        }
+        return
+      }
       if (
         boundary.current &&
         turn.current.slice(boundary.current).reduce((n, i) => n + records[i].text.length, 0) >= 40
       )
         flushTurn(boundary.current)
+      if (
+        !file && !doing.current && !queue.current.length &&
+        localTurnReady(s, turn.current.map((i) => records[i]))
+      ) {
+        // Allow the very next final to complete a thought, without waiting
+        // the full interview batching window for long, continuous speech.
+        clearTimeout(nextBatch.current)
+        nextBatch.current = setTimeout(() => flushTurn(), turn.current.length === 1 ? 2400 : 750)
+        return
+      }
       if (!file && !nextBatch.current)
         nextBatch.current = setTimeout(
           () => flushTurn(),
-            realtime
+          realtime
             ? liveWait(record.text, doing.current || queue.current.length > 0)
             : fieldWriter(s.writer) && !s.outline.length
               ? 3800
@@ -1130,6 +1205,7 @@ export function useStudio({
       return
     warn('')
     const wholeFile = !!file && !trial && isCloud(source.writer)
+    micStart.current = file ? Infinity : source.records.length
     const baseline = source.elapsed || 0
     let elapsed = baseline
     const captions = file ? null : captionInput
@@ -1171,6 +1247,7 @@ export function useStudio({
       if (item.stopping) status('收尾中')
       if (item.stopping || item.reconnecting || item.restart) merge(item)
       if (item.restart) {
+        micStart.current = file ? Infinity : current.current.records.length
         setQuick(null)
         handles.clear()
         prepared = null
@@ -1190,6 +1267,7 @@ export function useStudio({
         const segment = {
           text: item.review,
           ...(item.captionCheck ? { captionCheck: true } : {}),
+          ...(item.gapReview ? { gapReview: true } : {}),
           at: clockLabel(baseline + item.at),
           to: clockLabel(baseline + item.to),
         }
@@ -1257,6 +1335,7 @@ export function useStudio({
           setError('导入中断，已保留识别文字，核对后可重试整理。')
         } else process()
       } else flushTurn()
+      micStart.current = Infinity
       preview('')
       setChecking(false)
       status('')
@@ -1269,7 +1348,7 @@ export function useStudio({
     const args = [source.speech, source.hints, run, done]
     capture.current = file
       ? transcribeFile(file, ...args, { trial, review: source.review })
-      : microphone(...args, meter, source.review, ['on', 'preview'].includes(activeEngine.current), captions)
+      : microphone(...args, meter, source.speech !== 'aliyun' && source.review, captions)
   }
   const previewBlocked = !!(correction || edit || draft)
   const blocked = !!state || thinking
@@ -1357,7 +1436,7 @@ export function useStudio({
             (b) => b.label.length > 6 || b.points.some((p) => p.length > 20),
           ) ? fieldTextLimits : undefined,
         )
-        apply(list, {
+        apply(retainPointSources(list, session.outline), {
           corrected: true,
           needsReview: false,
           sources: Object.fromEntries(
@@ -1406,6 +1485,7 @@ export function useStudio({
         shadow.current,
         {
           hidden: desk.hideNames,
+          presentationCards: presentation?.cards,
           theme: visuals.theme,
           actions: session.judgments,
           proposals: session.suggestions,
@@ -1430,7 +1510,7 @@ export function useStudio({
         },
       }
     }
-  }, [stage, mode, desk.hideNames, visuals.theme, canvasView?.anchor, canvasView?.focusId, formulaReviews])
+  }, [stage, mode, desk.hideNames, presentation, visuals.theme, canvasView?.anchor, canvasView?.focusId, formulaReviews])
   shortGate.current = !!(infinite && !artBlocked && !canvasView && !correction && !edit)
   const quickFocus =
     shortGate.current && quick?.revision === projection?.graph?.revision ? quick?.nodeId : null
@@ -1500,6 +1580,15 @@ export function useStudio({
     manual: !!canvasView,
     hidden: desk.hideNames,
   })
+  // Only a confirmed edit may briefly take the place of the latest turn.
+  // The very next utterance, undo or manual reorganisation ends the override.
+  const fieldGraph = useMemo(() => {
+    const graph = research.graph
+    if (!graph || !revisedTurn || canvasView || session?.records !== revisedTurn.records ||
+        session.outline !== revisedTurn.outline) return graph
+    const id = correctionTarget(graph, projection, shadow.current?.rows[revisedTurn.index], revisedTurn.points)
+    return id && id !== graph.activeId ? { ...graph, activeId: id } : graph
+  }, [research.graph, projection, revisedTurn, canvasView, session?.records, session?.outline])
   const researchPanel = useResearchPanel({
     research,
     stage,
@@ -1551,6 +1640,7 @@ export function useStudio({
     say,
     paused: !!(
       artBlocked ||
+      presentation ||
       projection?.failed ||
       mode === 'preview' ||
       picture ||
@@ -1625,6 +1715,13 @@ export function useStudio({
     jumpTo.current = correction.index
     shadow.current?.sync(patch.records, [], { split: correction.second == null ? -1 : correction.index })
     update({ ...patch, page })
+    if (infinite && !canvasView && !artBlocked && !patch.needsReview && patch.outline !== before.outline &&
+        correction.second == null && (mode === 'on' || mode === 'preview')) {
+      const { records, outline } = current.current
+      const points = new Set(outline.flatMap((b, i) =>
+        b.points.filter((p, n) => before.outline[i]?.points[n] !== p)))
+      showRevision({ records, outline, points, index: correction.index })
+    }
     correct(null)
     if (page !== s.page) resetCamera()
     say(
@@ -1632,7 +1729,9 @@ export function useStudio({
         ? '已核对这段署名，可撤销'
         : patch.needsReview
           ? '已校对原文，原提纲保留待核对'
-          : '原文已校对，可撤销',
+          : patch.outline !== before.outline
+            ? '原文、提纲和画布已同步，可撤销'
+            : '原文已校对，可撤销',
     )
     return current.current
   }
@@ -1680,11 +1779,14 @@ export function useStudio({
   }
   function panel(download, topic) {
     const heading = (
-      <TranscriptHeading
-        reading={listening}
-        switchView={listening ? showRecords : showText}
-        close={() => openPanel(false)}
-      />
+      <>
+        <TranscriptHeading
+          reading={listening}
+          switchView={listening ? showRecords : showText}
+          close={() => openPanel(false)}
+        />
+        {presentation && <SpeakerNotes doc={presentation} open={() => pick({ tab: 'presentation' })} />}
+      </>
     )
     const minutes = openMinutes && (
       <MinutesButton
@@ -1700,6 +1802,7 @@ export function useStudio({
           minutes={minutes}
           session={session}
           partial={partial}
+          narrating={narrating}
           clearDrafts={() => update({ interruptedDrafts: [] })}
           state={state}
           seconds={seconds}
@@ -1880,6 +1983,7 @@ export function useStudio({
                   <TranscriptReview
                     key={session.id}
                     ref={recordNodes}
+                    session={session}
                     rows={session.records}
                     draft={correction}
                     change={correct}
@@ -1935,6 +2039,9 @@ export function useStudio({
                   </button>
                   {session.writer === 'excerpt' && <small>原文摘录 · 未经 AI 改写</small>}
                 </div>
+              )}
+              {editing && !!session.records.length && (
+                <small>这里仅编辑提纲。要同步修正数据，请在「现场记录」点原话。</small>
               )}
               {(editing || session.writer !== 'local') && (
                 <>
@@ -2058,6 +2165,15 @@ export function useStudio({
         </button>
       )}
       <button
+        className="action art-mode-button"
+        aria-label={presentation ? '备用文档' : '即兴配图'}
+        title={presentation ? '查看讲者提纲、手动展示或编辑原图' : '选择配图方式与本场限额'}
+        onClick={() => pick({ tab: presentation ? 'presentation' : 'library' })}
+      >
+        <ImagePlus size={16} />
+        <span>{presentation ? '备用文档' : '即兴配图'}</span>
+      </button>
+      <button
         className="action ca-save-button"
         aria-label="存档当前画布"
         aria-keyshortcuts="Meta+S Control+S"
@@ -2104,8 +2220,31 @@ export function useStudio({
     <Illustrate
       visuals={visuals}
       initialLabel={typeof picture === 'string' ? picture : ''}
+      initialTab={picture.tab || (presentation ? 'presentation' : 'apply')}
+      presentation={desk.presentation}
+      prepared={!!presentation}
+      locked={artBlocked}
+      showPoster={presentation ? (src) => {
+        pick(false)
+        showPoster(src)
+      } : undefined}
+      saveDoc={session.showcase ? undefined : (doc) => {
+        setDesk(old => ({ ...old, presentation: doc, presentationOff: false }))
+        if (!doc) {
+          update({ autoArt: true, artLimit: 0 })
+          pick(false)
+          say('已从本场移除备用文档，GPT 补图保持关闭')
+          return
+        }
+        if (mode !== 'on') changeEngine('on', true)
+        update({ autoArt: false, artLimit: 0 })
+        activateField()
+        pick(false)
+        say('已启用备用文档 · 仅在本机匹配原图')
+      }}
       session={stage}
       setLibrary={(library, autoArt, artLimit) => {
+        if (presentation) setDesk(old => ({ ...old, presentationOff: true }))
         update({ library, autoArt, artLimit })
         pick(false)
         say(
@@ -2139,7 +2278,7 @@ export function useStudio({
     playOriginal: (id) => sound.play(id, playableRecord(id)),
     mode,
     projection,
-    fieldGraph: research.graph,
+    fieldGraph,
     quickFocus,
     quickLabel: quickFocus ? quick.term : null,
     quickKey: quickFocus ? quick.key : null,
@@ -2206,6 +2345,7 @@ export function useStudio({
       </>
     ),
     picture,
+    showPresentation: () => pick({ tab: 'presentation' }),
     showPicture: (label) => pick(label || true),
     hidePicture: () => pick(false),
   }

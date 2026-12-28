@@ -116,6 +116,7 @@ test('Fun-ASR streams PCM, ignores heartbeats, replaces drafts and drains one fi
   const start = upstream.data[0]
   assert.equal(start.payload.parameters.sample_rate, 24000)
   assert.equal(start.payload.parameters.max_sentence_silence, 680)
+  assert.equal(start.payload.parameters.speech_noise_threshold, undefined)
   const emit = (event, sentence) =>
     upstream.emit(
       'message',
@@ -137,6 +138,84 @@ test('Fun-ASR streams PCM, ignores heartbeats, replaces drafts and drains one fi
   assert.equal(s.data.at(-2).at, 0.1)
   assert.ok(s.data.at(-1).end)
 })
+function liveFun(options = {}) {
+  const s = new Socket()
+  let remote
+  class Fake extends Socket {
+    constructor() {
+      super()
+      remote = this
+    }
+  }
+  const unexpected = () => assert.fail('百炼直连不得启动本机听写、复听或其他云听写')
+  connectSpeech(s, { DASHSCOPE_WORKSPACE: 'test-workspace' }, 'aliyun', '', Fake, {
+    preview: true,
+    worker: unexpected,
+    reviewWorker: unexpected,
+    recognize: unexpected,
+    ...options,
+  })
+  remote.emit('open')
+  const start = remote.data[0]
+  assert.equal(start.payload.model, 'fun-asr-realtime')
+  assert.equal(start.payload.parameters.max_sentence_silence, 200)
+  assert.equal(start.payload.parameters.speech_noise_threshold, 0.1)
+  assert.deepEqual(start.payload.input, {})
+  const emit = (event, sentence) =>
+    remote.emit(
+      'message',
+      JSON.stringify({ header: { event, task_id: start.header.task_id }, payload: { output: { sentence } } }),
+    )
+  emit('task-started')
+  return { s, remote, emit }
+}
+
+test('百炼直连只透传云端草稿与定稿，独立的短句选项不会启用本机复听', () => {
+  for (const options of [{}, { review: false, clauses: false }, { clauses: true }, { review: '0' }]) {
+    const { s, remote, emit } = liveFun(options)
+    try {
+      s.feed(20)
+      assert.equal(remote.data.filter(Buffer.isBuffer).length, 20)
+      const turn = { sentence_id: 0, begin_time: 120 }
+      emit('result-generated', { ...turn, text: '智能' })
+      emit('result-generated', { ...turn, text: '智能体' })
+      emit('result-generated', { ...turn, text: '智能体等于三。', end_time: 1420, sentence_end: true })
+      assert.deepEqual(s.data, [
+        { ready: true },
+        { elapsed: 1 },
+        { elapsed: 2 },
+        { id: 'ali-0', partial: '智能', replace: true },
+        { id: 'ali-0', partial: '智能体', replace: true },
+        { id: 'ali-0', final: '智能体等于三。', at: 0.12, to: 1.42 },
+      ])
+      s.stop()
+      assert.equal(remote.data.at(-1).header.action, 'finish-task')
+      emit('result-generated', { ...turn, text: '旧草稿' })
+      emit('result-generated', { sentence_id: 1, text: '收尾。', sentence_end: true, begin_time: 1530 })
+      emit('task-finished')
+      assert.deepEqual(s.data.slice(6), [
+        { elapsed: 2 },
+        { id: 'ali-1', final: '收尾。', at: 1.53 },
+        { end: true },
+      ])
+    } finally {
+      s.close()
+    }
+  }
+})
+
+test('百炼断开时报告中断，不把尚未确认的临时字幕改成定稿', () => {
+  const { s, remote, emit } = liveFun({ review: false })
+  s.feed(12)
+  emit('result-generated', { sentence_id: 0, text: '确认', sentence_end: true, begin_time: 0, end_time: 530 })
+  emit('result-generated', { sentence_id: 1, text: '未确认', begin_time: 600 })
+  remote.close()
+  assert.equal(s.readyState, 3)
+  assert.match(s.data.at(-1).error, /百炼.*中断/)
+  assert.deepEqual(s.data.filter((x) => 'final' in x).map((x) => x.final), ['确认'])
+  assert.ok(s.data.every((x) => !x.end && !x.review && !x.heard))
+})
+
 test('per-hour budget uses full CNY rate and separate writing loads', () => {
   const b = costs(60)
   assert.equal(b.calls, 240)

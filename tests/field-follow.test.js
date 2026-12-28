@@ -102,7 +102,16 @@ test('字幕定位接收实际绘制的镜头，关动效和减少动态效果�
     t.after(() => (old === undefined ? delete globalThis[key] : (globalThis[key] = old)))
   }
   const root = { clientWidth: 1280, clientHeight: 720, style: {}, removeEventListener() {} }
-  const layer = { style: { setProperty() {} }, dataset: {}, querySelectorAll: () => [] }
+  const scales = []
+  const layer = {
+    style: {
+      setProperty(key, value) {
+        if (key === '--read-scale') scales.push(value)
+      },
+    },
+    dataset: {},
+    querySelectorAll: () => [],
+  }
   const painted = []
   api = fieldController(root, layer, {}, { interactive: false, onCamera: (frame) => painted.push(frame) })
   const world = exhibition()
@@ -122,8 +131,12 @@ test('字幕定位接收实际绘制的镜头，关动效和减少动态效果�
   assert.notDeepEqual(frame.view, painted[0].view)
   assert.equal(frame.scale, continuousScale(frame.view, frame.width, frame.height))
   assert.equal(frame.settled, false)
+  // Captions get each frame, but the layer's inherited stroke widths
+  // must not invalidate every descendant in the middle of a flight.
+  assert.deepEqual(scales, [1 / painted[0].scale])
   api.update(second, null, false)
   assert.equal(painted.at(-1).settled, true)
+  assert.deepEqual(scales, [1 / painted[0].scale, 1 / painted.at(-1).scale])
   assert.equal(frames.size, 0)
   reduce = true
   api.update(world, null, true)
@@ -131,7 +144,7 @@ test('字幕定位接收实际绘制的镜头，关动效和减少动态效果�
   assert.equal(frames.size, 0)
 })
 
-test('重排后同一焦点保持屏幕坐标，跨区比较保留可读字号，远距离回访限制逐帧缩放', (t) => {
+test('重排保持焦点，远距离跟随只在两端显影，延迟帧和打断不会闪现中间分支', (t) => {
   let time = 0
   t.mock.method(performance, 'now', () => time)
   const frames = new Set()
@@ -157,22 +170,34 @@ test('重排后同一焦点保持屏幕坐标，跨区比较保留可读字号�
       engineVersion: 2,
       revision,
       activeId,
-      branches: ['甲馆', '乙馆'].map((id) => ({
+      branches: ['甲馆', '途中分支', '乙馆'].map((id) => ({
         id,
         label: id,
         groups: [{ items: [{ id: id + '0', text: '周六试展' }] }],
       })),
-      placements: { 甲馆: { x, y: 0, side: 1 }, 乙馆: { x: 4900, y: 0, side: 1 } },
+      placements: { 甲馆: { x, y: 0, side: 1 }, 途中分支: { x: 1000, y: 0, side: 1 }, 乙馆: { x: 4900, y: 0, side: 1 } },
       bridge: { from: '甲馆', to: '乙馆', focus: '甲馆0', label: '对照' },
     })
   const root = { clientWidth: 1440, clientHeight: 900, style: {}, removeEventListener() {} }
-  const layer = { style: { setProperty() {} }, dataset: {}, querySelectorAll: () => [] }
+  const cards = ['甲馆0', '途中分支0', '乙馆0'].map(id => ({
+    dataset: { id },
+    toggleAttribute(name, on) { if (name === 'data-edge') this.edge = on },
+    removeAttribute(name) { if (name === 'data-edge') this.edge = false },
+  }))
+  const layer = {
+    style: { setProperty() {} },
+    dataset: {},
+    querySelectorAll: selector => selector === '[data-edge]' ? cards.filter(c => c.edge) : cards,
+  }
   const painted = []
   const api = fieldController(
     root,
     layer,
     {},
-    { interactive: false, onCamera: (frame) => painted.push(frame) },
+    { interactive: false, onCamera: frame => painted.push({
+      ...frame, opacity: Number(layer.style.opacity || 1), time,
+      visibleCards: cards.filter(c => !c.edge).map(c => c.dataset.id),
+    }) },
   )
   try {
     api.update(make(0, 1, '甲馆0'), null, true)
@@ -189,12 +214,55 @@ test('重排后同一焦点保持屏幕坐标，跨区比较保留可读字号�
         cb(time)
       }
     }
-    assert.ok(painted.length > 30)
+    assert.ok(painted.length > 10)
     assert.ok(painted.at(-1).settled)
-    for (let i = 1; i < painted.length; i++) {
-      const ratio = painted[i].scale / painted[i - 1].scale
-      assert.ok(Math.max(ratio, 1 / ratio) < 1.061)
+    const flight = painted.slice(2)
+    const endpoints = [flight[0], flight.at(-1)]
+    const dim = flight.filter(frame => frame.opacity < 0.1)
+    assert.ok(dim.length && dim.at(-1).time - dim[0].time < 100)
+    assert.ok(time < 550 && flight.at(-1).opacity === 1)
+    for (const frame of flight.filter(f => f.opacity > 0.01)) {
+      assert.ok(frame.scale >= Math.min(...endpoints.map(f => f.scale)) - 1e-6)
+      const distances = endpoints.map(({ view }) => Math.hypot(view.x - frame.view.x, view.y - frame.view.y) * frame.scale)
+      assert.ok(Math.min(...distances) < 40)
+      assert.ok(!insideFrame(frame.world.byId.get('途中分支0'), frame.view, frame.width, frame.height))
+      const expected = distances[0] < distances[1] ? '甲馆0' : '乙馆0'
+      assert.deepEqual(frame.visibleCards, [expected], '保留起点裁切，目标开始显影前更新边缘节点')
     }
+    const advance = (step) => {
+      time += step
+      for (const cb of [...frames]) {
+        frames.delete(cb)
+        cb(time)
+      }
+      return painted.at(-1)
+    }
+    const begin = time
+    api.update(make(-3000, 4, '甲馆0'), null, true)
+    for (let i = 0; i < 5; i++) advance(1000 / 60)
+    const previous = painted.at(-1)
+    const delayed = advance(97)
+    assert.equal(previous.scale, delayed.scale)
+    assert.ok(previous.opacity > delayed.opacity && delayed.opacity > 0 && !delayed.settled)
+    while (frames.size && time - begin < 1800) advance(1000 / 60)
+    assert.ok(painted.at(-1).settled)
+    assert.equal(painted.at(-1).world.activeId, '甲馆0')
+    api.update(make(-3000, 5, '乙馆0'), null, true)
+    assert.ok(advance(3000).settled, '切回后台窗口不会重放过期镜头')
+    const again = make(-3000, 6, '甲馆0')
+    api.update(again, null, true)
+    advance(33)
+    assert.ok(painted.at(-1).opacity < 1)
+    api.update(again, null, false)
+    assert.ok(painted.at(-1).settled && painted.at(-1).opacity === 1)
+    assert.equal(layer.dataset.transfer, undefined)
+    assert.equal(frames.size, 0)
+    const nearby = exhibition(2, 10)
+    api.update(nearby, null, false)
+    api.update({ ...nearby, activeId: '甲馆2' }, null, true)
+    assert.equal(layer.dataset.transfer, undefined)
+    const pan = advance(80)
+    assert.ok(!pan.settled && pan.opacity === 1, '同枝近距离仍然连续平移')
   } finally {
     api.destroy()
   }

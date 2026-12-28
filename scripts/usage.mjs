@@ -1,8 +1,12 @@
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { usageFile } from '../server/usage.js'
+import { desktopEdition } from '../desktop/edition.js'
+const product = desktopEdition(process.argv.includes('--trial'))
+const path = product.trial ? join(dirname(dirname(usageFile)), product.name, 'usage-v1.json') : usageFile
 try {
-  const r = JSON.parse(readFileSync(usageFile, 'utf8'))
-  console.log('织语 本机累计，自 ' + r.started + ' 起。金额为估算，未计价部分以服务商账单为准。')
+  const r = JSON.parse(readFileSync(path, 'utf8'))
+  console.log(product.name + ' 本机累计，自 ' + r.started + ' 起。金额为估算，未计价部分以服务商账单为准。')
   for (const [key, name] of Object.entries({ deepseek: 'DeepSeek', openai: 'GPT', gemini: 'Gemini' })) {
     const s = r.providers[key]
     console.log(

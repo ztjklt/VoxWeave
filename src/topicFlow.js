@@ -10,6 +10,8 @@ import { chartTurn, parseNotes } from './live.js'
 import { seriesFor } from './series.js'
 import { appendRecording } from './terms.js'
 import { reportSource } from './ai.js'
+import { adjacentPublicFinals, framedNotice } from './engine/publicNotice.js'
+import { projectionPolicy } from './stageRelations.js'
 
 // Stable session-local identities. Labels stay compatible with the existing
 // source and artwork dictionaries. Never collapse ambiguous legacy headings.
@@ -91,13 +93,110 @@ function compatible(a, b) {
   return series?.type === 'line'
 }
 
+const yearCorrection = /^(?:口误|(?:我)?说错了|更正(?:一下)?)[，,:：\s]*(?:刚才)?不是((?:19|20)\d{2}年)[，,\s]*(?:而是|应该是|是)((?:19|20)\d{2}年)[。！!]?$/u
+const recordedFinal = (r) => r?.recorded && typeof r.speaker === 'string' && r.speaker.trim() && !r.speakerReview && !r.partial &&
+  r.final !== false && !r.draft && !r.imported && !r.private && !r.withdrawn && r.text && !isPrivate(r.text)
+
+function policyCorrections(session) {
+  if (session.writer !== 'qwen' || !session.speech?.startsWith('whisper') ||
+      session.needsReview || session.summaryReview || session.corrected) return []
+  const topics = matches(session.outline, '政策变化')
+  if (topics.length !== 1) return []
+  const topic = topics[0]
+  const owners = topic.pointSources
+  const refs = session.sources?.[topic.label]
+  // Older summaries and repeated, independently sourced points may only
+  // have topic-level evidence. A single speaker cannot retire those.
+  if (!Array.isArray(owners) || owners.length !== topic.points.length || !Array.isArray(refs) ||
+      !owners.every((r) => Number.isSafeInteger(r) && refs.includes(r)) ||
+      !refs.every((r) => owners.includes(r))) return []
+  return owners.flatMap((ref, index) => {
+    const old = session.records?.[ref], correction = session.records?.[ref + 1]
+    if (!recordedFinal(old) || !recordedFinal(correction) || old.speaker !== correction.speaker ||
+        owners.indexOf(ref) !== owners.lastIndexOf(ref) ||
+        session.outline.some((b) => b !== topic && Array.isArray(session.sources[b.label]) &&
+          session.sources[b.label].includes(ref))) return []
+    const match = yearCorrection.exec(correction.text.trim())
+    if (!match || match[1] === match[2]) return []
+    const [, from, to] = match
+    const years = old.text.match(/(?:19|20)\d{2}年/gu)
+    const point = topic.points[index]
+    if (years?.length !== 1 || years[0] !== from || !point.startsWith(from)) return []
+    const issuer = point.slice(from.length).match(/^(.+?)(?:发文加强|规管|管控|监管)/u)?.[1]
+    if (!issuer || !old.text.includes(issuer)) return []
+    return [{ topic, ref, index, from, to }]
+  })
+}
+
+// Derive this from the current finals so editing or withdrawing a correction
+// also updates the audience view, even while the writer queue is busy.
+export function policyYearView(session) {
+  const changes = policyCorrections(session)
+  if (!changes.length) return session
+  const { topic } = changes[0]
+  const retired = new Set(changes.map((change) => change.ref))
+  const points = topic.points.filter((_, i) => !retired.has(topic.pointSources[i]))
+  const pointSources = topic.pointSources.filter((r) => !retired.has(r))
+  const outline = session.outline.flatMap((b) =>
+    b !== topic ? [b] : points.length ? [{ ...b, points, pointSources }] : [])
+  return { ...session, outline, sources: { ...session.sources, [topic.label]: pointSources } }
+}
+
+function restatedPolicy(session, item, ref) {
+  if (item?.label !== '政策变化' || item.points.length !== 1 || item.pointSources?.[0] !== ref) return
+  const row = session.records?.[ref]
+  if (!recordedFinal(row)) return
+  const change = policyCorrections(session).find((c) => c.ref + 2 === ref)
+  if (!change) return
+  const { topic, index, ref: origin, from, to } = change
+  const old = session.records[origin]
+  const wording = (s) => s.replace(/[\s，,。！!]/gu, '')
+  const point = item.points[0]
+  if (old.speaker !== row.speaker || wording(old.text.replace(from, to)) !== wording(row.text) ||
+      topic.points[index].replace(from, to) !== point) return
+  const points = [...topic.points], pointSources = [...topic.pointSources]
+  // A distinct publication may already support the corrected year.
+  if (points.includes(point)) {
+    points.splice(index, 1)
+    pointSources.splice(index, 1)
+  } else {
+    points[index] = point
+    pointSources[index] = ref
+  }
+  const outline = [...session.outline]
+  const active = outline.indexOf(topic)
+  outline[active] = { ...topic, points, pointSources }
+  const refs = session.sources[topic.label].map((r) => r === origin ? ref : r)
+  return { outline, sources: { ...session.sources, [topic.label]: refs }, active }
+}
+
+// Only the object returned by the local extractor can carry this dependency.
+// A JSON writer response or a saved outline cannot supply additional refs.
+const noticeLeads = new WeakMap()
+export function bindNoticeLead(card, records, ref) {
+  const lead = records[ref - 1], row = records[ref]
+  noticeLeads.set(card, { ref, lead, row, leadText: lead.text, text: row.text })
+  return card
+}
+
 // Merge only the writer's delta into the complete session. Keep source rows,
 // even for a literal repeat. Splitting a full topic must never discard a point.
 export function mergeTopics(session, incoming, refs, previous = []) {
+  if (refs.length === 1 && incoming.length === 1) {
+    const replacement = restatedPolicy(session, incoming[0], refs[0])
+    if (replacement) return replacement
+  }
   const outline = [...session.outline]
   const sources = { ...session.sources }
   let active = -1
   for (const item of incoming) {
+    const proof = noticeLeads.get(item)
+    if (proof) {
+      const { ref, lead, row } = proof
+      if (refs.length !== 1 || refs[0] !== ref || session.records?.[ref] !== row ||
+          session.records[ref - 1] !== lead || lead.text !== proof.leadText || row.text !== proof.text ||
+          !adjacentPublicFinals(row, lead) || framedNotice(lead, session.records[ref - 2])) continue
+    }
     const before = previous.find((b) => b.label === item.label)
     if (before && JSON.stringify(before.points) === JSON.stringify(item.points)) continue
     const delta = item.points.filter((p) => !before?.points.includes(p))
@@ -123,7 +222,7 @@ export function mergeTopics(session, incoming, refs, previous = []) {
     }
     const label = outline[active].label
     const prior = Array.isArray(sources[label]) ? sources[label] : []
-    sources[label] = [...new Set([...prior, ...refs])]
+    sources[label] = [...new Set([...prior, ...(proof ? [proof.ref - 1] : []), ...refs])]
   }
   return { outline: identifyTopics(outline, session.outline), sources, active }
 }
@@ -183,6 +282,15 @@ export function literalTurn(session, record, index) {
   )
     return { outline: session.outline, sources: session.sources, active: -1 }
   if (isPrivate(record.text)) return { outline: session.outline, sources: session.sources, active: -1 }
+  // Do not attach a withheld turn to a public excerpt group. Otherwise
+  // redacting the new source removes all its older siblings from the map.
+  if (session.writer === 'excerpt' && record.recorded && !projectionPolicy({
+    outline: session.outline, records: [...(session.records || []), record],
+  }).safe(record.text))
+    return { outline: session.outline, sources: session.sources, active: -1 }
+  if (yearCorrection.test(record.text.trim()) &&
+      policyCorrections(session).some((c) => c.ref + 1 === index))
+    return { outline: session.outline, sources: session.sources, active: -1 }
   if (!usableTurn(record) || session.needsReview) return null
   const text = clean(record.text)
   const agenda = agendaTopics(text)

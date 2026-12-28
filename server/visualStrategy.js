@@ -61,6 +61,10 @@ export function needsFactReview(input, result) {
   const { accepted, rejected, coverage } = result.audit
   if (rejected.some((reason) => disputed.has(reason))) return true
   if (!accepted.length && !coverage.some((c) => c.status === 'missing')) return false
+  return explicitFact(input)
+}
+
+function explicitFact(input) {
   return /更正|纠正|说错|收回|实际应为|暂不|尚未证实|没有证据|仅当|除非|前提是|不意味着|不能推出|公式|等于|[=＝≈≤≥]|\d\s*[%％\p{L}]/u.test(
     input.text,
   )
@@ -97,22 +101,48 @@ export function createGroup2(env, transport = jsonResponse) {
     arbitrations.set(id, (arbitrations.get(id) || 0) + 1)
     return true
   }
+  // Do not repeatedly stall live narration on the same rate-limited
+  // secondary model. A later eligible turn can try again after the delay.
+  let verifyAfter = 0
+  const limited = 'Sol 暂时受限（429），本段保留 Luna 提炼的要点，关键事实未复核'
   async function outline(input) {
     if (input.repair) return { ...(await liveDeepOutline(env, input, repair)), writerModel: flash }
-    const first = await liveDeepOutline(env, input, primary)
+    // Both calls read the same checked finals. For explicit facts in a live
+    // scene there is no need to wait for the first model to start the second.
+    // A speculative failure must be handled even when the first audit is empty.
+    const drafting = liveDeepOutline(env, input, primary)
+    const parallel = input.engineVersion === 2 && input.liveReview === true &&
+      input.motionDirection === true && Array.isArray(input.turns) &&
+      Date.now() >= verifyAfter && explicitFact(input)
+    const review = parallel ? liveDeepOutline(env, input, verify).then(
+      (value) => ({ value }),
+      (error) => {
+        if (error?.status === 429) verifyAfter = Date.now() + (error.retryAfterMs || 60000)
+        return { error }
+      },
+    ) : null
+    const first = await drafting
     const result = { ...first, writerModel: luna }
     if (result.warning?.startsWith('DeepSeek')) result.warning = 'Luna 暂未返回有效结果，已保留原文'
     if (!needsFactReview(input, first)) return result
+    if (Date.now() < verifyAfter) return { ...result, warning: limited }
+    let verifying = true
     try {
-      const second = await liveDeepOutline(env, input, verify)
+      const checked = review && await review
+      if (checked?.error) throw checked.error
+      const second = checked ? checked.value : await liveDeepOutline(env, input, verify)
+      verifying = false
       if (coversFirst(first, second)) return { ...second, writerModel: sol }
       if (needsArbitration(first) && needsArbitration(second) && reserve(input.sessionId)) {
         const third = await liveDeepOutline(env, input, judge)
         if (coversFirst(first, third)) return { ...third, writerModel: astra }
       }
       if (!second.audit) result.warning = '关键事实复核未完成，已保留首轮结果'
-    } catch {
-      result.warning = '关键事实复核未完成，已保留首轮结果'
+    } catch (error) {
+      if (verifying && error?.status === 429) {
+        verifyAfter = Date.now() + (error.retryAfterMs || 60000)
+        result.warning = limited
+      } else result.warning = '关键事实复核未完成，已保留首轮结果'
     }
     return result
   }

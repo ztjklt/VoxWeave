@@ -338,6 +338,11 @@
   gap: 8px;
   margin-top: 16px;
 }
+.model-direction {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--accent);
+}
 .model-reviews label {
   display: grid;
   grid-template-columns: auto 1fr;

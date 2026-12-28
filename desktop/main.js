@@ -1,9 +1,11 @@
 import { app, BrowserWindow, Menu, dialog, session, shell, systemPreferences, screen } from 'electron'
 import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { menus } from './menu.js'
+import { configureDesktop, trialTitle } from './edition.js'
 
-app.setName('织语')
 const root = app.getAppPath()
+const edition = configureDesktop(app, JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')))
 let service, studio, audience
 const external = new Set([
   'help.aliyun.com',
@@ -19,6 +21,13 @@ function showStudio() {
   studio.focus()
 }
 function protect(contents, initialProjection) {
+  if (edition.trial) {
+    const window = BrowserWindow.fromWebContents(contents)
+    window.on('page-title-updated', (event, title) => {
+      event.preventDefault()
+      window.setTitle(trialTitle(title))
+    })
+  }
   contents.on('will-navigate', (event, url) => {
     if (initialProjection && (event.url || url) === initialProjection) {
       initialProjection = null
@@ -32,7 +41,7 @@ function protect(contents, initialProjection) {
 function createStudio() {
   const area = screen.getPrimaryDisplay().workAreaSize
   studio = new BrowserWindow({
-    title: '织语',
+    title: edition.name,
     show: false,
     width: Math.min(area.width, 1440),
     height: Math.min(area.height, 906),
@@ -91,7 +100,7 @@ function createStudio() {
       action: 'allow',
       overrideBrowserWindowOptions: {
         ...bounds,
-        title: '织语 · 投影',
+        title: edition.name + ' · 投影',
         backgroundColor: '#f7f1e7',
         titleBarStyle: 'default',
         webPreferences: {
@@ -144,19 +153,19 @@ function installSession() {
   })
 }
 async function start() {
-  process.env.ZHIYU_SPEECH_HOME = join(app.getPath('userData'), 'Speech')
+  process.env.ZHIYU_SPEECH_HOME = edition.speechHome
   const { serveDesktop } = await import('./service.js')
-  service = await serveDesktop(join(root, 'site'))
+  service = await serveDesktop(join(root, 'site'), edition.options)
   installSession()
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
       menus((id) => {
         if (studio && !studio.isDestroyed()) studio.webContents.send('studio-command', id)
-      }),
+      }, edition.name),
     ),
   )
   app.setAboutPanelOptions({
-    applicationName: '织语 · VoxWeave',
+    applicationName: edition.name + ' · VoxWeave',
     applicationVersion: app.getVersion(),
     copyright: '声音织成画布。',
   })
@@ -171,9 +180,9 @@ else {
     .then(start)
     .catch((error) => {
       dialog.showErrorBox(
-        '织语无法启动',
+        edition.name + '无法启动',
         error.code === 'EADDRINUSE'
-          ? '本机端口 48376 已被占用，请关闭占用该端口的程序后重试。'
+          ? '本机端口 ' + edition.port + ' 已被占用，请关闭占用该端口的程序后重试。'
           : '应用组件无法载入，请重新安装。',
       )
       console.error('Startup failed', error.code || error.name)

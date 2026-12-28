@@ -1,0 +1,677 @@
+/* All type and illustration sizes below use the map's own world units.
+   Flying to a branch reveals the map, arriving opens the active point. */
+.field-root.field-v2[data-narration] {
+  --ms-cream: #1d3a32;
+  --ms-copper: #a94127;
+  --ms-aqua: #326756;
+  --ms-hand: 'Forma Sketch', 'Kaiti SC', STKaiti, KaiTi, 'PingFang SC', serif;
+  --sheet: var(--f-surface);
+  --seal: #ac4328;
+  --outline: #54796b;
+}
+.field-root.field-v2[data-narration]
+  .field-layer:not([data-bridge])
+  .field-node[data-motion-node]
+  .field-piece {
+  display: flex;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 28px 12px 28px 12px;
+  background: linear-gradient(114deg, #fffdf5a8, #fbf9f099);
+  box-shadow:
+    inset 0 0 0 1.35px #62847948,
+    0 5px 20px #6f482709;
+  transition:
+    box-shadow 0.52s ease,
+    background 0.45s;
+}
+.field-root.field-v2[data-narration]
+  .field-layer:not([data-bridge])
+  .field-node[data-motion-node].is-near
+  .field-piece {
+  background: linear-gradient(112deg, #fffdf5, #f7f3e7);
+  box-shadow:
+    inset 0 0 0 1.8px #a44e298f,
+    0 8px 22px #654f2410;
+}
+.field-root.field-v2[data-narration]
+  .field-layer:not([data-bridge])
+  .field-node[data-motion-node='opening']
+  .field-piece {
+  background: none;
+  box-shadow: none;
+}
+.field-root.field-v2[data-narration] .field-layer .field-node.field-core.is-excerpt .field-piece {
+  background: linear-gradient(115deg, #f7f3e7, #fffcf2);
+  border-radius: 38px;
+  border: 1.5px solid #4d7869ad;
+  box-shadow: 0 9px 24px #79684b15;
+  color: #153b32;
+}
+.field-root.field-v2[data-narration] .field-layer .field-core .sketch-frame {
+  display: none;
+}
+.field-root.field-v2[data-narration] .field-layer .field-core:not(.is-excerpt, .is-opening) .field-piece {
+  background: #fffdf2;
+  border-radius: 25px;
+  box-shadow: 0 0 0 2px #719788;
+  color: var(--f-ink);
+}
+.field-root.field-v2[data-narration]
+  .field-layer[data-following]
+  .field-node.field-note:not(.is-near, [data-edge], :focus-within, :hover) {
+  opacity: 0.69;
+}
+.field-root.field-v2[data-narration] .field-play {
+  top: 6px;
+  right: 6px;
+  opacity: 0.65;
+  background: #f9f7eb;
+  color: var(--ms-aqua);
+}
+.ms-score {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 19px 24px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--ms-cream);
+  pointer-events: none;
+  text-align: left;
+  font-family: var(--ms-hand);
+  overflow: clip;
+  --ms-ease: cubic-bezier(0.16, 0.82, 0.17, 1);
+}
+.ms-score[data-flip] {
+  flex-direction: row-reverse;
+}
+.ms-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+}
+.ms-current {
+  opacity: 0;
+}
+.ms-arrival {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.ms-score.ms-opening {
+  justify-content: center;
+}
+.ms-phrase {
+  display: block;
+  font-size: var(--size);
+  font-weight: 680;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+  line-height: 1.34;
+  overflow-wrap: anywhere;
+  width: 100%;
+  text-shadow: 0 2px 7px #fffaf0;
+  font-kerning: normal;
+}
+.ms-phrase > span {
+  display: inline-block;
+  max-width: 100%;
+  white-space: pre-wrap;
+  position: relative;
+  transform-origin: 40% 75%;
+}
+.ms-phrase > span[data-em] {
+  color: #b14427;
+}
+.ms-underline {
+  position: absolute;
+  left: 0;
+  bottom: 0.03em;
+  width: 100%;
+  height: 0.17em;
+  overflow: visible;
+  color: #b94f30;
+}
+.ms-amount {
+  line-height: 1;
+  color: var(--ms-copper);
+  white-space: nowrap;
+  margin-left: 0;
+  margin-bottom: 9px;
+}
+.ms-amount > span {
+  display: inline-block;
+  transform-origin: bottom left;
+}
+.ms-digit {
+  font:
+    700 62px/0.96 'Helvetica Neue',
+    Arial,
+    sans-serif;
+  letter-spacing: -0.055em;
+  font-variant-numeric: tabular-nums;
+}
+.ms-amount:has(> span:nth-child(7)) .ms-digit {
+  font-size: 45px;
+}
+.ms-unit {
+  font-size: 29px;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+}
+.ms-digit + .ms-unit {
+  margin-left: 8px;
+}
+.ms-score[data-amount] .ms-phrase {
+  font-weight: 500;
+  line-height: 1.41;
+}
+.ms-art {
+  position: relative;
+  display: block;
+  width: 34%;
+  aspect-ratio: 1;
+  flex: none;
+  perspective: 780px;
+}
+.ms-art .ms-circuit {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  position: absolute;
+  inset: 0;
+}
+.ms-turn,
+.ms-spark,
+.ms-sun {
+  transform-origin: 160px 160px;
+}
+
+.ms-object {
+  position: absolute;
+  inset: 9%;
+  display: block;
+  transform-style: preserve-3d;
+  filter: drop-shadow(4px 15px 10px #4c372323);
+}
+.field-root .ms-score .ms-object .field-print,
+.field-root .ms-score .ms-object .field-art {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  color: var(--ms-cream);
+  object-fit: contain;
+}
+.ms-opening {
+  flex-direction: column;
+  gap: 24px;
+}
+.ms-name {
+  font:
+    600 32px/1.4 'Songti SC',
+    serif;
+  letter-spacing: 0.14em;
+}
+.ms-wave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 114px;
+  --audio: 0;
+}
+.ms-wave i {
+  display: block;
+  width: 3px;
+  border-radius: 9px;
+  height: calc(4px + 1px * var(--rise) * (22 + var(--audio) * 58));
+  background: var(--ms-aqua);
+  transition: height 0.13s;
+}
+.ms-wave i:nth-child(3n) {
+  background: var(--ms-copper);
+}
+.field-root[data-narration] > .voice-caption {
+  --voice-accent: #17604d;
+  --voice-seal: #a03923;
+  --voice-amber: #e1a04c7d;
+  --voice-halo: #faf8eff0;
+  --f-ink: #1b352d;
+  color: var(--f-ink);
+  font-family: var(--ms-hand);
+}
+.field-root[data-narration] .voice-caption .voice-phrase::before {
+  box-shadow: 0 0 12px 3px #fcf9ef99;
+  background: #fbf9eff0;
+}
+.field-root[data-narration] :is(.voice-previous, .voice-signal) {
+  color: #416456;
+}
+.field-root[data-narration] .voice-caption .voice-phrase {
+  font-weight: 540;
+}
+.field-root[data-narration] .voice-caption {
+  justify-content: center;
+  text-align: center;
+}
+.field-root[data-narration] .voice-lines {
+  align-items: center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true'][data-narration] {
+    & .ms-link {
+      stroke-dasharray: 1;
+      animation: ms-trace 0.74s ease-in-out backwards;
+    }
+    & .ms-current {
+      stroke-dasharray: 0.12 1;
+      animation: ms-flow 1.13s cubic-bezier(0.4, 0, 0.19, 1) 2;
+    }
+    & .ms-arrival {
+      animation: ms-arrive 1.12s ease-out 0.68s 2;
+    }
+    & .field-layer[data-following] .field-node.is-near .ms-score {
+      animation: ms-ink 0.7s ease-out var(--flight, 0ms) both;
+    }
+    & .ms-score[data-inked],
+    & .ms-score[data-inked] *,
+    & .ms-score[data-inked] .ms-copy::before,
+    & .field-layer:not([data-following]) .ms-score *,
+    & .field-node:not(.is-near, .is-opening) .ms-score * {
+      animation: none !important;
+    }
+    & .ms-score {
+      transition: opacity 0.22s ease-out;
+    }
+    & .ms-phrase > span {
+      animation: ms-lift 0.64s var(--ms-ease) calc(var(--flight, 0ms) + 0.26s + var(--rank) * 42ms) backwards;
+    }
+    & .ms-phrase > span[data-em] {
+      animation-name: ms-land;
+    }
+    & .ms-amount > span {
+      animation: ms-print 0.65s var(--ms-ease) calc(var(--flight, 0ms) + 0.22s + var(--rank) * 68ms) backwards;
+    }
+    & .ms-stroke {
+      stroke-dasharray: 1;
+      animation: ms-trace 0.88s var(--ms-ease) backwards;
+    }
+
+    & .ms-underline .ms-stroke {
+      animation-delay: calc(var(--flight, 0ms) + 0.97s);
+    }
+
+    & .ms-turn {
+      animation: ms-orbit 28s linear infinite;
+    }
+    & .ms-sun {
+      animation: ms-sun 0.98s var(--ms-ease) 0.17s backwards;
+    }
+
+    & .ms-spark {
+      animation: ms-spark 4.7s ease-in-out infinite;
+    }
+    & .ms-circuit {
+      animation: ms-turn-in 1.26s var(--ms-ease) var(--flight, 0ms) backwards;
+    }
+    & .ms-object {
+      animation:
+        ms-unfold 1.08s var(--ms-ease) calc(var(--flight, 0ms) + 0.19s) backwards,
+        ms-float 5.7s ease-in-out 1.3s infinite;
+    }
+    & .ms-wave i {
+      animation: ms-voice 1.6s ease-in-out calc(var(--n) * -70ms) infinite alternate;
+    }
+    & .ms-phrase,
+    .ms-art,
+    .ms-amount {
+      transition:
+        opacity 0.48s ease,
+        translate 0.52s ease;
+    }
+    &:has(> .voice-caption[data-leading]) .is-near :is(.ms-phrase, .ms-amount) {
+      opacity: 0.74;
+    }
+    &:has(> .voice-caption[data-leading]) .is-near .ms-art {
+      translate: 0 -9px;
+    }
+  }
+}
+@keyframes ms-trace {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes ms-lift {
+  from {
+    opacity: 0;
+    transform: translateY(0.75em) rotate(4deg);
+    clip-path: inset(0 0 100%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    clip-path: inset(-18%);
+  }
+}
+@keyframes ms-land {
+  0% {
+    transform: translateY(0.45em) scale(0.6);
+    opacity: 0;
+  }
+  67% {
+    transform: translateY(-0.09em) scale(1.07);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes ms-print {
+  from {
+    opacity: 0;
+    transform: perspective(320px) rotateX(-74deg) translateY(20%);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ms-turn-in {
+  from {
+    transform: rotate(-55deg) scale(0.32);
+    opacity: 0;
+  }
+}
+@keyframes ms-unfold {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 32px, -145px) rotateX(31deg) rotateY(-36deg);
+  }
+  75% {
+    transform: translate3d(0, -5px, 15px) rotateY(3deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes ms-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ms-float {
+  50% {
+    transform: translate3d(0, -7px, 5px) rotateY(4deg) rotateZ(-1.8deg);
+  }
+}
+@keyframes ms-sun {
+  from {
+    opacity: 0;
+    transform: scale(0.18);
+  }
+}
+@keyframes ms-spark {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(6deg);
+  }
+}
+@keyframes ms-voice {
+  from {
+    transform: scaleY(0.34);
+  }
+  to {
+    transform: scaleY(1.06);
+  }
+}
+
+@keyframes ms-ink {
+  from {
+    opacity: 0.38;
+    scale: 0.96;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+@keyframes ms-flow {
+  0% {
+    stroke-dashoffset: 0.12;
+    opacity: 0;
+  }
+  12%,
+  77% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -1;
+    opacity: 0;
+  }
+}
+@keyframes ms-arrive {
+  0% {
+    scale: 0.4;
+    opacity: 1;
+  }
+  100% {
+    scale: 2.6;
+    opacity: 0;
+  }
+}
+
+.ms-hub,
+.ms-pair {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  white-space: nowrap;
+}
+.ms-hub {
+  color: #204f43;
+  font: 540 24px/1.2 var(--ms-hand);
+  letter-spacing: 0.02em;
+}
+.ms-hub .ms-wave {
+  height: 42px;
+  gap: 3px;
+}
+.ms-hub .ms-wave i {
+  width: 2.6px;
+  height: calc(2px + 1px * var(--rise) * (18 + var(--audio) * 21));
+}
+.field-root[data-motion='true'][data-narration] .ms-hub .ms-wave i {
+  animation: none;
+}
+.field-root[data-narration] .field-wires [data-kind='timeline'] {
+  opacity: 0.72;
+}
+.field-root[data-narration] .field-layer[data-following] .field-wires [data-kind='timeline'][data-edge] {
+  opacity: 0.34;
+}
+.ms-pair {
+  gap: 0;
+  margin: 0 0 15px;
+}
+.ms-pair .ms-amount {
+  margin: 0;
+  line-height: 1.1;
+}
+.ms-pair .ms-amount + .ms-amount {
+  margin-left: 25px;
+  padding-left: 25px;
+  border-left: 1.5px solid #83a19191;
+  color: #347864;
+}
+.ms-pair .ms-amount .ms-digit {
+  font-size: 49px;
+}
+.ms-pair .ms-amount .ms-unit {
+  font-size: 25px;
+}
+.ms-score .ms-pair .ms-amount:nth-child(2) > span {
+  animation-delay: calc(var(--flight, 0ms) + 0.57s + var(--rank) * 68ms);
+}
+.ms-score[data-typeset] {
+  padding-inline: 38px;
+}
+.ms-score[data-typeset] .ms-copy {
+  position: relative;
+}
+.ms-score[data-typeset] .ms-phrase {
+  line-height: 1.46;
+  letter-spacing: -0.012em;
+}
+.ms-score[data-typeset] .ms-phrase [data-em] {
+  font-weight: 800;
+}
+.ms-score[data-typeset] .ms-copy::before {
+  content: '';
+  display: block;
+  position: absolute;
+  width: 55px;
+  height: 4px;
+  border-radius: 4px;
+  top: -17px;
+  left: 0;
+  background: linear-gradient(90deg, #b94827 63%, transparent 63% 70%, #377365 70%);
+  transform-origin: left;
+}
+.ms-score .ms-object :is(img, video) {
+  border-radius: 19px;
+  object-fit: contain;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true'][data-narration]
+    .field-layer[data-following]
+    .is-near
+    .ms-score[data-typeset]
+    .ms-copy::before {
+    animation: ms-expand 0.68s cubic-bezier(0.22, 0.71, 0.26, 1) both;
+  }
+  .field-root[data-motion='true'][data-narration] .field-layer[data-following] .ms-sequence {
+    animation: ms-dash 2.4s linear 2;
+  }
+}
+@keyframes ms-expand {
+  from {
+    scale: 0 1;
+  }
+  to {
+    scale: 1;
+  }
+}
+@keyframes ms-dash {
+  to {
+    stroke-dashoffset: -66;
+  }
+}
+
+.field-root.field-v2 .ms-score .ms-object .field-figure {
+  width: 100%;
+  height: 100%;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.field-root.field-v2 .ms-score .ms-object .field-figure em {
+  color: #492f1c;
+  font-size: 15px;
+}
+
+.ms-score[data-typeset] .ms-etch {
+  width: 48%;
+  height: 63%;
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  mask-image: linear-gradient(142deg, transparent 35%, #000 98%);
+  color: #286554;
+  opacity: 0.36;
+  pointer-events: none;
+}
+.ms-etch path:nth-child(4n) {
+  color: #c67336;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true'][data-narration] .field-node.is-near .ms-etch path {
+    stroke-dasharray: 1;
+    animation: ms-trace 1.45s var(--ms-ease) calc(var(--flight, 0ms) + var(--rank) * 65ms) backwards;
+  }
+}
+.field-root.field-v2[data-narration] .field-layer .field-node[data-motion-hub]:not(.is-excerpt) .field-piece {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(113deg, #faf6e9, #fffdf4);
+  border: 1.8px solid #286c57;
+  border-radius: 50px;
+}
+.field-root.field-v2[data-narration] .field-node[data-motion-hub]:not(.is-excerpt) .ms-hub {
+  font-size: 32px;
+}
+.ms-score[data-contrast] .ms-copy .ms-phrase {
+  font-size: 26px;
+  line-height: 1.36;
+}
+.ms-score[data-contrast] .ms-copy .ms-phrase [data-setup] {
+  color: #46695f;
+  font-size: 21px;
+  font-weight: 500;
+}
+.ms-score[data-contrast] .ms-copy .ms-phrase [data-em] {
+  color: #ad4426;
+}
+
+/* Short sentences travel with the connecting thread. Retain solid contrast
+   on the overview, on the stage let the text occupy the canvas directly. */
+.field-root.field-v2[data-narration]
+  .field-layer:not([data-bridge])
+  .field-node[data-motion-node='point'].is-near
+  .field-piece {
+  background: radial-gradient(ellipse at 48% 48%, #fffbf1c9, transparent 73%);
+  box-shadow: none;
+}
+.field-root.field-v2[data-narration] .field-node .ms-score[data-typeset] .ms-etch {
+  width: 94%;
+  height: 31%;
+  bottom: 0;
+  right: 3%;
+  mask-image: linear-gradient(90deg, transparent, #000 30% 81%, transparent);
+  color: #297060;
+  opacity: 0.35;
+}
+.field-root.field-v2[data-narration] .field-node.is-near .ms-score[data-lyric] .ms-phrase {
+  font-family: var(--ms-hand);
+  font-size: calc(var(--size) * 1.1);
+  letter-spacing: 0.015em;
+  line-height: 1.43;
+}
+.field-root.field-v2[data-narration] .field-node.is-near .ms-score[data-lyric] .ms-phrase > span[data-em] {
+  color: #a13a22;
+  font-size: 1.15em;
+}
+.ms-score[data-lyric] .ms-copy {
+  transform: translateY(-7px);
+}
+.ms-score[data-typeset]:not([data-lyric]) .ms-etch {
+  opacity: 0.2 !important;
+}

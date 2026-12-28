@@ -17,7 +17,7 @@ const mime = {
 
 // A fixed origin keeps the Mac's IndexedDB and preferences across launches.
 // Only the Electron network session knows the in-memory request credential.
-export async function serveDesktop(directory, { port = 48376, test = false } = {}) {
+export async function serveDesktop(directory, { port = 48376, test = false, trialDir } = {}) {
   const token = randomBytes(32).toString('hex')
   let host
   const authorize = (req) => req.headers.host === host && req.headers['x-zhiyu-session'] === token
@@ -83,7 +83,7 @@ export async function serveDesktop(directory, { port = 48376, test = false } = {
     res.setHeader('Content-Length', data.length)
     res.end(data)
   })
-  const route = await createBackend(http, { lazy: true, authorize, test })
+  const route = await createBackend(http, { lazy: true, authorize, test, trialDir })
   await new Promise((resolve, reject) => {
     http.once('error', reject)
     http.listen(port, '127.0.0.1', () => {

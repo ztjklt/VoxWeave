@@ -338,6 +338,13 @@
   align-items: center;
   gap: 16px;
 }
+.field-root.field-v2 .field-note .field-poster {
+  flex: none;
+  width: 100%;
+  height: 420px;
+  object-fit: contain;
+  pointer-events: none;
+}
 .field-v2 .field-note .field-words small {
   display: flex;
   align-items: center;
@@ -551,9 +558,9 @@
   font-size: 26px;
 }
 .field-node.is-mentioned .field-piece {
-  outline: 5px solid var(--f-color);
-  outline-offset: 5px;
-  box-shadow: 0 0 0 14px color-mix(in srgb, var(--f-color) 14%, transparent);
+  outline: 3px solid var(--f-color);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 9px color-mix(in srgb, var(--f-color) 10%, transparent);
 }
 .field-mention {
   position: absolute;
@@ -840,10 +847,7 @@
   .field-root[data-motion='true'][data-theme='ink'] .field-layer:not([data-bridge]) .field-piece {
     animation: ink-emerge 0.46s ease-out backwards;
   }
-  .field-root[data-motion='true'][data-theme='ink'] :is(.field-print, .field-art) {
-    animation: ink-dry 0.74s ease-out backwards;
-  }
-  .field-root[data-motion='true'][data-theme='ink'] :is(.field-series, .field-comparison, .field-bar) i {
+  .field-root[data-motion='true'][data-theme='ink'] .field-bar i {
     animation: ink-plot 0.62s ease-out backwards;
   }
 }
@@ -866,6 +870,16 @@
 .field-v2 .field-core.is-opening strong {
   text-wrap: balance;
   line-height: 1.35;
+}
+.field-core.is-opening .opening-book {
+  flex: 0 0 260px;
+  width: 260px;
+  height: 200px;
+  pointer-events: none;
+}
+.field-core.is-opening .opening-book + .field-words {
+  flex: 0 1 auto;
+  margin-inline: 24px;
 }
 .field-v2 .field-wait {
   position: absolute;
@@ -1012,8 +1026,8 @@
 .field-v2 .field-guide button.field-guide-context::before {
   display: none;
 }
-.field-v2 [data-context='near'] ~ .field-guide.only-context,
-.field-v2 [data-context='near'] ~ .field-guide .field-guide-context {
+.field-v2 .field-map-window:has(> [data-context='near']) ~ .field-guide.only-context,
+.field-v2 .field-map-window:has(> [data-context='near']) ~ .field-guide .field-guide-context {
   display: none;
 }
 @media (max-width: 640px) {
@@ -1433,8 +1447,61 @@
 .field-v2 .field-layer [data-caption][data-edge] {
   opacity: .1;
 }
+.field-v2 .field-layer[data-transfer] [data-edge]:not(:focus-within) {
+  visibility: hidden;
+}
+/* In a captioned presentation, fragments of the neighbouring branch
+   look like a second title. A pan or overview restores the whole map. */
+.field-v2[data-caption-space] .field-layer[data-following] [data-edge]:not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+.field-v2[data-caption-space] .field-layer[data-following] [data-edge]:not(:focus-within) .field-piece {
+  pointer-events: none;
+}
+/* In follow mode, let ink and illustrations carry the hierarchy. Keep
+   an opaque sheet over the connectors, and the original keyboard focus. */
+.field-v2[data-caption-space][data-drawn] .field-layer[data-following]:not([data-bridge])
+  .field-note .field-piece:not(:focus-visible, :hover) .sketch-frame {
+  fill: color-mix(in srgb, var(--sheet, var(--f-surface)) 44%, var(--f-paper));
+  color: transparent;
+  stroke-opacity: 0.16;
+}
+.field-v2[data-caption-space][data-drawn] .field-layer[data-following]:not([data-bridge])
+  .field-note:is(.is-near, .is-speaking) .field-piece:not(:focus-visible, :hover) .sketch-frame {
+  fill: color-mix(in srgb, var(--seal, var(--f-color)) 5%, var(--f-paper));
+  stroke-opacity: 0.39;
+}
+.field-v2[data-caption-space][data-drawn] .field-layer[data-following]:not([data-bridge])
+  .field-note:is(.is-near, .is-speaking) .field-piece:not(:focus-visible, :hover) .sketch-frame > path:nth-child(2) {
+  stroke-width: 2.4px;
+}
+.field-v2[data-caption-space][data-theme='ink'] .field-layer[data-following]:not([data-bridge])
+  .field-core:not(.is-near, .is-speaking) .field-piece:not(:hover, :focus-visible) .sketch-frame {
+  fill: color-mix(in srgb, var(--f-color) 8%, var(--f-paper));
+  stroke-opacity: 0.27;
+  color: transparent;
+}
+/* While live speech is ahead of this card, leave the content and the
+   camera still. Only take away the selection ring, never keyboard focus. */
+.field-v2[data-caption-space]:has(> .voice-caption[data-leading]) .field-layer[data-following]:not([data-bridge])
+  .field-node.is-near:not(.is-speaking) .field-piece:not(:hover, :focus-visible) {
+  box-shadow: none;
+}
+.field-v2[data-caption-space][data-drawn]:has(> .voice-caption[data-leading]) .field-layer[data-following]:not([data-bridge])
+  .field-note.is-near:not(.is-speaking) .field-piece:not(:hover, :focus-visible) .sketch-frame {
+  fill: color-mix(in srgb, var(--sheet, var(--f-surface)) 44%, var(--f-paper));
+  stroke: var(--outline, var(--f-color));
+  stroke-opacity: 0.16;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .field-v2[data-motion=true] .field-layer :is(.field-node,[data-caption]) {
+  .field-v2[data-caption-space][data-drawn][data-motion=true] .field-note .sketch-frame {
+    transition: fill .22s ease, stroke .22s ease, stroke-opacity .22s ease;
+  }
+  .field-v2[data-motion=true] .field-layer:not([data-transfer]) :is(.field-node,[data-caption],[data-path]) {
     transition: opacity .22s ease;
+  }
+  .field-v2[data-caption-space][data-motion=true] .field-layer[data-following]:not([data-transfer]) [data-edge] {
+    transition-duration: 90ms;
   }
 }

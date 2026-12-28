@@ -44,16 +44,17 @@ function inOrder(list, order) {
 
 // Source turns stay local. A reply groups adjacent voices without asserting
 // a semantic edge. Never put the original sentence, name or order on the wire.
-export function sceneBranches(branches, mode, sourceFor = () => undefined) {
-  if (mode === 'auto') return branches
+export function sceneBranches(branches, mode, sourceFor = () => undefined, closingId) {
+  if (mode === 'auto' && !closingId) return branches
   const chronological = mode === 'talk' || mode === 'interview'
   const order = new Map()
   const turns = new Map()
   const result = branches.map((branch) => {
     const groups = branch.groups.map((group) => {
       const items = group.items.map((item) => {
+        if (mode === 'auto') return item.id === closingId ? { ...item, sceneLabel: '结论' } : item
         const row = mode === 'brainstorm' ? undefined : sourceFor(item)
-        const sceneLabel = caption(item, mode, row)
+        const sceneLabel = closingId && item.id === closingId ? '结论' : caption(item, mode, row)
         const point = sceneLabel ? { ...item, sceneLabel } : { ...item }
         if (!chronological || !Number.isSafeInteger(row?.order)) return point
         order.set(point.id, row.order)

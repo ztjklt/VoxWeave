@@ -1,24 +1,29 @@
 import { buildKnowledge } from './graph.js'
 import { fastMetric } from './metrics.js'
-import { publicMap } from '../publicMap.js'
+import { excerptHeading, publicMap } from '../publicMap.js'
 import { contentGraph } from '../stageGraph.js'
 import { projectionPolicy } from '../stageRelations.js'
 import { relationLabels, validateProposals } from './proposals.js'
 import { hiddenSpeech } from '../speechRelations.js'
+import { explicitRemoval } from '../withdrawal.js'
 import { validRef, evidenceIndex } from './evidence.js'
 import { commonReferences } from './references.js'
+import { concept, nameIndex, statements } from './relations.js'
 import { collectSubjects, returnTarget } from './collections.js'
 import { organizeThreads } from './threads.js'
 import { regionLinks } from './connections.js'
 import { sceneBranches, stageMode } from '../stageScenes.js'
 import { isGesture } from '../visuals.js'
+import { disputed, isQuestion, unreliable } from '../statementChecks.js'
+import { openFragment } from './clauseCoverage.js'
+import { recapAnswer } from './recapAnswer.js'
+import { stagePerformances } from '../motion/score.js'
+import { placePosters } from '../presentation.js'
 
 export function engineMode(search) {
   const q = new URLSearchParams(search).get('engine')
   return ['on', 'shadow', 'preview'].includes(q) ? q : 'legacy'
 }
-const explicitRemoval =
-  /^(?:我|我们|请|刚才我)?(?:撤回|收回|删掉|取消展示)(?:刚才|刚刚|上一|之前|前面|这)(?:的|说的|那|一|个|条|段|句|点|项|发言|说法|内容|数据|记录|话|提议|意见|数字|全部)*[。！!，,\s]*$/u
 const clock = (s) =>
   typeof s === 'string' && /^\d{1,3}:\d\d(?::\d\d)?$/.test(s)
     ? s.split(':').reduce((n, v) => n * 60 + Number(v), 0)
@@ -34,6 +39,12 @@ const sourceIds = (live, label) => (Array.isArray(live.sources?.[label]) ? live.
 // Apply restrictions to both versions while a trial is active. A withdrawn
 // sentence cannot appear in an older held frame or in a legacy fallback.
 export function screenSources(live, rows) {
+  // A fallback may also reach a legacy or preview window. Keep the
+  // journal-keyed runtime cache out of every transferable view.
+  if (live.motionCues) {
+    live = { ...live }
+    delete live.motionCues
+  }
   const policy = projectionPolicy(live)
   const blocked = new Set(),
     withdrawn = new Set(),
@@ -101,7 +112,11 @@ export function screenSources(live, rows) {
       : live.records[i]?.to
         ? clock(live.records[i].to) * 1000
         : undefined
-    masked.push({ ...row, beginMs: begin, endMs: end, order: i })
+    masked.push({
+      ...row, beginMs: begin, endMs: end, order: i,
+      ...(live.records[i].provisional && { provisional: true }),
+      ...(live.records[i].verifiedShort && { verifiedShort: true }),
+    })
   }
   const redacted = suppressed.size || blocked.size || live.needsReview
   // A generated headline may have been copied from a now-withdrawn source.
@@ -158,11 +173,66 @@ function branchIndex(base) {
   }
   return byId
 }
+
+// The closing answer may have been filed under an earlier heading than
+// its supporting points. Resolve that tie from the spoken ending, never
+// by creating an extra summary or following a writer's route hint.
+function closingPoint(row, branches, sourceFor, rows) {
+  if (!row || row.provisional || row.verifiedShort) return
+  const signoff =
+    /[。，,！!；;\s]+(?:谢谢(?:大家|各位)?|感谢(?:大家|各位)(?:的)?(?:聆听|收听|观看))[。！!\s]*$/u
+  if (!signoff.test(row.text)) {
+    const i = rows.indexOf(row)
+    if (i < 2 || rows[i - 1].order !== row.order - 1 || rows[i - 2].order !== row.order - 2 ||
+        !recapAnswer(row, rows[i - 1], rows[i - 2])) return
+  }
+  const last = row.text
+    .replace(signoff, '')
+    .split(/[。！!？?；;\n]/u)
+    .at(-1)
+    .trim()
+  if (
+    !/(?:我(?:们)?的|最好|最终)(?:答案|结论)|^(?:总结一下|最后总结|归根结底|综上所述|结论是|答案是)/u.test(
+      last,
+    ) ||
+    isQuestion(last) ||
+    openFragment(last) ||
+    unreliable.test(last) ||
+    disputed.test(last) ||
+    /上述|这(?:个|种|些|件)|前面|刚才|如上|他们|有人说|据称|转述|[“”「」]/u.test(last)
+  )
+    return
+  // Match the whole sentence, allowing only oral fillers and punctuation
+  // differences. In particular, never match a suffix after a negation.
+  const spoken = (text) =>
+    text
+      .replace(/^(?:而且|所以|最后总结|总结一下|综上所述|(?:我(?:们)?的)?(?:结论|答案)是)[，,：:\s]*/u, '')
+      .replace(/[，,]其实(?:我们)?/gu, '')
+      .replace(/一起来/gu, '一起')
+      .replace(/[，,。！!\s]/gu, '')
+  const target = spoken(last)
+  if (target.length < 8 || isQuestion(target) || openFragment(target)) return
+  let match
+  for (const b of branches) {
+    if (b.category === 'aside') continue
+    for (const g of b.groups)
+      for (const p of g.items) {
+        if (p.role !== 'claim' || p.mark || p.formula || p.variable || sourceFor(p) !== row) continue
+        if (spoken(p.text) !== target) continue
+        if (match) return // two equally plausible destinations
+        match = p.id
+      }
+  }
+  return match
+}
+
 // Recover point identity from a source before using its heading. A topic can
 // move between islands. Matching by index alone would recycle a withdrawn id.
 export function projectStage(live, adapter, options = {}, previous = null) {
   if (previous?.sessionId !== live.id) previous = null
   const { hidden = false, theme = live.theme || 'ink' } = options
+  const cues = live.motionCues instanceof WeakMap && !live.needsReview && !live.summaryReview
+    ? live.motionCues : null
   const rows = adapter.rows
   const { policy, metrics, withdrawn, blocked, masked, fallback } = screenSources(live, rows)
   const map = publicMap({ ...fallback, overview: false }, hidden)
@@ -189,7 +259,7 @@ export function projectStage(live, adapter, options = {}, previous = null) {
     if (!old) continue
     const indices = sourceIds(live, b.label)
     const byline = b.from || /^(.{1,4}·\d+|(?:原文)?片段\s*\d*|记录\s*\d+)$/.test(old.label)
-    const label = byline ? '片段 ' + (pos + 1) : old.label
+    const label = byline ? excerptHeading(b, pos) : old.label
     if (!byline && !validText(label, policy.safe)) continue
     const allowed = indices.filter((i) => !metrics.has(i))
     const generated = map.photos[old.label]?.generatedBy === 'openai'
@@ -239,7 +309,15 @@ export function projectStage(live, adapter, options = {}, previous = null) {
       // recording or a file path through an evidence link.
       const cue = publicTime.get(refs[0])
       const detail = matches.length === 1 ? rows[matches[0]].text : ''
+      // Never infer an art owner from a matching word or a positional
+      // fallback. Only the writer's explicit point attribution qualifies.
+      const row = verified && rows[bound]
+      const motion = row && cues?.get(row)?.get(item.text)
+      const record = motion && live.records[bound]
+      const directed = motion && motion.topicId === b.topicId && motion.revision === row.revision &&
+        record?.recorded && !record.imported && !record.provisional && record.text === row.text
       media.set(pid, {
+        ...(directed && { motion: { ...motion, text: item.text, sourceId: row.sourceId } }),
         attributed:
           !live.summaryReview &&
           !live.needsReview &&
@@ -251,7 +329,7 @@ export function projectStage(live, adapter, options = {}, previous = null) {
             const record = live.records[i]
             return record?.recorded || record?.to || record?.begin != null
           }),
-        ...(image ? { image, generated } : {}),
+        ...(image ? { image, generated, automatic: map.photos[old.label]?.automatic === true } : {}),
         ...(Number.isFinite(cue) ? { cue } : {}),
         ...(detail && detail !== item.text && detail.length <= 56 && !live.needsReview ? { detail } : {}),
       })
@@ -284,6 +362,8 @@ export function projectStage(live, adapter, options = {}, previous = null) {
   const output = projectKnowledge(
     {
       ...options,
+      presentationCards: live.showcase || live.needsReview || live.summaryReview
+        ? undefined : options.presentationCards,
       rows: masked,
       topics,
       media,
@@ -291,6 +371,12 @@ export function projectStage(live, adapter, options = {}, previous = null) {
       activeId,
       base,
       safe: policy.safe,
+      // Redaction drops all cached illustrations. Only fresh public words
+      // on the screened graph may still trigger local, transient expressions.
+      speakerReactions: live.showReactions !== false && !live.needsReview,
+      narrated: live.voiceDemo === 'press' || live.motionSession === true || !live.showcase && !!live.speech && live.speech !== 'local' &&
+        ['excerpt', 'deepseek', 'test-group-2'].includes(live.writer) &&
+        !live.records.some((r) => r.imported),
       routeBook: live.routeBook,
       restoredBonds: live.engineV2?.bonds,
       review: live.structureReview,
@@ -302,6 +388,44 @@ export function projectStage(live, adapter, options = {}, previous = null) {
   return { ...output, sessionId: live.id, base, fallback, blocked, withdrawn, topicByLabel }
 }
 
+// While the outline is catching up, a later spoken instruction may already
+// have moved focus away from a return. Resolve it on the evidence available
+// at that turn, then require its target to still be public in this revision.
+function focusAfterReturn(start, input, knowledge, evidence, visible) {
+  const { rows } = input
+  const names = nameIndex(knowledge.nodes)
+  const structured = new Set()
+  for (const item of [...knowledge.groups, ...knowledge.nodes.filter((n) => n.mathematical)])
+    for (const ref of item.refs) structured.add(ref.sourceId)
+  const withdrawals = []
+  let expiredEpisode = false
+  for (let i = rows.length - 1; i > start; i--) {
+    const row = rows[i]
+    if (evidence.get(row.sourceId) !== row || row.provisional || row.verifiedShort) continue
+    const hits = names.mentions(row.text)
+    const undo = statements(row, hits).retract
+    if (undo && !undo.kind) {
+      withdrawals.push({ speaker: row.speaker, ids: undo.ids })
+      continue
+    }
+    const decision = row.decision
+    if (decision?.reason === 'context_expired') expiredEpisode = true
+    const routed =
+      (decision?.action === 'resume' || (!expiredEpisode && ['hold', 'explain'].includes(decision?.action))) &&
+      validRef(decision.ref, evidence) &&
+      (!decision.origin || validRef(decision.origin, evidence)) &&
+      (decision.examples || []).every((ref) => validRef(ref, evidence))
+    if (!routed && !structured.has(row.sourceId) && !concept(row, hits)) continue
+
+    // Without the outline fallback, only an actual semantic selection can
+    // win. Most explanatory turns need no second knowledge projection.
+    const { activeId } = buildKnowledge({ ...input, rows: rows.slice(0, i + 1), activeId: undefined }, knowledge)
+    if (!visible.has(activeId)) continue
+    if (!withdrawals.some((undo) => undo.speaker === row.speaker && (!undo.ids.length || undo.ids.includes(activeId))))
+      return activeId
+  }
+}
+
 // Only this whitelist can reach a screen, poster or screen recording. Keep
 // labels and published point ids independent of evidence and model handles.
 export function projectKnowledge(
@@ -309,6 +433,9 @@ export function projectKnowledge(
     rows,
     topics,
     media = new Map(),
+    presentationCards,
+    narrated = false,
+    speakerReactions,
     publicTime = new Map(),
     routeBook,
     restoredBonds,
@@ -335,10 +462,8 @@ export function projectKnowledge(
   const protectedIds = Array.from(publicIds)
     .filter(([, v]) => protect.has(v))
     .map(([k]) => k)
-  const knowledge = buildKnowledge(
-    { rows, topics, actions, proposals, formulaReviews, protectedIds, activeId, now, safe },
-    previous?.knowledge,
-  )
+  const knowledgeInput = { rows, topics, actions, proposals, formulaReviews, protectedIds, activeId, now, safe }
+  const knowledge = buildKnowledge(knowledgeInput, previous?.knowledge)
   const evidence = evidenceIndex(rows)
   const permitted = (item) => [...item.refs, ...(item.requires || [])].every((ref) => validRef(ref, evidence))
   const key = (id) => {
@@ -366,7 +491,7 @@ export function projectKnowledge(
   }
   function items(id) {
     return (children.get(id) || []).map((n) => {
-      const { image, generated, cue, detail, mark, deltaLabel, spoken, mood } = media.get(n.id) || {}
+      const { image, generated, automatic, cue, detail, mark, deltaLabel, spoken, mood } = media.get(n.id) || {}
       const time = n.formula || n.variable ? publicTime.get(n.refs[0]?.sourceId) : cue
       // Spoken interpretations of a rule have not been checked against the
       // underlying document. Attribute only the public caption. Never change
@@ -388,7 +513,7 @@ export function projectKnowledge(
         role: n.role,
         ...(n.formula ? { formula: n.formula } : {}),
         ...(n.variable ? { variable: n.variable } : {}),
-        ...(image ? { image, generated: !!generated } : {}),
+        ...(image ? { image, generated: !!generated, ...(automatic && !generated && narrated && {autoPhoto: true}) } : {}),
         ...(base.reactions !== false && isGesture(mood) && !n.names ? { mood } : {}),
         ...(mark ? { mark, deltaLabel } : {}),
         ...(Number.isFinite(time) ? { cue: time } : {}),
@@ -468,8 +593,30 @@ export function projectKnowledge(
     key,
     safe,
   })
-  const revisit = returnTarget(rows.at(-1), evidence, display.branches, visibleNodes)
+  // The outline can lag behind the transcript. Resolve return cues in speech
+  // order, back to the newest source of the selected outline point. A focus
+  // selected by the knowledge engine for this turn still takes precedence
+  // over older cues. Rechecking current evidence also handles redaction.
+  const outlineId = knowledge.aliases[activeId] || activeId
+  const followsOutline = !active || active === publicIds.get(outlineId)
+  const focus = visibleNodes.get(active)
+  const focusSources = new Set(focus?.refs.map(ref => ref.sourceId))
+  let revisit, continuedFocus
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]
+    revisit = returnTarget(row, evidence, display.branches, visibleNodes)
+    if (revisit && i < rows.length - 1) {
+      const selected = focusAfterReturn(i, knowledgeInput, knowledge, evidence, visible)
+      if (selected) {
+        continuedFocus = publicIds.get(selected)
+        revisit = undefined
+        break
+      }
+    }
+    if (revisit || !followsOutline || focusSources.has(row.sourceId)) break
+  }
   if (revisit && !revisit.collection) revisit.revisit = true
+  const speechFocus = continuedFocus || revisit?.id
   // Unanchored topic images are siblings of the published text. Add them
   // after grouping so they cannot count as claims in a structure review.
   function topicPhoto(id) {
@@ -496,8 +643,16 @@ export function projectKnowledge(
     if (node?.refs.length !== 1 || node.names || media.get(node.id)?.attributed === false) return
     return evidence.get(node.refs[0].sourceId)
   }
+  const closing =
+    !speechFocus &&
+    !display.bridge &&
+    (sceneMode === 'auto' || sceneMode === 'talk') &&
+    focus?.role === 'claim' &&
+    media.get(focus.id)?.spoken &&
+    closingPoint(sourceFor({ id: active }), display.branches, sourceFor, rows)
   const graph = {
     engineVersion: 2,
+    ...(narrated && { narrated: true, speakerReactions: speakerReactions ?? (base.reactions !== false) }),
     title: validText(base.title, safe) ? base.title : '现场记录',
     theme: base.theme,
     sceneMode,
@@ -505,23 +660,93 @@ export function projectKnowledge(
     dark: base.dark,
     colors: base.colors,
     cover: validText(base.title, safe) ? base.cover : undefined,
-    branches: sceneBranches(display.branches, sceneMode, sourceFor),
-    ...(display.bridge && !revisit ? { bridge: display.bridge } : {}),
+    branches: sceneBranches(display.branches, sceneMode, sourceFor, closing),
+    ...(display.bridge && !speechFocus ? { bridge: display.bridge } : {}),
     ...(routeBook ? { connections: regionLinks(display.branches, links, display.connections) } : {}),
     ...(display.affinities?.length ? { affinities: display.affinities } : {}),
     links,
     weights: { ...weights, ...display.weights },
     aliases,
     activeId:
-      revisit?.id ||
+      speechFocus ||
+      closing ||
       active ||
       (preserved ? previous.graph.activeId : null) ||
       last?.groups.at(-1)?.items.at(-1)?.id ||
       last?.id,
   }
+  placePosters(graph, presentationCards, rows, sourceFor)
+  // Several clauses can arrive in a single final. Keep them in one camera
+  // shot if they are ordered excerpts under the same public heading.
+  // Only share visible item keys, never the record or its source ID.
+  if (!speechFocus && !closing && !display.bridge && (sceneMode === 'auto' || sceneMode === 'talk')) {
+    const source = sourceFor({ id: graph.activeId })
+    if (source && media.get(visibleNodes.get(graph.activeId)?.id)?.spoken) {
+      for (const branch of graph.branches) for (const group of branch.groups) {
+        const end = group.items.findIndex(p => p.id === graph.activeId)
+        if (end < 1) continue
+        const points = group.items.filter(p => sourceFor(p) === source)
+        if (points.length < 2 || points.length > 3 || points.at(-1).id !== graph.activeId) continue
+        let offset = 0
+        const verbatim = points.every((p, i) => {
+          if (p !== group.items[end - points.length + i + 1] || p.role !== 'claim' ||
+              !p.text || p.image || p.mark || p.formula || p.variable) return false
+          const index = source.text.indexOf(p.text, offset)
+          offset = index + p.text.length
+          return index >= 0
+        })
+        if (verbatim) points.at(-1).readTogether = points.map(p => p.id)
+      }
+    }
+  }
+  // Live notes have no playable cue. When a case spans multiple topics,
+  // expose only the relative order of its public notes. The layout can
+  // reorder topics and raw record numbers could reveal withheld rows.
+  const ordered = []
+  let needsStoryOrder = false
+  for (const b of graph.branches) {
+    for (const group of b.groups) {
+      for (const item of group.items) {
+        if (!item.text || item.mark || item.formula || Number.isFinite(item.cue)) continue
+        const refs = visibleNodes.get(item.id)?.refs
+        if (!refs?.length) continue
+        const order = Math.max(...refs.map((ref) => evidence.get(ref.sourceId)?.order ?? -1))
+        if (order < 0) continue
+        ordered.push({ id: item.id, order })
+        if (/红树|河[涌冲]|湿地|(?:其中的?|这里面|这)[一二两三四五六七八九十百\d]+条.{0,6}(?:穿过|穿越|经过|下穿|途经)/u.test(item.text))
+          needsStoryOrder = true
+      }
+    }
+  }
+  if (needsStoryOrder) graph.storyOrder = ordered.sort((a, b) => a.order - b.order).map((p) => p.id)
+  if (narrated) {
+    const orderedPoints = graph.branches.flatMap(b => b.groups.flatMap(g => g.items))
+    const orderOf = (p) => sourceFor(p)?.order ?? Infinity
+    // Map to public ids only after grouping, labeling, and redaction. The
+    // evidence handle and audit offsets never enter a shot or graph payload.
+    const directions = new Map()
+    for (const point of orderedPoints) {
+      const motion = media.get(visibleNodes.get(point.id)?.id)?.motion
+      if (!motion || motion.text !== point.text) continue
+      const source = sourceFor(point)
+      if (source && source.sourceId === motion.sourceId && source.revision === motion.revision)
+        directions.set(point.id, motion.direction)
+    }
+    const order = orderedPoints.sort((a, b) => orderOf(a) - orderOf(b)).map((p) => p.id)
+    stagePerformances(graph, order, directions)
+  }
   // No new revision on a status refresh, idle clock tick or editor keystroke.
-  const signature = JSON.stringify(graph)
-  const same = signature === previous?.signature
+  // Comparing original data URLs directly avoids constructing a multi-MB
+  // UTF-16 string on every new utterance or camera selection.
+  const posterSources = []
+  const signature = presentationCards?.length
+    ? JSON.stringify(graph, function (key, value) {
+        if (key === 'image' && this.poster) return posterSources.push(value)
+        return value
+      })
+    : JSON.stringify(graph)
+  const same = signature === previous?.signature &&
+    posterSources.every((src, i) => src === previous.posterSources?.[i])
   graph.revision = (previous?.graph?.revision || 0) + 1
   const priorCores = new Set(previous?.graph?.branches?.filter((b) => b.core).map((b) => b.id))
   const cores = graph.branches.filter((b) => b.core).map((b) => b.id)
@@ -554,6 +779,7 @@ export function projectKnowledge(
     references,
     publicIds,
     signature,
+    posterSources,
     diagnostics,
     architecture: display.architecture,
     lastRelationReview: relationReview,

@@ -359,9 +359,14 @@ export function SessionModels({
   )
 }
 
-export function ModelReviews({ writer, structure, relations, setStructure, setRelations }) {
+export function ModelReviews({ writer, structure, relations, setStructure, setRelations, direction }) {
   return (
     <div className="model-reviews">
+      {direction && (
+        <div className="model-direction">
+          {writer === group2 ? 'GPT-6 Luna' : 'DeepSeek Flash'} 随定稿提炼要点，建议强调词、插画和镜头。情绪以讲者原话为准。
+        </div>
+      )}
       <label>
         <input type="checkbox" checked={structure} onChange={(e) => setStructure(e.target.checked)} />
         {writer === group2 ? 'GPT-6.2 Sol' : 'DeepSeek V4 Pro'} 复核分区

@@ -3,6 +3,7 @@ import { branches, createMap, coverFor } from './model.js'
 import { seriesFor } from './series.js'
 import { symbolFor } from './visuals.js'
 import { overviewNodes } from './overview.js'
+import { spokenExcerpt } from './spokenExcerpt.js'
 
 // Persistent slot IDs let a speaker keep a branch in focus during a rewrite.
 const slideTextLimits = { heading: 6, point: 20 }
@@ -30,7 +31,9 @@ export function parseNotes(text, previous = [], headings = false, limits = slide
     .filter(Boolean)) {
     const parts = row.match(/^([^：:]+)[：:](.*)$/u)
     if (!parts || Array.from(parts[1].trim()).length > limits.heading)
-      throw Error('每行写一个话题，标题最多 ' + limits.heading + ' 字，例如「现场体验：先看全景；再聚焦分支」')
+      throw Error(
+        '每行写一个话题，标题最多 ' + limits.heading + ' 字，例如「现场体验：先看全景；再聚焦分支」',
+      )
     const label = parts[1].trim()
     const value = parts[2]
       .split(/[；;]/)
@@ -342,7 +345,9 @@ export function liveMarkdown(session) {
     lines.push(
       '## 本机长段复听稿',
       '',
-      ...session.reviews.map((r) => r.at + ' – ' + r.to + '　' + r.text + '\n'),
+      ...session.reviews.map(
+        (r) => r.at + ' – ' + r.to + '　' + (r.gapReview ? '［听写有分歧 · 待复核］' : '') + r.text + '\n',
+      ),
     )
   const sources = [session.coverSource, ...Object.values(session.photos || {})].filter((m) => m?.source)
   if (sources.length)
@@ -354,15 +359,14 @@ export function liveMarkdown(session) {
   return lines.join('\n')
 }
 
-// Local capture uses excerpts only. The complete original stays in the record.
-export function collect(outline, record) {
-  const next = outline.map((b) => ({ ...b, points: [...b.points] }))
-  const part = record.text
+// Pasted slide text still has the original 20-character limit.
+function slideExcerpt(text) {
+  const part = text
     .split(/[。！!；;\n]|(?<!\d)[，,]|[，,](?!\d{3}(?!\d))|(?<=[？?])/u)
     .map((x) => x.trim())
     .filter(Boolean)
     .sort((a, b) => Math.min(20, b.length) - Math.min(20, a.length))[0]
-  if (!part) return next
+  if (!part) return
   // A spoken lead-in can push the last digits or unit past the title limit.
   // Keep the entire claim when removing just that lead-in makes it fit.
   let excerpt = part
@@ -370,22 +374,53 @@ export function collect(outline, record) {
     const direct = part.replace(/^(?:再说说|再来看看|我们来看一下|我们再看看|接下来讲讲)/u, '')
     if (Array.from(direct).length <= slideTextLimits.point) excerpt = direct
     else {
-      const head = Array.from(part).slice(0, slideTextLimits.point - 1).join('')
+      const head = Array.from(part)
+        .slice(0, slideTextLimits.point - 1)
+        .join('')
       const rest = part.slice(head.length)
       const cut = /^\s*[\d０-９,，.．%％万亿千百元人个座席年月日天时分秒米公斤吨件台张]/u.test(rest)
         ? head.replace(/[+＋−-]?[\d０-９][\d０-９,，.．]*\s*$/u, '').trimEnd()
         : head
-      if (!cut) return next
+      if (!cut) return
       excerpt = cut + '…'
     }
   }
-  const name = record.speaker || '记录'
-  let last = next.at(-1)
-  if (!last || last.from !== name || last.points.length >= 3) {
+  return { point: excerpt }
+}
+
+// Local capture uses excerpts only. The complete original stays in the record.
+export function collect(outline, record) {
+  const next = outline.map((b) => ({ ...b, points: [...b.points] }))
+  const chosen = record.recorded ? spokenExcerpt(record, fieldTextLimits.point) : slideExcerpt(record.text)
+  if (!chosen) return next
+  const { point: excerpt, label: subject, boundary } = chosen
+  const name = (typeof record.speaker === 'string' && record.speaker) || '记录'
+  const last = next.at(-1)?.excerptClosed ? null : next.at(-1)
+  // A spoken name is only a heading when the words occur literally in this
+  // final. The private byline remains on the original transcript row.
+  if (subject && !next.some((b) => b.label === subject)) {
+    if (next.length < 80) next.push({ label: subject, spokenTopic: true, points: [excerpt] })
+    return next
+  }
+  if (record.recorded && last?.spokenTopic && last.points.length < 6 && excerpt.includes(last.label)) {
+    if (!last.points.includes(excerpt)) last.points.push(excerpt)
+    return next
+  }
+  if (!last || boundary || last.from !== name || last.points.length >= 3) {
     if (next.length >= 80) return next
-    const serial = next.length + 1
-    const label = name === '记录' ? '片段 ' + serial : name.slice(0, 4) + '·' + serial
-    next.push({ label: label.slice(-6), from: name, points: [excerpt] })
+    let serial = next.length + 1,
+      label
+    do {
+      const suffix = '·' + serial
+      label =
+        name === '记录'
+          ? '片段 ' + serial
+          : Array.from(name)
+              .slice(0, 6 - suffix.length)
+              .join('') + suffix
+      serial++
+    } while (next.some((b) => b.label === label))
+    next.push({ label, from: name, points: [excerpt] })
   } else if (!last.points.includes(excerpt)) last.points.push(excerpt)
   return next
 }

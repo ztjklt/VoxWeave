@@ -1,8 +1,12 @@
 import { hiddenSpeech } from './speechRelations.js'
 import { projectionPolicy } from './stageRelations.js'
 
-// Live capture supplies PCM16. Rehearsal supplies normalized Web Audio
-// samples. Read both buffers in place, without allocating on each tick.
+// The live worklet already has the PCM16 RMS. Use the same scale for
+// samples from rehearsals, so the animation responds identically.
+export function levelFromRms(rms) {
+  return Math.min(1, Math.sqrt(rms / 6800))
+}
+
 export function microphoneLevel(data) {
   const normalized = data instanceof Float32Array
   const frame = normalized || data instanceof Int16Array ? data : new Int16Array(data)
@@ -10,7 +14,7 @@ export function microphoneLevel(data) {
   let power = 0
   for (let i = 0; i < frame.length; i++) power += frame[i] * frame[i]
   const rms = Math.sqrt(power / frame.length) * (normalized ? 32767 : 1)
-  return Math.min(1, Math.sqrt(rms / 6800))
+  return levelFromRms(rms)
 }
 
 // Vendors can send either deltas or new hypotheses. The sidebar sees all open
@@ -70,7 +74,7 @@ export function drafts(captions, getSession) {
       } else if (!item.checking && (final || text !== turn.sent)) {
         // A provider may repeat the same hypothesis during silence. Don't
         // keep restarting the pause timer or sending it to the projector.
-        captions.text(text, final, turn.token)
+        captions.text(text, final, turn.token, turn.sent)
         turn.sent = text
       }
     }

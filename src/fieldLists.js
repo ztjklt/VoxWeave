@@ -35,6 +35,7 @@ export function stackFieldLists(block, graph) {
           /[\r\n]/u.test(n.label) ||
           isQuestion(n.label) ||
           n.mark ||
+          n.performance ||
           n.image ||
           n.mood ||
           n.detail ||

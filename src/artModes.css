@@ -1,0 +1,230 @@
+.art-modes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.transcript .pd-cues {
+  flex: none;
+  font-size: 13px;
+  line-height: 1.55;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 16px;
+  background: var(--panel-wash, var(--soft));
+}
+.pd-cues summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.pd-cues > div {
+  margin: 6px 0;
+  max-height: min(22vh, 180px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.transcript .pd-cues p {
+  font-size: 15px;
+  white-space: pre-wrap;
+  margin: 0 0 5px;
+}
+.pd-cues ol {
+  padding-left: 20px;
+  margin: 0;
+}
+.pd-cues small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pd-cues button {
+  color: var(--accent);
+  gap: 6px;
+}
+@media (max-height: 550px) {
+  .pd-cues > div {
+    max-height: 12vh;
+  }
+}
+.loom-compose .art-modes {
+  margin: 0 0 10px;
+  border-top: 1px solid #70684a20;
+  padding-top: 12px;
+  --accent: #255a42;
+  --muted: #687368;
+}
+.art-modes button {
+  gap: 6px;
+  padding: 8px 10px;
+  color: var(--muted);
+  border-radius: 9px;
+}
+.art-modes button[aria-pressed='true'],
+.art-modes button:hover {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--accent);
+}
+.art-modes small {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.dialog.image-picker .tabs button[hidden] {
+  display: none;
+}
+.dialog.image-picker[data-pane='presentation'] {
+  width: min(710px, 95vw);
+}
+.presentation-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  margin: -4px;
+}
+.pd-library,
+.pd-test,
+.poster-shelf {
+  margin-bottom: 14px;
+  color: var(--pen);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--panel-wash, var(--soft));
+}
+.pd-library,
+.pd-library label,
+.poster-shelf p,
+.pd-test [role='status'] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dialog.image-picker .pd-library input,
+.dialog.image-picker .pd-library select,
+.dialog.image-picker .pd-test input {
+  border: 1px solid var(--line);
+  background: var(--panel-paper, white);
+  border-radius: 8px;
+  color: inherit;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  width: 100%;
+}
+.dialog.image-picker .pd-library input {
+  flex: 1 1 170px;
+}
+.dialog.image-picker .pd-library select {
+  width: auto;
+  max-width: 145px;
+}
+.dialog.image-picker .pd-library label {
+  margin: 0;
+  flex-direction: row;
+  gap: 5px;
+}
+.pd-library button {
+  color: var(--accent);
+  padding: 7px 5px;
+  font-size: 13px;
+}
+.pd-status {
+  font-size: 13px;
+  margin: 8px 0;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.dialog.image-picker .pd-test {
+  margin: 8px 0;
+}
+.dialog.image-picker .pd-test label {
+  display: block;
+  margin: 0;
+  font-size: 13px;
+}
+.dialog.image-picker .pd-test input {
+  margin-top: 7px;
+}
+.pd-test [role='status'] {
+  color: var(--accent);
+  margin-top: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.dialog.image-picker .pd-apply {
+  align-items: center;
+  margin-top: 15px;
+}
+.dialog.image-picker .pd-apply p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.6;
+  white-space: normal;
+  flex: 1;
+}
+.dialog.image-picker .pd-apply .confirm {
+  flex: none;
+}
+.poster-shelf p {
+  font-size: 13px;
+  margin-bottom: 8px;
+  color: var(--accent);
+}
+.poster-shelf > div {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+}
+.poster-shelf button {
+  display: flex;
+  flex-direction: column;
+  width: 102px;
+  padding: 5px;
+  border-radius: 7px;
+}
+.poster-shelf button:hover {
+  background: var(--panel-paper, white);
+}
+.poster-shelf button span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+.poster-thumb {
+  width: 92px;
+  height: 85px;
+  object-fit: contain;
+}
+.presented-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #141716;
+}
+@media (max-width: 660px) {
+  .art-modes small {
+    width: 100%;
+    margin: 4px 8px 0;
+  }
+  .dialog.image-picker .tabs button {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+  .dialog.image-picker .pd-apply {
+    flex-wrap: nowrap;
+  }
+}
+@media (max-width: 920px) {
+  .session-controls .art-mode-button span {
+    display: none;
+  }
+  .app .session-controls .art-mode-button svg {
+    display: block;
+  }
+}

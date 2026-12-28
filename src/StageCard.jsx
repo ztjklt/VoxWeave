@@ -201,6 +201,8 @@ export function StageCard({ scene, onChapter, surface = false, motion, paused })
 }
 
 export function PublicCard({ quote, theme, motion, paused }) {
+  if (quote.poster)
+    return <Artwork fieldClass="presented-poster" src={quote.poster} alt="原图" visuals={{ motion }} />
   if (quote.scene) return <StageCard scene={quote.scene} surface motion={motion} paused={paused} />
   return <InterviewCard card={quote} theme={theme} motion={motion} paused={paused} />
 }

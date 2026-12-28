@@ -20,7 +20,10 @@ export function routesFor(status, mode, preferred = {}) {
           ? voice
           : offline || ['aliyun', 'openai', 'gemini'].find((id) => status[id]) || ''
   const writer = preferred.writer && usable(status, preferred.writer) ? preferred.writer : defaults.writer
-  return { speech, writer }
+  // Do not start a different recognizer while desktop credentials are loading
+  // or when the chosen Bailian connection has become unavailable.
+  const unavailable = mode === 'voice' && (status.waiting || (voice === 'aliyun' && !status.aliyun))
+  return { speech: unavailable ? '' : speech, writer }
 }
 
 // Only link a topic if every point can be traced to one unambiguous

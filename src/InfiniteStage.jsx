@@ -6,8 +6,15 @@ import { fieldController, fieldViewport, selectedFieldId } from './fieldCamera.j
 import { downloadFile } from './sessions.js'
 import { toBlob } from 'html-to-image'
 import { FormulaPanel } from './FormulaPanel.jsx'
+import { StoryScene, freezeStory, freezeDrawingStyles } from './StoryScene.jsx'
+import { StoryCue } from './StoryCue.jsx'
+import { storiesFor, storyNode } from './fieldStory.js'
 import { VoiceCaption } from './VoiceCaption.jsx'
+import { followSpokenReturns, spokenView } from './spokenReturn.js'
+import { observeDrawing } from './fieldDrawing.js'
 import { FieldIllustration, fieldIllustrations, IllustratedLabel } from './FieldIllustration.jsx'
+import { bookOpening } from './fieldIllustrations.js'
+import { OpeningBook } from './OpeningBook.jsx'
 import { FieldGlyph, districtIllustrations } from './FieldGlyph.jsx'
 import { Reading, ReferenceLine } from './engine/Reading.jsx'
 import { SketchFrame, SketchWire } from './Sketch.jsx'
@@ -21,6 +28,12 @@ import './inkStage.css'
 import './infiniteStage.css'
 import './fieldCanvas.css'
 import './fieldLists.css'
+import './fieldDrawing.css'
+import { LivePlate } from './motion/LivePlate.jsx'
+import { LiveInk } from './motion/LiveInk.jsx'
+import { Performance, freezePerformances } from './motion/Performance.jsx'
+import { MotionScore, MotionHub } from './MotionScore.jsx'
+import { motionPoint } from './motionScore.js'
 
 const classic = ['#165c52', '#97512d', '#3c5878', '#765180', '#496948', '#9a4137']
 const dark = ['#8ad3c5', '#efb283', '#98c4f6', '#d5b3ef', '#a7cc91', '#ffb0a9']
@@ -87,13 +100,16 @@ const Lines = memo(function Lines({ world, graph, focus, drawn, ink, motion, sto
         const main = local && world.byId.get(e.from)?.kind === 'core'
         const active = local && chain.has(e.to)
         const directed = directional.has(e.kind)
-        const color = local ? shade(graph, e.index) : e.kind === 'rebut' ? 'var(--f-rebut)' : 'var(--f-wire)'
+        const color = world.narration && local ? (active ? '#af492b' : '#437365') :
+          local ? shade(graph, e.index) : e.kind === 'rebut' ? 'var(--f-rebut)' : 'var(--f-wire)'
         const end = e.points.at(-1)
         const dot = (q) => <circle cx={q.x} cy={q.y} r={local ? 4.5 : 5.3} fill={color} />
         return (
           <g
             key={[e.kind, e.from, e.to].join('/')}
             data-kind={e.kind}
+            data-from={e.from}
+            data-to={e.to}
             data-path={i}
             data-peripheral={dim(e) || undefined}
             data-trunk={main || undefined}
@@ -101,7 +117,19 @@ const Lines = memo(function Lines({ world, graph, focus, drawn, ink, motion, sto
             style={active ? { '--pass': Math.min(4, chain.get(e.to)) * 270 + 'ms' } : undefined}
             opacity={active ? 1 : local ? (main ? 0.9 : 0.73) : e.kind === 'reference' ? 0.75 : 1}
           >
-            {local && drawn ? (
+            {e.kind === 'timeline' ? (
+              <path d={e.d} fill="none" stroke="#355f53" strokeWidth="2.5" strokeLinecap="round"
+                strokeDasharray="2 9" className="ms-sequence" />
+            ) : world.narration && local ? (
+              <>
+                <path d={e.d} pathLength="1" fill="none" stroke={color} strokeLinecap="round"
+                  strokeWidth={active ? 3.4 : 2.1} className="ms-link" />
+                {active && <path key={focus} d={e.d} pathLength="1" fill="none" stroke="#c15432"
+                  strokeWidth="6" strokeLinecap="round" className="ms-current" />}
+                {active && <circle cx={end.x} cy={end.y} r="10" fill="none" stroke="#b14524"
+                  className="ms-arrival" />}
+              </>
+            ) : local && drawn ? (
               <SketchWire d={e.d} color={color} main={main} ink={ink} emphasis={Number(active)} />
             ) : (
               <path
@@ -122,9 +150,9 @@ const Lines = memo(function Lines({ world, graph, focus, drawn, ink, motion, sto
                 markerEnd={directed ? 'url(#' + id + (e.kind === 'rebut' ? 'rebut' : 'tip') + ')' : undefined}
               />
             )}
-            {ink && active && motion && <InkFlow d={e.d} main={main} x={end.x} y={end.y} cue={focus} />}
-            {!local && dot(e.points[0])}
-            {!directed && dot(end)}
+            {ink && active && motion && !world.narration && <InkFlow d={e.d} main={main} x={end.x} y={end.y} cue={focus} />}
+            {!local && e.kind !== 'timeline' && dot(e.points[0])}
+            {!directed && e.kind !== 'timeline' && dot(end)}
           </g>
         )
       })}
@@ -171,7 +199,7 @@ function DataMark({ mark, unit, deltaLabel }) {
     return (
       <span className="field-series">
         {mark.values.map(({ label, count, unit }, i) => (
-          <span key={i}>
+          <span key={i} style={{ '--plot-order': i }}>
             <span>{label}</span>
             <i style={{ width: (100 * count) / max + '%' }} />
             <b>
@@ -191,7 +219,7 @@ function DataMark({ mark, unit, deltaLabel }) {
   return (
     <span className="field-comparison">
       {[mark.a, mark.b].map((v, i) => (
-        <span key={i}>
+        <span key={i} style={{ '--plot-order': i }}>
           <b>
             {v}
             {unit && <em>{unit}</em>}
@@ -221,7 +249,7 @@ function FieldArt({ node: n, motion }) {
         <Artwork src={n.image} alt="" visuals={{ motion: false }} />
       </span>
     )
-  return <img className={className} src={n.image} alt="" draggable="false" />
+  return <Artwork fieldClass={className} src={n.image} alt="" visuals={{ motion }} />
 }
 function Figure({ node: n, motion }) {
   return (
@@ -231,13 +259,50 @@ function Figure({ node: n, motion }) {
     </span>
   )
 }
-function Panel({ node: n, theme, reactions, motion, illustration }) {
+// The mark uses a slice of published text. A provisional transcript is never
+// inserted into a map label, even if a previous match outlives a revision.
+function spokenLabel(text, term) {
+  const i = term ? text.indexOf(term) : -1
+  if (i < 0) return text
+  return (
+    <>
+      {text.slice(0, i)}
+      <span key={term} className="field-spoken">
+        {text.slice(i, i + term.length)}
+      </span>
+      {text.slice(i + term.length)}
+    </>
+  )
+}
+
+function ActorNote({ label, feeling }) {
+  const word = feeling?.word
+  const index = word ? label.indexOf(word) : -1
+  if (!word) return <span className="actor-note">{label}</span>
+  return (
+    <span className="actor-note">
+      {index >= 0 && label.slice(0, index)}
+      <mark className="actor-feeling">{word}</mark>
+      {index >= 0 ? label.slice(index + word.length) : '　' + label}
+    </span>
+  )
+}
+
+function Panel({ node: n, theme, reactions, motion, illustration, mentioned }) {
+  if (n.poster && n.image)
+    return (
+      <>
+        <Artwork fieldClass="field-poster" src={n.image} alt="原图" visuals={{ motion }} />
+        <span className="field-words"><strong>{spokenLabel(n.label, mentioned)}</strong></span>
+        {n.detail && <span className="field-quote">{n.detail}</span>}
+      </>
+    )
   if (n.listPart)
     return (
       <span className="field-panel-main">
         <span className="field-words">
           <small aria-hidden="true">{n.ordinal}</small>
-          <strong>{n.label}</strong>
+          <strong>{spokenLabel(n.label, mentioned)}</strong>
         </span>
       </span>
     )
@@ -267,7 +332,11 @@ function Panel({ node: n, theme, reactions, motion, illustration }) {
           )}
           {n.label && (
             <strong>
-              <IllustratedLabel label={n.label} illustration={illustration} />
+              {mentioned && !illustration?.amount && !illustration?.cancelled ? (
+                spokenLabel(n.label, mentioned)
+              ) : (
+                <IllustratedLabel label={n.label} illustration={illustration} />
+              )}
             </strong>
           )}
         </span>
@@ -275,6 +344,8 @@ function Panel({ node: n, theme, reactions, motion, illustration }) {
           <DataMark mark={n.mark} unit={n.mark.unit} deltaLabel={n.deltaLabel} />
         ) : n.image ? (
           <Figure node={n} motion={motion} />
+        ) : illustration?.landscape ? (
+          <FieldGlyph sceneName={illustration.landscape} />
         ) : illustration ? (
           <FieldIllustration illustration={illustration} />
         ) : mood ? (
@@ -286,8 +357,25 @@ function Panel({ node: n, theme, reactions, motion, illustration }) {
     </>
   )
 }
+// Tie the opening gesture to the first public phrase. Waiting on the
+// title screen should not use up the only page turn before speech begins.
+function BookCover({ channel, motion }) {
+  const [started, start] = useState(false)
+  useLayoutEffect(() => {
+    if (!channel || started || !motion) return
+    return channel.subscribe((event) => {
+      if (event.text) start(true)
+    })
+  }, [channel, started, motion])
+  return <OpeningBook key={started ? 'speech' : 'initial'} motion={motion && (!channel || started)} />
+}
+
 function Point({
   node: n,
+  openingChannel,
+  landscape,
+  score,
+  hub,
   identity,
   preferred,
   illustration,
@@ -331,8 +419,16 @@ function Point({
         ...at(n),
         '--f-color': color,
         '--f-type': (n.font || 40) + 'px',
+        '--row-order': n.listPart && n.ordinal,
       }}
       data-id={n.id}
+      data-owner={n.owner}
+      data-inside={n.inside}
+      data-performance={n.performance?.kind}
+      data-annotation={n.annotation || undefined}
+      data-folio={n.folio || undefined}
+      data-motion-hub={hub || undefined}
+      data-motion-node={score ? (n.opening ? 'opening' : 'point') : undefined}
       data-list-part={n.listPart}
       data-peripheral={peripheral || undefined}
       data-read="detail"
@@ -340,10 +436,17 @@ function Point({
       data-composition={n.composition}
       data-visual={n.panel ? n.visual || 'text' : undefined}
     >
+      {landscape && openingChannel && !n.performance?.cover && (selected || n.opening) && !n.image &&
+        !n.poster && !n.folio && !n.annotation && !n.formula && !n.mark && !n.hasNotes &&
+        (n.opening || n.performance || score) && (
+          <LivePlate channel={openingChannel} shot={n.performance} motion={motion} opening={n.opening} />
+        )}
       <button
         type="button"
         className="field-piece"
         aria-label={[
+          n.performance?.feeling && !detail.includes(n.performance.feeling.word) && n.performance.feeling.word,
+          n.performance?.phrase !== detail && n.performance?.phrase,
           n.sceneLabel,
           n.visual === 'variable' && n.visualLabel,
           detail || '配图',
@@ -361,7 +464,7 @@ function Point({
           if (!e.detail && interactive) onFocus(n.id)
         }}
       >
-        {drawn && !n.opening && !n.listPart && (
+        {drawn && !n.folio && !n.annotation && !n.performance && !hub && !score && !n.opening && !n.listPart && (
           <SketchFrame
             node={{
               id: n.id,
@@ -374,6 +477,7 @@ function Point({
           />
         )}
         {!n.image &&
+          !hub &&
           !n.opening &&
           !n.compact &&
           (n.kind === 'core' || (n.kind === 'group' && n.arc)) &&
@@ -388,11 +492,48 @@ function Point({
             />
           ))}
         {!!relationText && <span className="field-endpoint">{relationText}</span>}
-        {n.panel ? (
-          <Panel illustration={illustration} node={n} theme={theme} reactions={reactions} motion={motion} />
+        {n.folio ? (
+          <span className="album-folio">
+            <span className="album-copy">
+              <span className="album-heading">{spokenLabel(n.label, mentioned)}</span>
+              {n.detail && <span className="album-detail">{n.detail}</span>}
+            </span>
+            <span className="album-paper">
+              <Artwork fieldClass="album-original" src={n.image} alt={n.poster?'原图':''} visuals={{motion}} />
+              {n.generated && <em>GPT 示意图</em>}
+            </span>
+          </span>
+        ) : n.annotation ? (
+          <ActorNote label={n.label} feeling={n.feeling} />
+        ) : n.performance ? (
+          <Performance
+            landscape={landscape}
+            shot={n.performance}
+            active={selected || n.opening}
+            channel={openingChannel}
+            motion={motion}
+          />
+        ) : hub ? (
+          <MotionHub title={n.label} channel={openingChannel} motion={motion} />
+        ) : score ? (
+          <>
+          <MotionScore shot={score} channel={openingChannel} motion={motion}
+            image={n.image && <Figure node={n} motion={motion} />} />
+          {n.opening && openingChannel && <LiveInk channel={openingChannel} motion={motion} />}
+          </>
+        ) : n.panel ? (
+          <Panel
+            mentioned={mentioned}
+            illustration={illustration}
+            node={n}
+            theme={theme}
+            reactions={reactions}
+            motion={motion}
+          />
         ) : (
           <>
             {n.image && <FieldArt node={n} motion={motion} />}
+            {bookOpening(n) && <BookCover channel={openingChannel} motion={motion} />}
             {n.mark && !n.image && <DataMark mark={n.mark} />}
             {reactions && n.mood && !n.mark && !n.image && (
               <Reaction mood={n.mood} theme={theme} text={n.label} />
@@ -417,7 +558,7 @@ function Point({
                           {text}
                         </span>
                       ))
-                    : detail}
+                    : spokenLabel(detail, mentioned)}
                 </strong>
               )}
               {n.bar != null && (
@@ -456,6 +597,7 @@ function Point({
 }
 const Parts = memo(function Parts({
   graph,
+  openingChannel,
   world,
   selected,
   touring,
@@ -494,7 +636,14 @@ const Parts = memo(function Parts({
       {world.nodes.map((n) => (
         <Point
           key={n.id}
-          node={n}
+          landscape={!!world.narration}
+          hub={world.narration && (n.kind === 'core' || n.kind === 'group') &&
+            /^片段\s*\d+$/u.test(n.label)}
+          openingChannel={n.opening || (world.narration && n.id===selected && !touring) || (n.kind !== 'note' && n.id ===
+            (world.byId.get(selected)?.inside || world.byId.get(selected)?.owner)) ? openingChannel : null}
+          score={world.narration && !n.annotation && !world.stories?.has(n.id) && !world.bridge &&
+            motionPoint(n, world.byId.get(n.inside) || world.byId.get(n.owner))}
+          node={storyNode(n, world.stories?.get(n.id))}
           subject={subjects.get(n.id)}
           identity={identities.get(n.owner)}
           preferred={pictures.get(n.id)}
@@ -510,7 +659,7 @@ const Parts = memo(function Parts({
                     : null
               : null
           }
-          color={shade(graph, n.index)}
+          color={world.narration ? (n.index%2 ? '#ad492b':'#236453') : shade(graph, n.index)}
           interactive={interactive}
           audible={voice && n.cue != null}
           selected={selected === n.id}
@@ -520,7 +669,11 @@ const Parts = memo(function Parts({
           reactions={graph.reactions !== false}
           drawn={drawn}
           trace={motion && theme === 'ink' && n.id === focus ? focus : undefined}
-          mentioned={graph.shortFocus === n.id}
+          mentioned={
+            graph.shortFocus === n.id && graph.shortLabel && n.label?.includes(graph.shortLabel)
+              ? graph.shortLabel
+              : null
+          }
           notes={graph.resources?.[n.id]}
           highlight={graph.highlightResource?.nodeId === n.id ? graph.highlightResource.id : null}
           playing={playing === n.id}
@@ -539,12 +692,13 @@ const Parts = memo(function Parts({
 
 // A locator for promoted topics. It never synthesizes a new headline or a
 // relation. Clicking a name invokes the same camera as clicking its title.
-function CoreGuide({ world, selected, graph, api, interactive }) {
+function CoreGuide({ world, selected, graph, api, interactive, heading }) {
   const focus = world.byId.get(selected)
-  if (!focus?.composition) return null
+  if (!focus?.composition || (world.narration && focus.performance && !interactive)) return null
   const cores = world.nodes.filter((n) => n.kind === 'core' && n.priority)
   const owner = world.byId.get(focus.owner)
-  if (!owner || (!cores.length && owner.label === world.byId.get(focus.inside)?.label)) return null
+  if (!owner || (!cores.length && (owner.label === world.byId.get(focus.inside)?.label ||
+      owner.label === world.byId.get(heading)?.label))) return null
   const neighbor = (world.connections || []).find(
     (e) =>
       e.verified &&
@@ -614,6 +768,8 @@ function CoreGuide({ world, selected, graph, api, interactive }) {
 // including a rectangle crossing several topics, transforms ONE ancestor.
 export function InfiniteStage({
   voiceChannel,
+  captionSpace = false,
+  scenes = true,
   graph,
   view,
   motion,
@@ -626,26 +782,52 @@ export function InfiniteStage({
   overviewLayout,
 }) {
   const cameraRef = useRef(null)
+  const drawing = useRef(null)
   const root = useRef(null),
+    viewport = useRef(null),
     layer = useRef(null),
     selection = useRef(null),
     api = useRef(null)
+  const [scene, setScene] = useState(null)
+  const [departure, setDeparture] = useState(null)
+  const seenScenes = useRef(new Set())
+  const incomingScene = useRef(null)
+  const railLead = useRef(null)
   const [selecting, setSelecting] = useState(false)
   const [direction, setDirection] = useState('')
-  const world = useMemo(() => {
-    const next = layoutField(graph)
+  const published = useMemo(() => {
+    const next = layoutField(graph, { scenes })
     next.connections = Array.isArray(graph.connections) ? graph.connections : []
     next.affinities = graph.affinities
     next.speakerId = graph.livePointId || graph.activeId
     next.resources = graph.resources
+    if (scenes) next.stories = storiesFor(graph)
     return next
-  }, [graph])
+  }, [graph, scenes])
+  const follower = useRef(null)
+  const [cue, setCue] = useState(null)
+  const follow = !!(voiceChannel && captionSpace && !view && !playing && !selecting && !graph.shortFocus)
+  useLayoutEffect(() => {
+    if (!voiceChannel) return
+    const listener = followSpokenReturns(voiceChannel, setCue)
+    follower.current = listener
+    return () => {
+      listener.destroy()
+      follower.current = null
+    }
+  }, [voiceChannel])
+  useLayoutEffect(() => {
+    follower.current?.update(follow ? published : null)
+  }, [voiceChannel, follow, published])
+  const world = useMemo(() => (follow ? spokenView(published, cue) : published), [published, cue, follow])
   const events = useRef({})
   events.current = { onAudio, onViewChange, onFocus, onSettled, overviewLayout }
   const interactive = !!onViewChange
   useLayoutEffect(() => {
     const selectionListeners = new Set([setSelecting])
+    drawing.current = observeDrawing(root.current, layer.current)
     const c = fieldController(root.current, layer.current, selection.current, {
+      bounds: viewport.current,
       interactive,
       overviewLayout: (...args) => events.current.overviewLayout?.(...args),
       onSelect: (active) => selectionListeners.forEach((listener) => listener(active)),
@@ -654,7 +836,12 @@ export function InfiniteStage({
       onAudio: (id) => events.current.onAudio?.(id),
       onSettled: (state) => events.current.onSettled?.(state),
       onDirection: setDirection,
-      onCamera: (info) => cameraRef.current?.(info),
+      onStory: setScene,
+      onDeparture: setDeparture,
+      onCamera(info) {
+        cameraRef.current?.(info)
+        drawing.current.camera(info)
+      },
     })
     c.element = root.current
     // Keyboard, Shift-drag and either toolbar operate the same selection.
@@ -667,11 +854,15 @@ export function InfiniteStage({
     if (apiRef) apiRef.current = c
     return () => {
       c.destroy()
+      drawing.current.stop()
       if (apiRef) apiRef.current = null
       api.current = null
     }
   }, [interactive, apiRef])
-  useLayoutEffect(() => api.current.update(world, view, motion), [world, view, motion, interactive, apiRef])
+  useLayoutEffect(() => {
+    api.current.update(world, view, motion)
+    if (motion === false) drawing.current.finishAll()
+  }, [world, view, motion, interactive, apiRef])
   useLayoutEffect(() => {
     const exports = new AbortController()
     api.current.exportSignal = exports.signal
@@ -695,6 +886,10 @@ export function InfiniteStage({
         : selected
           ? 'branch'
           : 'work'
+  const reading = scene?.reading?.bounds
+  const leaving = !scene && !view && departure && world.stories?.get(departure.id)
+  const picture = scene || (leaving && leaving.key === departure.key &&
+    { ...departure, story: leaving, departing: true })
   return (
     <>
       <div
@@ -705,6 +900,9 @@ export function InfiniteStage({
         data-theme={theme}
         data-drawn={drawn || undefined}
         data-motion={motion !== false}
+        data-narration={world.narration || undefined}
+        data-caption-space={captionSpace || undefined}
+        data-preview-focus={world.previewFocus}
         data-tour={view?.tour || undefined}
         className={
           'infinite-stage field-root' +
@@ -715,42 +913,93 @@ export function InfiniteStage({
         }
       >
         {theme === 'ink' && (
-          <InkStage setting={setting} cue={playing || selected || world.speakerId} motion={motion} />
-        )}
-        <div ref={layer} className="field-layer">
-          <Parts
-            graph={graph}
-            world={world}
-            selected={selected}
-            touring={!!view?.tour}
-            actions={api}
-            playing={playing}
-            theme={theme}
-            drawn={drawn}
-            motion={motion !== false}
-            voice={!!onAudio}
-            interactive={interactive}
+          <InkStage
+            setting={world.narration && setting === 'work' ? 'branch' : setting}
+            cue={playing || selected || world.speakerId}
+            motion={motion}
           />
-        </div>
-        {!view && !selecting && !mentioned && (
-          <CoreGuide world={world} graph={graph} selected={selected} interactive={interactive} api={api} />
         )}
-        {selecting && <span className="field-instruction">在画布上拖出取景范围 · Esc 取消</span>}
-        {direction && <span className="field-direction">{direction}</span>}
-        {mentioned && !view && !selecting && (
-          <span className="field-mention">
-            <span>再次提到</span>
-            {graph.shortLabel}
-          </span>
-        )}
-        {graph.engineVersion === 2 && world.nodes[0]?.opening && !view && !selecting && (
-          <div className="field-wait" role="status">
-            <i aria-hidden="true" />
-            等待完整发言
+        <div className="field-camera-window" ref={viewport}>
+          <div
+            className="field-map-window"
+            data-story-side={scene?.gutter ? (scene.side ? 'right' : 'bottom') : undefined}
+            data-ending={scene?.ending || undefined}
+            style={scene?.gutter ? { '--story-split': scene.split + 'px' } : undefined}
+          >
+            {reading && (
+              <div
+                className="story-paper"
+                aria-hidden="true"
+                style={{
+                  left: reading.x - reading.w / 2,
+                  top: reading.y - reading.h / 2,
+                  width: reading.w,
+                  height: reading.h,
+                }}
+              />
+            )}
+            <div ref={layer} className="field-layer">
+              <Parts
+                graph={graph}
+                openingChannel={captionSpace && (!world.narration || (follow && !world.previewFocus)) && voiceChannel}
+                world={world}
+                selected={selected}
+                touring={!!view?.tour}
+                actions={api}
+                playing={playing}
+                theme={theme}
+                drawn={drawn}
+                motion={motion !== false}
+                voice={!!onAudio}
+                interactive={interactive}
+              />
+            </div>
           </div>
+          {!world.narration && scenes && captionSpace && voiceChannel && !view && !selecting && graph.engineVersion === 2 && (
+            <StoryCue channel={voiceChannel} world={world} title={graph.title} scene={scene} incoming={incomingScene}
+              railLead={railLead} motion={motion !== false} />
+          )}
+          {picture?.story && !selecting && (
+            <StoryScene
+              key={picture.story.artKey || picture.story.key}
+              frame={picture}
+              seen={seenScenes.current}
+              incoming={incomingScene}
+              railLead={railLead}
+              townLabel={picture.story.subject === 'town' ? world.byId.get(picture.id)?.label : undefined}
+              channel={!view && !picture.departing ? voiceChannel : null}
+              motion={motion !== false}
+            />
+          )}
+          {!view && !selecting && !mentioned && (
+            <CoreGuide world={world} graph={graph} selected={selected} interactive={interactive}
+              api={api} heading={scene?.reading?.boxes[0]?.id} />
+          )}
+          {selecting && <span className="field-instruction">在画布上拖出取景范围 · Esc 取消</span>}
+          {direction && !world.narration && <span className="field-direction">{direction}</span>}
+          {mentioned && !view && !selecting && (
+            <span className="field-mention">
+              <span>再次提到</span>
+              {graph.shortLabel}
+            </span>
+          )}
+          {graph.engineVersion === 2 && world.nodes[0]?.opening && !view && !selecting && !world.narration && (
+            <div className="field-wait" role="status">
+              <i aria-hidden="true" />
+              等待完整发言
+            </div>
+          )}
+          <div className="field-selection" hidden ref={selection} />
+        </div>
+        {voiceChannel && (
+          <VoiceCaption
+            reactions={world.narration && (graph.speakerReactions ?? (graph.reactions !== false))}
+            motion={motion !== false}
+            channel={voiceChannel}
+            cameraRef={cameraRef}
+            root={root}
+          />
         )}
-        {voiceChannel && <VoiceCaption channel={voiceChannel} cameraRef={cameraRef} root={root} />}
-        <div className="field-selection" hidden ref={selection} />
       </div>
       {expanded ? (
         <Reading
@@ -928,11 +1177,19 @@ async function exportField(graph, api, slice) {
   const { exportSignal } = api
   if (exportSignal?.aborted) throw Error('画布已经更新')
   const { world, view } = api.current
-  const { clientWidth, clientHeight } = api.element
+  const { clientWidth, clientHeight } = api.element.querySelector('.field-camera-window') || api.element
   if (!world || !view || !clientWidth || !clientHeight) throw Error('画布尚未就绪')
   const area = slice ? fieldViewport(view, clientWidth, clientHeight) : world.extent
   const copy = api.element.cloneNode(true)
+  for (const item of copy.querySelectorAll('.live-ink')) item.remove()
+  freezePerformances(copy,world)
+  delete copy.dataset.captionSpace
   copy.dataset.motion = 'false'
+  for (const item of copy.querySelectorAll('[data-drawing], [data-brushing]')) {
+    delete item.dataset.drawing
+    delete item.dataset.brushing
+    item.style.removeProperty('--brush')
+  }
   for (const item of copy.querySelectorAll('[data-edge]')) item.removeAttribute('data-edge')
   const landscape = api.element.querySelector('.ink-stage')
   if (slice && landscape?.width) {
@@ -946,14 +1203,25 @@ async function exportField(graph, api, slice) {
   }
   copy
     .querySelectorAll(
-      '.voice-caption,canvas.ink-stage,.ink-edge,.ink-flow,.field-instruction,.field-selection,.field-play,.field-direction,.field-guide,.field-wait,.field-mention',
+      '.live-plate,.voice-caption,canvas.ink-stage,[data-turning-leaf],.ink-edge,.ink-flow,.field-instruction,.field-selection,.field-play,.field-direction,.field-guide,.field-wait,.field-mention',
     )
     .forEach((el) => el.remove())
   const layer = copy.querySelector('.field-layer')
+  layer.style.removeProperty('opacity')
+  delete layer.dataset.transfer
+  if (slice) freezeStory(copy, world)
   if (!slice) {
+    copy.querySelectorAll('[data-story-transient]').forEach((el) => el.remove())
+    copy.querySelector('.story-scene')?.remove()
+    copy.querySelector('.story-paper')?.remove()
+    copy.querySelector('.field-map-window')?.removeAttribute('data-story-side')
     copy.removeAttribute('data-tour')
     layer.removeAttribute('data-bridge')
     layer.removeAttribute('data-lens')
+    layer.removeAttribute('data-reading-page')
+    for (const n of layer.querySelectorAll('[data-pair]')) {
+      for (const attr of ['pair', 'route', 'tier', 'indexCount', 'speaking']) delete n.dataset[attr]
+    }
     layer.style.setProperty('--read-scale', '1')
   }
   for (const el of copy.querySelectorAll('.field-node')) {
@@ -994,6 +1262,7 @@ async function exportField(graph, api, slice) {
   try {
     // html-to-image clones an SVG in one pass. Its descendants do not inherit
     // the live theme in the serialized document, so resolve their paints here.
+    if (slice) freezeDrawingStyles(copy)
     for (const el of copy.querySelectorAll(
       ':is(.field-wires, .field-atlas-links, .field-print) :is([fill], [stroke], g, .wire)',
     )) {

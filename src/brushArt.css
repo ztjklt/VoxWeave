@@ -1,0 +1,42 @@
+.brush-guide {
+  position: fixed;
+  pointer-events: none;
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* Replace the old expanding-circle animation throughout the lifetime of
+     the image. Otherwise removing the mask restarts that animation. */
+  .app:not(.motion-off) .viewport img[data-brush-print] {
+    animation: none !important;
+  }
+  .app:not(.motion-off) .viewport img[data-brush-wait]:not([data-gathering]) {
+    visibility: hidden;
+  }
+  /* A cloned field with motion disabled always has the complete picture. */
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] img[data-brushing='field'],
+  .app:not(.motion-off) .viewport img[data-brushing='stage'] {
+    mask-image: var(--brush);
+  }
+  .brush-guide path {
+    stroke-dasharray: 1 1.4;
+    animation: brush-pass cubic-bezier(0.32, 0.02, 0.25, 0.99) backwards;
+  }
+  .brush-guide rect {
+    animation: brush-dry 218ms 1550ms ease-in backwards;
+  }
+}
+@keyframes brush-pass {
+  from {
+    stroke-dashoffset: 1.05;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes brush-dry {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

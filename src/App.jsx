@@ -5,7 +5,9 @@ import { nativeTheme } from './visualIdentity.js'
 import { audition } from './launch.js'
 import { freshRepair } from './repair.js'
 import { captionChannel } from './fieldVoice.js'
-import { VoiceDemo, bookFair } from './VoiceDemo.jsx'
+import { VoiceDemo } from './VoiceDemo.jsx'
+import { voiceRehearsal } from './voiceRehearsal.js'
+import { lectureExamples } from './lectureExamples.js'
 import { ConversationDemo } from './ConversationDemo.jsx'
 import {
   topicRehearsal,
@@ -43,6 +45,7 @@ import { RepetitionDemo, emphasisExample, sampleExcerpt } from './FrequencyDemo'
 import { roundtable } from './roundtable.js'
 import { Director } from './Director.jsx'
 import { deskBookmark, rememberDesk, resumeDesk } from './deskResume.js'
+import { activePresentation } from './presentation.js'
 import { arrange, publishScene } from './composition'
 import { PublicCard } from './StageCard'
 import { InterviewPicker, ProjectionBar } from './Interview.jsx'
@@ -127,6 +130,9 @@ export default function App() {
         'explore',
         'rhythm',
         'voice',
+        'wetland',
+        'press',
+        'album',
       ].includes(restoring ? null : entryPoint),
   )
   const [visuals, applyVisuals] = useState(visualSettings)
@@ -185,7 +191,9 @@ export default function App() {
   const [size, measure] = useState({ w: window.innerWidth, h: window.innerHeight - 68 })
   const [expanded, setExpanded] = useState(false)
   const [narrating, setNarrating] = useState(false)
+  const [replayCut, setReplayCut] = useState(0)
   const narration = useRef(null)
+  const localExample = useRef(null)
   const collapse = useCallback(() => {
     setExpanded(false)
     setMenu('')
@@ -250,14 +258,25 @@ export default function App() {
   )
   const [captionSession, setCaptionSession] = useState(null)
   const studio = useStudio({
+    activateField: () => {
+      setInfinite(true)
+      if (!infinite) setCanvasView(null)
+      setQuote(null)
+    },
+    showPoster: (src) => {
+      toggleSide(false)
+      setQuote({ poster: src })
+      if (held || blackout) say('仅本机预览，投影保持锁定')
+    },
     captionInput: voice,
+    narrating,
     fieldArt,
     canvasView,
     fieldDecision,
     artBlocked: !!(held || blackout || isAudience),
-    resetField: () => {
+    resetField: (preserveHold) => {
       setCanvasView(null)
-      hold(null)
+      if (!preserveHold) hold(null)
       setFieldArt(null)
     },
     visuals,
@@ -294,14 +313,25 @@ export default function App() {
     return { ...graph, slots: placeCores(graph, legacyGraph.current?.slots) }
   }, [infinite, safeLive, hidden, visuals.theme, studio.mode])
   const previewOnly = studio.mode === 'preview'
-  const rawGraph = !isAudience && infinite && (previewOnly || studio.mode === 'on') ? studio.fieldGraph : null
+  // Only an explicitly launched, unedited example can select its own
+  // recorded public revisions. A loaded document cannot opt into one.
+  const excerpt =
+    live?.showcase && live.id === localExample.current && !hidden && !isAudience
+      ? lectureExamples.get(live.voiceDemo)
+      : null
+  const rawGraph =
+    !isAudience && infinite && (previewOnly || studio.mode === 'on')
+      ? excerpt?.graphAt(live.topicStep, visuals.reactions) || studio.fieldGraph
+      : null
   const planned = useFieldPlan(rawGraph, {
     manual: !!canvasView,
     held: !!held,
     blackout,
     paused: !!modal,
     preview: previewOnly,
-    sessionId: live?.id,
+    // A deliberate jump starts a new reading interval. Natural playback
+    // continues to use the existing minimum hold for each card.
+    sessionId: excerpt ? live.id + '/' + replayCut : live?.id,
     setFieldArt,
   })
   fieldDecision.current = planned.plan?.reason
@@ -325,7 +355,9 @@ export default function App() {
     () => publicationRights(live, studio.projection, studio.shadow.current?.rows, hidden),
     [live, studio.projection, hidden],
   )
-  const invalid = revoked(rights.current, permission)
+  const manualPoster = !isAudience && (held?.quote?.poster || quote?.poster)
+  const invalid = revoked(rights.current, permission) || !!(manualPoster &&
+    !activePresentation(studio.desk)?.cards.some(card => card.src === manualPoster))
   const demoVoice = !isAudience && live?.voiceDemo && live.showcase && live.speech === 'local'
   const captionKey = live && live.id + '/' + studio.mode
   const canCaption = !!(!isAudience && infinite && live && (demoVoice || live.speech !== 'local'))
@@ -336,6 +368,13 @@ export default function App() {
     voice.configure(captionKey, captionsOn && !suspended, !previewOnly)
     if (!canCaption || captionSession !== captionKey) setCaptionSession(null)
   }, [voice, captionKey, captionsOn, captionSession, canCaption, suspended, previewOnly])
+  const autoCaption = useRef(null)
+  useLayoutEffect(()=>{
+    if (!live) { autoCaption.current=null; return }
+    if (!live.startWithCaptions || !canCaption || autoCaption.current===live.id || studio.mode!=='on')return
+    autoCaption.current=live.id
+    setCaptionSession(captionKey)
+  },[canCaption,live?.id,live?.startWithCaptions,captionKey,studio.mode])
   const captionSwitch = canCaption && (
     <button
       type="button"
@@ -390,7 +429,7 @@ export default function App() {
           revision: studio.guide.revision,
         },
       }
-    if (!hidden || !quote) return quote
+    if (!hidden || !quote || quote.poster) return quote
     if (quote.scene)
       return {
         scene: { ...publishScene(quote.scene, quote.scene.theme, false), revision: quote.scene.revision },
@@ -451,7 +490,7 @@ export default function App() {
     if (!isAudience && entryPoint === 'roundtable') startCanvas({ ...roundtable(), openDesk: true })
     if (!isAudience && entryPoint === 'emphasis') studio.enter(emphasisExample())
     if (!isAudience && entryPoint === 'visuals') studio.enter(visualExample())
-    if (!isAudience && entryPoint === 'voice') startVoiceDemo()
+    if (!isAudience && ['voice', 'wetland', 'press', 'album'].includes(entryPoint)) startVoiceDemo(entryPoint)
     if (!isAudience && entryPoint === 'rhythm') studio.enter(conversationRehearsal())
     if (!isAudience && ['engine', 'explore'].includes(entryPoint)) {
       const practice = import.meta.env.DEV && new URLSearchParams(location.search).has('repair')
@@ -865,6 +904,7 @@ export default function App() {
           infinite: {
             graph: previewOnly ? legacyCanvas : canvasGraph,
             view: previewOnly ? null : canvasView,
+            captionSpace: captionsOn && !previewOnly,
           },
           visuals,
         }
@@ -914,6 +954,7 @@ export default function App() {
     if (
       old?.infinite &&
       old.infinite.joinQR === latest.current.infinite?.joinQR &&
+      old.infinite.captionSpace === latest.current.infinite?.captionSpace &&
       old.infinite.graph === latest.current.infinite?.graph &&
       old.visuals === latest.current.visuals
     ) {
@@ -930,6 +971,8 @@ export default function App() {
     displayQuote,
     canvasGraph,
     canvasView,
+    captionsOn,
+    previewOnly,
     held,
     visuals,
     doc,
@@ -967,6 +1010,7 @@ export default function App() {
         }
         setAudienceConnected(true)
         sendAudience({ type: 'show', data: latest.current })
+        narration.current?.attachProjection?.()
       }
       if (type === 'gone' && !isAudience) {
         voice.connect(false)
@@ -1325,14 +1369,17 @@ export default function App() {
     applyVisuals((current) => ({ ...current, theme: preferredTheme.current }))
     setHome(true)
   }
-  function startVoiceDemo() {
+  function startVoiceDemo(kind) {
     const id = crypto.randomUUID()
-    startCanvas({ ...bookFair(0), id, startExploring: true })
+    localExample.current = lectureExamples.has(kind) ? id : null
+    startCanvas({ ...voiceRehearsal(kind).build(0), id, startExploring: true })
     toggleSide(false)
     setCaptionSession(null)
   }
   function startCanvas(data) {
     resetPlayback()
+    if (data && (activePresentation(data.desk) || (data.id && data.engineV2)))
+      data = { ...data, startExploring: true }
     setInfinite(data?.startExploring === true)
     setCanvasView(null)
     setModal('')
@@ -1411,6 +1458,14 @@ export default function App() {
     share: room.trigger,
   }
   const handleFocus = focus !== 'root' || manual
+  const showProjectionBar = !stage && (audienceConnected || displayQuote || blackout)
+  const liveCaption = captionsOn && !suspended
+  const besideProjection = liveCaption && showProjectionBar && !home && !restoring
+  const notice = toast && !isAudience && (
+    <div className={'toast' + (liveCaption ? ' toast-live' : '')} role="status">
+      {toast}
+    </div>
+  )
   return (
     <div
       {...styleTokens(visuals.theme)}
@@ -1506,6 +1561,7 @@ export default function App() {
               advance={studio.previewTopics}
               controller={narration}
               onPlaying={setNarrating}
+              onSeek={() => setReplayCut((n) => n + 1)}
               onDraft={studio.previewPartial}
               reading={sidebar}
               camera={canvasRef}
@@ -1573,8 +1629,9 @@ export default function App() {
               </span>
             </div>
           )}
-          {!stage && (audienceConnected || displayQuote || blackout) && (
+          {showProjectionBar && (
             <ProjectionBar
+              notice={besideProjection && notice}
               blackout={blackout}
               toggleBlackout={toggleBlackout}
               capturing={studio.state}
@@ -1623,8 +1680,10 @@ export default function App() {
                   <div className="infinite-space">
                     <InfiniteStage
                       voiceChannel={voice}
+                      captionSpace={isAudience ? publishedCanvas?.captionSpace : captionsOn}
+                      scenes={visuals.scenes !== false}
                       graph={canvasGraph}
-                      onAudio={rawGraph && !isAudience ? studio.playOriginal : undefined}
+                      onAudio={rawGraph && !isAudience && !excerpt ? studio.playOriginal : undefined}
                       playing={rawGraph && !isAudience ? studio.playingOriginal : undefined}
                       onSettled={!isAudience && rawGraph ? planned.onSettled : undefined}
                       view={isAudience ? publishedCanvas.view : canvasView}
@@ -1901,7 +1960,7 @@ export default function App() {
           {studio.illustration}
         </>
       )}
-      {modal === 'studio' && <StudioSetup close={() => setModal('')} enter={startCanvas} />}
+      {modal === 'studio' && <StudioSetup visuals={visuals} close={() => setModal('')} enter={startCanvas} />}
       {modal === 'remote' && handset.dialog(() => setModal(''))}
       {room.dialog}
       {!home && settings && <AiSettings {...settings} />}
@@ -1983,6 +2042,10 @@ export default function App() {
             studio.showRecord(index)
           }}
           desk={studio.desk}
+          openPresentation={activePresentation(studio.desk) ? () => {
+            closeModal()
+            studio.showPresentation()
+          } : null}
           setDesk={studio.setDesk}
           saveState={
             !live?.saving ? '本场暂存' : studio.saveError ? '保存失败' : studio.saved ? '已存本机' : '保存中'
@@ -2020,11 +2083,7 @@ export default function App() {
           group={group}
         />
       )}
-      {toast && !isAudience && (
-        <div className="toast" role="status">
-          {toast}
-        </div>
-      )}
+      {!besideProjection && notice}
     </div>
   )
 }

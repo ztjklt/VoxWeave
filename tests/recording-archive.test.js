@@ -16,6 +16,14 @@ test('Corrections use only explicitly assigned variants, scoped to one session',
   assert.equal(creditLine('作词曲很重要'), false)
   assert.equal(creditLine('你听过作词曲 李小明这段歌词吗'), false)
 })
+test('单独的推广词重复变体送复听，引用和正常订阅请求仍可讨论', () => {
+  assert.equal(creditLine('请订阅，订阅明镜与点点栏目。'), true)
+  assert.equal(creditLine('请订阅订阅评论请订阅订阅'), true)
+  assert.equal(creditLine('我们说的“请订阅订阅明镜与点点栏目”是什么意思？'), false)
+  assert.equal(creditLine('请订阅明镜与点点栏目'), false)
+  assert.equal(creditLine('优优独播剧场'), true)
+  assert.equal(creditLine('提到优优独播剧场。'), false)
+})
 test('A restored interrupted file keeps all row indices and the 12,000 character limit', () => {
   const records = Array.from({ length: 37 }, (_, i) => ({ text: '织'.repeat(401 + i) }))
   const ids = records.map((x, i) => i)

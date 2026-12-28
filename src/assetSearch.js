@@ -122,6 +122,12 @@ export function searchCandidates(
       continue
     const tags = asset.tags.map(printed).filter((t) => t.length >= 2)
     const hits = tags.filter((t) => visible.includes(t))
+    // A purchase category inside a billing or app search does not establish
+    // the pictured goods. A separate concrete object can still win its slot.
+    if (!manual && hits.length && hits.every(t => /^(?:餐饮|购物|出行|美食|外卖)$/u.test(t)) &&
+        fragments.filter(f => hits.some(t => f.normalized.includes(t)))
+          .every(f => /账单|交易|支付|金额|消费记录|平台|应用|app/iu.test(f.normalized)) &&
+        /账单|交易|支付|金额|消费记录|平台|应用|app/iu.test(visible)) continue
     if (vehicles.length) {
       const description = [asset.caption, ...tags].join(' ')
       const specific = hits.some(

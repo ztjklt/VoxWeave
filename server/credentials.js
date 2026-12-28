@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process'
 import { dashHost } from './funAsr.js'
-const service = 'Forma Canvas · API'
+export const keychainService = (trial) => (trial === true ? '织语试用版 · API' : 'Forma Canvas · API')
 // Only inspect existence. Never request password output or capture any attributes.
-export function savedProviders() {
+export function savedProviders(trial = false) {
   if (process.platform !== 'darwin') return []
+  const service = keychainService(trial)
   return Object.keys(names).filter(
     (p) =>
       spawnSync('/usr/bin/security', ['find-generic-password', '-s', service, '-a', p], {
@@ -25,8 +26,9 @@ const endpoints = {
 }
 
 // Use native bindings so a key is never put on a command line or in a file served by Vite.
-export async function macEntries() {
+export async function macEntries(trial = false) {
   if (process.platform !== 'darwin') return null
+  const service = keychainService(trial)
   try {
     const { AsyncEntry } = await import('@napi-rs/keyring')
     return Object.fromEntries(Object.keys(names).map((p) => [p, new AsyncEntry(service, p)]))

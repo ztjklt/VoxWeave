@@ -1,8 +1,10 @@
 import { systemFor } from './visualSystem.js'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { brushArrival } from './brushArt.js'
 import { portraits, localPrints } from './inkArt.js'
 import { nativeTheme } from './visualIdentity.js'
 import { printFor } from './themeArt.js'
+import './brushArt.css'
 
 export const imageTypes = 'image/png,image/jpeg,image/webp,image/avif,image/gif'
 export function readImage(blob, mb = 6) {
@@ -39,7 +41,7 @@ export async function stillFrame(src) {
   canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
   return canvas.toDataURL()
 }
-function Frozen({ src, alt }) {
+function Frozen({ src, alt, className }) {
   const [frame, set] = useState('')
   useEffect(() => {
     let active = true
@@ -50,14 +52,38 @@ function Frozen({ src, alt }) {
       active = false
     }
   }, [src])
-  return <img src={frame || undefined} alt={alt} draggable="false" />
+  return <img className={className} src={frame || undefined} alt={alt} draggable="false" />
 }
-export function Artwork({ src, alt, visuals }) {
-  if (visuals?.motion === false && isGif(src)) return <Frozen key={src} src={src} alt={alt} />
-  const image = printFor(src, visuals?.theme)
+function GifArtwork(props) {
+  const [quiet, setQuiet] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+  useLayoutEffect(() => {
+    const preference = matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setQuiet(preference.matches)
+    preference.addEventListener('change', update)
+    return () => preference.removeEventListener('change', update)
+  }, [])
+  if (quiet || props.visuals?.motion === false) {
+    return <Frozen key={props.src} className={props.fieldClass} src={props.src} alt={props.alt} />
+  }
+  return <Print {...props} />
+}
+export function Artwork(props) {
+  return isGif(props.src) ? <GifArtwork {...props} /> : <Print {...props} />
+}
+function Print({ src, alt, visuals, fieldClass }) {
+  const ref = useRef(null)
+  // InfiniteStage already selected the approved source for this theme.
+  const image = fieldClass ? src : printFor(src, visuals?.theme)
+  const motion = visuals?.motion !== false
+  useLayoutEffect(() => {
+    if (motion && !fieldClass) return brushArrival(ref.current)
+  }, [image, motion, fieldClass])
   return (
     <img
-      className={localPrints.has(image) ? 'ink-print' : undefined}
+      key={image}
+      ref={ref}
+      data-brush-print=""
+      className={fieldClass || (localPrints.has(image) ? 'ink-print' : undefined)}
       src={image}
       alt={alt}
       draggable="false"

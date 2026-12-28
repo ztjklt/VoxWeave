@@ -57,6 +57,7 @@ function Facts({ item }) {
   return (
     <small>
       {item.topics} 个话题 · {item.lines} 段发言{item.screens > 0 && ' · ' + item.screens + ' 屏回放'}
+      {item.prepared && ' · 备用文档'}
     </small>
   )
 }
@@ -275,7 +276,7 @@ export function Library({ close, enter, archive, showArchive }) {
                           {row.restoredFrom && '·副本'}
                         </strong>
                         <small>
-                          {when(row.updated)} · {row.topics} 个话题
+                          {when(row.updated)} · {row.topics} 个话题{row.prepared && ' · 备用文档'}
                         </small>
                       </span>
                     </button>

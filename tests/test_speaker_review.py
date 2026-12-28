@@ -44,3 +44,25 @@ class SpeakerReview(unittest.TestCase):
         self.model.embedding = Mock(return_value=self.second)
         self.assertEqual(self.model.match(self.audio), (2, None))
         self.assertEqual(self.model.match(self.audio), (2, None))
+
+    def test_unsaved_analysis_cannot_enroll_a_rejected_transcript(self):
+        self.model.embedding = Mock(return_value=self.second)
+        prepared = self.model.analyze(self.audio)
+        self.assertEqual(len(self.model.centers), 1)
+        self.assertIs(self.model.centers[0], self.first)
+        self.assertEqual(self.model.enroll(prepared, len(self.audio)), (2, None))
+        self.assertEqual(len(self.model.centers), 2)
+
+    def test_feature_extraction_never_adapts_previous_speaker(self):
+        shifted = np.array([.8, .6])
+        self.model.embedding = Mock(return_value=shifted)
+        prepared = self.model.analyze(self.audio)
+        self.assertIs(self.model.centers[0], self.first)
+        self.assertEqual(self.model.enroll(prepared, len(self.audio)), (1, None))
+        self.assertIsNot(self.model.centers[0], self.first)
+
+    def test_window_disagreement_is_held_for_review_in_both_paths(self):
+        self.model.embedding = Mock(side_effect=[self.second, self.first, self.second])
+        prepared = self.model.analyze(self.audio)
+        self.assertEqual(self.model.enroll(prepared, len(self.audio)), (None, 'change'))
+        self.assertEqual(len(self.model.centers), 1)

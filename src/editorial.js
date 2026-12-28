@@ -2,7 +2,7 @@ import { lakeAsset, rootAsset, coverFor } from './model.js'
 import { catalogue as artworks } from './inkArt.js'
 import { chartFor } from './live.js'
 import { tunedTopics } from './emphasis.js'
-import { topicStructure } from './topicFlow.js'
+import { policyYearView, topicStructure } from './topicFlow.js'
 import { reactionsFor, allowDecoration, gestureIsAction } from './visuals.js'
 import { searchCandidates } from './assetSearch.js'
 import { denied, planArtwork } from './artPlan.js'
@@ -136,6 +136,7 @@ function openingPrint(s, photos, localHits) {
 // Keep transcript matching on the speaker's device. Only metadata for already visible words travels.
 export function stageView(s, emphasize = true, rules, showReactions = true) {
   if (!s) return null
+  s = policyYearView(s)
   const citations = {}
   const reserved = Object.fromEntries(Object.entries(s.photos || {}).filter(([, p]) => !p?.automatic))
   for (const b of s.outline) {

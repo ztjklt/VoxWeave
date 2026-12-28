@@ -1,22 +1,22 @@
-export function menus(run) {
+export function menus(run, name = '织语') {
   const command = (label, key, id) => ({ label, accelerator: key, click: () => run(id) })
   const sep = { type: 'separator' }
   return [
     {
-      label: '织语',
+      label: name,
       submenu: [
-        { role: 'about', label: '关于织语' },
+        { role: 'about', label: '关于' + name },
         sep,
         command('模型设置…', 'Cmd+,', 'ai'),
         command('用量与费用…', 'Shift+Cmd+U', 'usage'),
         sep,
         { role: 'services', label: '服务' },
         sep,
-        { role: 'hide', label: '隐藏织语' },
+        { role: 'hide', label: '隐藏' + name },
         { role: 'hideOthers', label: '隐藏其他应用' },
         { role: 'unhide', label: '显示全部' },
         sep,
-        { role: 'quit', label: '退出织语' },
+        { role: 'quit', label: '退出' + name },
       ],
     },
     {

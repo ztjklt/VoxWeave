@@ -1,0 +1,91 @@
+/* The artwork slot is allocated by measurePanel. Motion never changes the
+   footprint, the text or any projection hit target. */
+.field-root .field-layer:not([data-bridge]) .field-panel-main .field-panorama {
+  position: relative;
+  display: block;
+  pointer-events: none;
+  flex: 0 0 132px;
+  height: 132px;
+}
+.field-root .field-layer:not([data-bridge]) .field-core > .field-piece > .field-panorama svg {
+  overflow: visible;
+}
+.field-root .field-panel-main .field-panorama svg {
+  overflow: hidden;
+}
+.field-root .field-spoken {
+  background: linear-gradient(177deg, transparent 12%, #edb95280 21% 68%, #edb95240 84%, transparent 92%) left
+    95% / 100% 0.28em no-repeat;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true'] .field-spoken {
+    animation: field-underline 560ms cubic-bezier(0.35, 0, 0.26, 1) backwards;
+  }
+  .field-root[data-motion='true']
+    .field-node:is([data-drawing='wait'], [data-drawing='queued'])
+    :is(.field-art, .field-print, .reaction, .field-comparison i, .field-series i) {
+    visibility: hidden;
+  }
+  /* A numerical claim is readable immediately. Only its supporting bar grows. */
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] :is(.field-comparison, .field-series) i {
+    transform-origin: left;
+    animation: ink-plot 0.97s cubic-bezier(0.33, 0.12, 0.2, 1) calc(85ms * var(--plot-order, 0)) backwards;
+  }
+  .field-root[data-motion='true']
+    .field-node:is([data-drawing='wait'], [data-drawing='queued'])
+    .field-percent {
+    background: var(--f-divider);
+  }
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-percent {
+    background: conic-gradient(var(--f-color) min(var(--arc), var(--field-sweep)), var(--f-divider) 0);
+    animation: field-ring 1.25s ease-out backwards;
+  }
+  .field-root[data-motion='true']
+    .field-node[data-drawing='play']
+    :is(svg.reaction, .field-print:not([data-motif])) {
+    animation: field-pigment 0.85s ease-in-out backwards;
+  }
+  .field-root[data-motion='true']
+    .field-node[data-drawing='play']
+    .field-print-symbol
+    :is(path, line, circle, rect, polygon, polyline) {
+    stroke-dasharray: 1;
+    animation: field-symbol 1.45s ease-in-out backwards;
+  }
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-print-symbol > :nth-child(even) {
+    animation-delay: 230ms;
+  }
+  .field-root[data-motion='true'] .field-node[data-list-part] .field-words {
+    animation: field-pigment 0.57s ease-out calc(var(--row-order, 0) * 115ms) backwards;
+  }
+}
+@property --field-sweep {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 100%;
+}
+@keyframes field-ring {
+  from {
+    --field-sweep: 0%;
+  }
+}
+@keyframes field-pigment {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes field-symbol {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes field-underline {
+  from {
+    background-size: 0% 0.28em;
+  }
+}

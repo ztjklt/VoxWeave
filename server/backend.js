@@ -1,4 +1,5 @@
 import { readFixture } from './archive.js'
+import { join } from 'node:path'
 import { WebSocketServer } from 'ws'
 import {
   fromTranscript,
@@ -48,17 +49,22 @@ const bodyLimits = new Map([
 // Share the same API, speech and projection handlers across Vite and the packaged app.
 export async function createBackend(
   httpServer,
-  { base = {}, test = false, lazy = false, cloud, authorize = () => true } = {},
+  { base = {}, test = false, lazy = false, cloud, authorize = () => true, trialDir } = {},
 ) {
   const allowed = cloud ? (req) => req.headers.origin === cloud.origin : local
-  const vault = keyStore(base, test ? null : await macEntries())
+  // Set by the signed desktop entry only. Never accept a file location or
+  // credential scope from a renderer or an incoming HTTP request.
+  const trial = !!trialDir
+  const recordings = trial ? join(trialDir, 'listening-v1') : undefined
+  const meterFile = trial ? join(trialDir, 'usage-v1.json') : undefined
+  const vault = keyStore(base, test ? null : await macEntries(trial))
   let loading
   function load() {
-    return (loading ??= vault.load(lazy && !test ? savedProviders() : null))
+    return (loading ??= vault.load(lazy && !test ? savedProviders(trial) : null))
   }
   if (!lazy) await load()
   const { env } = vault
-  env.meter = makeMeter(test ? null : undefined)
+  env.meter = makeMeter(test ? null : meterFile)
   const mixed = createGroup2(env)
   const grants = new Map(),
     research = createEnrichment()
@@ -120,7 +126,7 @@ export async function createBackend(
           (req.url === '/credentials' && (input.action !== 'test' || input.secret)))
       )
         return reply(403, { error: '云端密钥由 Railway 管理，本机功能请在桌面端使用' })
-      if (req.url === '/listening') return await readFixture(input, res, reply)
+      if (req.url === '/listening') return await readFixture(input, res, reply, recordings)
       if (req.url === '/research-access' || req.url === '/enrichment') {
         const { sessionId, grant, ...body } = input
         if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_:-]{1,100}$/.test(sessionId))
@@ -327,8 +333,10 @@ export async function createBackend(
     }
     if (url.pathname !== '/api/forma/listen') return
     const p = url.searchParams.get('provider')
-    const supported = localSupport()
-    const offline = supported.whisper && (p === 'whisper' || (p === 'whisper-speakers' && supported.speakers))
+    const requestReview = url.searchParams.get('review') === '1'
+    const supported = p === 'aliyun' && !requestReview ? null : localSupport()
+    const offline = supported?.whisper && (p === 'whisper' || (p === 'whisper-speakers' && supported.speakers))
+    const review = requestReview && !!supported?.whisper
     const ali = p === 'aliyun' && !!env.DASHSCOPE_WORKSPACE && !!env.DASHSCOPE_API_KEY
     if (!allowed(req) || !authorize(req) || !(enabled(env, p) || offline || ali)) return socket.destroy()
     wss.handleUpgrade(req, socket, head, (ws) => {
@@ -337,8 +345,8 @@ export async function createBackend(
         if (binary || raw.length > 2000) return ws.close()
         connectSpeech(ws, env, p, raw.toString().slice(0, 160), undefined, {
           preview: url.searchParams.get('live') === '1',
-          review: supported.whisper && url.searchParams.get('review') === '1',
-          clauses: url.searchParams.get('clauses') === '1',
+          review,
+          clauses: review && url.searchParams.get('clauses') === '1',
         })
       })
     })

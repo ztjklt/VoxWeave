@@ -1,0 +1,482 @@
+.wet-plate {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.wet-canopy-line {
+  opacity: 0;
+  fill: none;
+  stroke: #fff3af;
+  stroke-width: 5.5;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+}
+.story-scene[data-canopy] .wet-plate[data-trees='intact'] .wet-canopy-line {
+  opacity: .94;
+}
+.wet-contour,
+.wet-outline,
+.wet-stump,
+.wet-flying,
+.wet-clearing,
+.wet-brown,
+.wet-bare,
+.wet-fissures,
+.wet-mud-plug,
+.wet-tree-risk,
+.wet-root-risk,
+.wet-water-risk,
+.wet-tree-kept,
+.wet-sapling,
+.wet-plan-mark,
+.wet-kept-route,
+.wet-side-trace,
+.wet-glint {
+  opacity: 0;
+}
+.wet-survey {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+.wet-flag {
+  transform: scale(0.86, 0);
+}
+.wet-dashes {
+  opacity: 0;
+}
+.wet-plate[data-plan='plant'][data-trees='damaged'] .wet-survey {
+  stroke-dashoffset: 0;
+}
+.wet-plate[data-plan='plant'][data-trees='damaged'] .wet-dashes {
+  opacity: 1;
+}
+.wet-plate[data-plan='plant'][data-trees='damaged'] .wet-flag {
+  transform: scale(1);
+}
+.wet-bank-plan {
+  opacity: 1;
+}
+.wet-bank-plan .wet-survey {
+  stroke-dashoffset: 0;
+}
+.wet-bank-plan .wet-flag {
+  transform: scale(1);
+}
+.wet-grade {
+  clip-path: polygon(0 0, 0 0, 0 100%, 0 100%);
+}
+.wet-plate:is([data-site='damaged'], [data-site='repairing']) .wet-grade,
+.story-scene:is([data-accent='damaged'], [data-accent='trace'])[data-layers~='site'] .wet-grade {
+  clip-path: polygon(0 0, 100% 0, 75% 100%, 0 100%);
+}
+.wet-glint path {
+  stroke-dasharray: 0.23 1.16;
+  stroke-dashoffset: 0.24;
+}
+.wet-kept-route path {
+  stroke-dasharray: 1.01;
+  stroke-dashoffset: 1.02;
+}
+/* Keep the same solid route under the second observation. The dashed
+   glint remains reserved for a proposal to protect the waterway. */
+:is(.wet-plate:not([data-impact='trees']), [data-also-water] .wet-plate)[data-signal='survivor']
+  .wet-kept-route {
+  opacity: 0.94;
+}
+:is(.wet-plate:not([data-impact='trees']), [data-also-water] .wet-plate)[data-signal='survivor']
+  .wet-kept-route path {
+  stroke-dashoffset: 0;
+}
+.wet-channel {
+  stroke-dasharray: 1.06 1.08;
+  stroke-dashoffset: 1.065;
+}
+.wet-plate[data-site='damaged'] .wet-clearing {
+  opacity: 0.68;
+}
+.wet-plate[data-site='damaged'] .wet-bare {
+  opacity: 0.82;
+}
+.wet-plate[data-site='damaged'] .wet-brown {
+  opacity: 0.98;
+}
+.wet-plate[data-site='repairing'] .wet-brown {
+  opacity: 0.5;
+}
+.wet-plate[data-site='repairing'] .wet-clearing {
+  opacity: 0.32;
+}
+.wet-plate:is([data-water='damaged'], [data-water='repairing']) .wet-mud-plug {
+  opacity: 1;
+}
+.wet-plate[data-water='damaged'] .wet-channel {
+  stroke-dashoffset: 0;
+}
+.wet-plate[data-water='damaged'] .wet-fissures {
+  opacity: 1;
+  stroke-width: 3.5;
+}
+.wet-plate[data-water='repairing'] .wet-channel {
+  stroke-dashoffset: 0.56;
+}
+.wet-plate:is([data-site='damaged'], [data-water='damaged']) .wet-marsh {
+  opacity: 0.17;
+  transform: scale(1, 0.4);
+}
+.wet-plate[data-water='repairing'] .wet-marsh {
+  transform: scale(0.78, 0.68);
+  opacity: 0.84;
+}
+.wet-plate [data-cut='yes'] .wet-crown {
+  transform-origin: 0 -10px;
+}
+.wet-plate[data-trees='damaged'] [data-cut='yes'] .wet-crown {
+  transform: rotate(var(--leans)) scale(0.78, 0.94);
+  opacity: 0;
+}
+.wet-plate[data-trees='damaged'] [data-cut='yes'] .wet-shade {
+  transform: scale(0.35);
+  opacity: 0.45;
+}
+.wet-plate[data-trees='damaged'] [data-cut='yes'] .wet-stump {
+  opacity: 1;
+}
+.wet-plate[data-trees='damaged'] [data-cut='yes'] .wet-aerial-root {
+  transform: scale(0.77, 0.56);
+  opacity: 0.9;
+}
+.wet-plate[data-trees='repairing'] [data-cut='yes'] .wet-crown {
+  transform: scale(0.34, 0.47);
+  opacity: 0;
+}
+.wet-sapling {
+  transform: scale(0.25);
+}
+.wet-plate[data-trees='repairing'] .wet-sapling {
+  opacity: 1;
+  transform: scale(1);
+}
+.wet-plate[data-trees='repairing'] [data-cut='yes'] .wet-aerial-root,
+.wet-plate[data-trees='repairing'] [data-cut='yes'] .wet-shade {
+  transform: scale(0.55);
+}
+.wet-plate[data-plan='plant'][data-trees='damaged'] [data-cut='yes'] .wet-plan-mark {
+  opacity: 0.94;
+}
+.wet-plate[data-disturbed='true'] .wet-wader,
+.wet-plate[data-water='repairing'] .wet-inlet-wader {
+  opacity: 0;
+  transform: translate(7px, -16px);
+}
+.wet-plate[data-signal='risk'][data-impact='site'] .wet-contour {
+  stroke: #a85a24;
+  opacity: 1;
+  stroke-dasharray: 0.012 0.008;
+  stroke-width: 6;
+}
+.wet-tree-risk,
+.wet-root-risk {
+  fill: none;
+  stroke: #ffd17c;
+  stroke-width: 5.5;
+  stroke-linecap: round;
+  stroke-dasharray: 10 8;
+}
+.wet-plate[data-signal='risk']:is([data-impact='water'], [data-impact='both']) .wet-water-risk,
+.wet-plate[data-signal='risk']:is([data-impact='trees'], [data-impact='both']):is(
+    [data-trees='damaged'],
+    [data-trees='repairing']
+  )
+  .wet-root-risk,
+.wet-plate[data-signal='risk']:is([data-impact='trees'], [data-impact='both']) .wet-tree-risk,
+.wet-plate:is([data-signal='survivor'], [data-plan='keep']):is(
+    [data-impact='trees'],
+    [data-impact='both'],
+    [data-impact='site']
+  )
+  .wet-tree-kept {
+  opacity: 1;
+}
+.wet-tree-kept {
+  fill: none;
+  stroke: #e8ffc3;
+  stroke-width: 5.5;
+  stroke-linecap: round;
+}
+.wet-plate:is([data-signal='survivor'], [data-plan='keep']):not([data-impact='trees']) .wet-glint {
+  opacity: 0.86;
+}
+.wet-plate:is([data-signal='survivor'], [data-plan='keep']) .wet-glint path {
+  stroke-dashoffset: -0.49;
+}
+.wet-plate[data-plan='keep'] .wet-glint path {
+  stroke-dasharray: 0.048 0.023;
+  stroke-width: 6;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wet-plate[data-motion='true'][data-enter='true'] .wet-reveal {
+    animation: wet-brush-mask 1610ms;
+  }
+  .wet-plate[data-motion='true'][data-enter='true'] .wet-strokes {
+    stroke-dasharray: 1.03;
+    animation: wet-unveil 1370ms 240ms cubic-bezier(0.38, 0.19, 0.29, 1) backwards;
+  }
+  .wet-plate[data-motion='true'][data-enter='true'] .wet-finish {
+    animation: wet-pigment 240ms 1260ms backwards;
+  }
+  .wet-plate[data-motion='true'] .wet-outline {
+    stroke-dasharray: 1;
+    animation: wet-outline 1490ms ease-out;
+  }
+  .wet-plate[data-motion='true'] .wet-crown,
+  .wet-plate[data-motion='true'] .wet-sapling,
+  .wet-plate[data-motion='true'] .wet-shade,
+  .wet-plate[data-motion='true'] .wet-aerial-root,
+  .wet-plate[data-motion='true'] .wet-marsh {
+    transition:
+      transform 1.43s cubic-bezier(0.34, 0.01, 0.27, 1.06) var(--fall, 170ms),
+      opacity 0.69s var(--fall, 90ms);
+  }
+  .wet-plate[data-trees='damaged'][data-motion='true'] .wet-crown {
+    transition:
+      transform 0.78s cubic-bezier(0.48, 0.01, 0.69, 0.88) var(--fall),
+      opacity 0.34s calc(var(--fall) + 0.55s);
+  }
+  .wet-plate[data-motion='true'] .wet-stump {
+    transition: opacity 0.36s var(--fall);
+  }
+  .wet-plate[data-motion='true'] .wet-brown,
+  .wet-plate[data-motion='true'] .wet-bare,
+  .wet-plate[data-motion='true'] .wet-mud-plug {
+    transition: opacity 1.18s ease;
+  }
+  .wet-plate[data-motion='true'] .wet-clearing,
+  .wet-plate[data-motion='true'] .wet-fissures {
+    transition: opacity 0.68s;
+  }
+  .wet-plate[data-motion='true'][data-site='damaged'] .wet-clearing,
+  .wet-plate[data-motion='true'][data-water='damaged'] .wet-fissures {
+    transition-delay: 0.93s;
+  }
+  .wet-plate[data-motion='true'] .wet-channel {
+    transition: stroke-dashoffset 1.62s cubic-bezier(0.44, 0.02, 0.37, 0.98) var(--silting);
+  }
+  .wet-plate[data-motion='true'][data-water='damaged'] .wet-channel {
+    transition-duration: 1.22s;
+    transition-delay: calc(140ms + var(--silting) * 0.81);
+  }
+  .wet-plate[data-motion='true'][data-filling] .wet-side-trace {
+    animation: wet-course 890ms ease-in-out;
+  }
+  .wet-plate[data-motion='true'][data-filling] .wet-side-trace path {
+    stroke-dasharray: 1;
+    animation: wet-unveil 580ms ease-out backwards;
+  }
+  .wet-plate[data-motion='true'][data-water='damaged'][data-departing] .wet-old-bed {
+    animation: wet-bed 1.32s 0.94s ease-out backwards;
+  }
+  .wet-plate[data-motion='true'] .wet-wader {
+    transition:
+      opacity 0.35s 1.36s,
+      transform 0.78s 1.16s;
+  }
+  .wet-plate[data-motion='true'][data-disturbed='true'] .wet-wader {
+    transition:
+      opacity 0.24s 90ms,
+      transform 0.34s ease-out;
+  }
+  .wet-plate[data-motion='true'][data-departing='true'] .wet-flying {
+    animation: wet-flight 2.15s calc(var(--lift) + 95ms) linear;
+  }
+  .wet-plate[data-motion='true'] .wet-plan-mark {
+    transition: opacity 0.32s;
+  }
+  .wet-plate[data-motion='true'] .wet-grade {
+    transition: clip-path 1.21s cubic-bezier(0.36, 0.05, 0.42, 1);
+  }
+  .wet-plate[data-motion='true'] .wet-survey {
+    transition: stroke-dashoffset 0.68s ease-out var(--fall);
+  }
+  .wet-plate[data-motion='true'] .wet-canopy-line {
+    stroke-dashoffset: 1;
+    transition: opacity .26s ease-out, stroke-dashoffset 0s .26s;
+  }
+  .story-scene[data-canopy] .wet-plate[data-motion='true'][data-trees='intact'] .wet-canopy-line {
+    stroke-dashoffset: 0;
+    transition: opacity .26s ease-out, stroke-dashoffset .62s calc(var(--fall) * .82) ease-in-out;
+  }
+  .wet-plate[data-motion='true'] .wet-dashes {
+    transition: opacity 0.34s calc(var(--fall) + 0.3s);
+  }
+  .wet-plate[data-motion='true'] .wet-flag {
+    transition: transform 0.49s ease-out calc(var(--fall) + 0.38s);
+  }
+  /* Only the outgoing cue performs the action. The map below it may
+     still be transitioning from an earlier, partly published list. Match
+     the two plates for the crossfade, then resume normal transitions. */
+  .field-camera-window:has(> .story-cue[data-cue='wetland'][data-complete])
+    > .story-scene[data-node] .wet-plate * {
+    transition: none;
+  }
+  .wet-plate[data-motion='true'] .wet-bank-plan .wet-survey {
+    animation: wet-unveil 820ms ease-in-out backwards;
+  }
+  .wet-plate[data-motion='true'] .wet-bank-plan .wet-flag {
+    animation: wet-bank-flag 360ms ease-out var(--raise) backwards;
+  }
+  .wet-plate[data-motion='true'] :is(.wet-tree-kept, .wet-glint, .wet-side-trace, .wet-kept-route) {
+    transition: opacity 0.48s;
+  }
+  .wet-plate[data-motion='true'] .wet-kept-route path {
+    transition: stroke-dashoffset 1.04s ease-in-out;
+  }
+  .wet-plate[data-motion='true'][data-signal='survivor'] .wet-kept-route path {
+    animation: wet-unveil 1.04s ease-in-out backwards;
+  }
+  .story-scene[data-handoff] .wet-plate[data-motion='true'] .wet-kept-route path {
+    animation: none;
+  }
+  .wet-plate[data-motion='true'][data-plan='keep'][data-impact='trees'] .wet-tree-kept {
+    stroke-dasharray: 1;
+    animation: wet-unveil 0.94s ease-out backwards;
+  }
+  .wet-plate[data-motion='true'][data-plan='keep'][data-impact='water'] .wet-glint path {
+    animation: wet-light 2s ease-out;
+  }
+  .wet-plate[data-motion='true'][data-signal='survivor'] .wet-glint path {
+    animation: wet-light 2.06s ease-out;
+  }
+  .wet-plate[data-motion='true'][data-signal='risk'][data-impact='site'] .wet-contour,
+  .wet-plate[data-motion='true'][data-signal='risk']:is([data-impact='trees'], [data-impact='both'])
+    .wet-tree-risk,
+  .wet-plate[data-motion='true'][data-signal='risk']:is([data-impact='water'], [data-impact='both'])
+    .wet-water-risk {
+    animation: wet-alert 1.8s ease-out;
+  }
+}
+.field-root[data-motion='false'] .wet-plate *,
+.wet-plate[data-motion='false'] * {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wet-plate * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@keyframes wet-pigment {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes wet-bank-flag {
+  from {
+    transform: scale(0.86, 0);
+  }
+}
+@keyframes wet-bed {
+  from,
+  to {
+    opacity: 0;
+  }
+  26%,
+  61% {
+    opacity: 0.78;
+  }
+}
+@keyframes wet-brush-mask {
+  from,
+  to {
+    mask-image: var(--wet-unveil-mask);
+  }
+}
+@keyframes wet-course {
+  0%, 100% { opacity: 0 }
+  20%, 53% { opacity: 0.96 }
+}
+@keyframes wet-unveil {
+  from {
+    stroke-dashoffset: 1.03;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes wet-outline {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0.9;
+  }
+  70% {
+    stroke-dashoffset: 0;
+    opacity: 0.83;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes wet-flight {
+  0% {
+    opacity: 0;
+    transform: translate(0px, -15px) scale(0.28);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-22px, -41px) scale(0.69);
+  }
+  23% {
+    transform: translate(-49px, -74px) scale(0.86);
+  }
+  39% {
+    transform: translate(-94px, -121px) scale(1);
+  }
+  49% {
+    transform: translate(-125px, -147px) scale(0.91);
+  }
+  68% {
+    transform: translate(-166px, -179px) scale(0.68, 0.68);
+    opacity: 0.95;
+  }
+  85% {
+    transform: translate(-202px, -205px) scale(0.52, 0.58);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-248px, -230px) scale(0.42);
+  }
+}
+@keyframes wet-light {
+  0% {
+    stroke-dashoffset: 0.24;
+  }
+  100% {
+    stroke-dashoffset: -0.49;
+  }
+}
+@keyframes wet-alert {
+  0% {
+    stroke-dashoffset: 0.22;
+    opacity: 0;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wet-plate[data-motion='true'][data-departing='true'] .wet-flight-wing {
+    animation: wet-beat 595ms var(--lift) ease-in-out 4;
+  }
+}
+@keyframes wet-beat {
+  0%,
+  100% {
+    d: path('M-3 4Q-6 -11 4 -21L31 -33Q19 -22 14 -5L14 7Z');
+  }
+  46% {
+    d: path('M-3 4Q-6 11 -9 16L-1 33Q5 15 14 11L14 7Z');
+  }
+}

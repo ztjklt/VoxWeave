@@ -1,6 +1,34 @@
+/* A message from the writer belongs with the presenter's controls.
+   It must neither cover a spoken line nor resize the camera viewport. */
+.app .toast.toast-live {
+  top: 8px;
+  bottom: auto;
+  padding: 7px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.app .iv-bar:has(> .toast-live) {
+  position: relative;
+}
+.app .iv-bar > .toast-live {
+  position: absolute;
+  top: calc(100% + 6px);
+}
+@media (min-width: 960px) {
+  .app .iv-bar > .toast-live {
+    left: auto;
+    right: 12px;
+    top: 5px;
+    transform: none;
+    max-width: calc(50% - 165px);
+  }
+}
 .voice-caption {
   --voice-rise: 0;
-  --voice-accent: #007765;
+  --voice-accent: #006b59;
+  --voice-seal: #ae3823;
+  --voice-amber: #efa92d;
   --voice-halo: var(--f-paper);
   position: absolute;
   z-index: 3;
@@ -13,16 +41,21 @@
     500 20px/1.5 'PingFang SC',
     'Microsoft YaHei',
     sans-serif;
-  transition: opacity 0.3s;
+  transition: opacity 0.24s;
 }
 .field-dark .voice-caption {
   --voice-accent: #8de5cb;
+  --voice-seal: #ff997e;
+  --voice-amber: #ffc15f;
+}
+.voice-caption[data-lower] .voice-phrase {
+  margin-top: 1.5em;
 }
 .voice-phrase {
   position: relative;
   padding: 0.28em 0.48em;
   display: flex;
-  gap: 0.52em;
+  gap: 0.42em;
   align-items: flex-start;
   isolation: isolate;
 }
@@ -37,6 +70,31 @@
   opacity: 0.98;
   border: 1px solid color-mix(in srgb, var(--f-ink) 11%, transparent);
 }
+.voice-caption[data-side] .voice-phrase::before {
+  background: linear-gradient(104deg, color-mix(in srgb, var(--voice-accent) 7%, var(--voice-halo)), var(--voice-halo) 88%);
+  border-radius: 0.36em 0.72em 0.72em 0.36em;
+  box-shadow: 0 0.17em 0.74em color-mix(in srgb, var(--f-ink) 7%, transparent);
+}
+.voice-caption[data-side] .voice-phrase {
+  font-weight: 550;
+}
+/* Keep the same line measure and baseline as speech overtakes the map. */
+.voice-caption[data-leading] .voice-phrase::before {
+  background: color-mix(in srgb, var(--voice-accent) 7%, var(--voice-halo));
+  border-radius: 0.32em 0.7em 0.7em 0.32em;
+  box-shadow:
+    inset 0.14em 0 0 var(--voice-accent),
+    0 0.14em 0.7em color-mix(in srgb, var(--f-ink) 9%, transparent);
+}
+.voice-caption[data-side='above'] {
+  align-content: end;
+}
+.voice-caption[data-side='left'] {
+  justify-content: end;
+}
+.voice-caption[data-opening] {
+  justify-content: center;
+}
 .voice-lines,
 .voice-line,
 .voice-previous {
@@ -46,45 +104,91 @@
 .voice-previous {
   opacity: 0.86;
 }
+.voice-line {
+  /* Hide the lower edge of incoming type without clipping ascenders. */
+  clip-path: inset(-0.07em -0.18em -0.07em);
+}
 .voice-line > span {
   display: inline-block;
-  animation: voice-in 0.22s ease-out backwards;
-  transform-origin: center 80%;
+  position: relative;
+  transform-origin: center 78%;
   transition:
-    transform 0.115s ease-out,
-    color 0.18s;
+    transform 110ms ease-out,
+    color 170ms,
+    -webkit-text-stroke-width 140ms;
 }
 .voice-line [data-accent] {
   color: var(--voice-accent);
-  font-weight: 650;
-  background: linear-gradient(
-    transparent 77%,
-    color-mix(in srgb, var(--voice-accent) 13%, transparent) 77% 91%,
-    transparent 91%
-  );
+  /* Ink the existing contours so Latin amounts don't change advances. */
+  -webkit-text-stroke-width: 0.022em;
+  --ink: var(--voice-amber);
+}
+.voice-line :is([data-accent='amount'], [data-accent='revision']) {
+  color: var(--voice-seal);
+  -webkit-text-stroke-width: 0.033em;
+}
+.voice-line [data-accent='revision'] {
+  --ink: var(--voice-seal);
+}
+.voice-line [data-accent]::after {
+  content: '';
+  position: absolute;
+  height: 0.19em;
+  bottom: 0.11em;
+  left: -0.03em;
+  right: -0.03em;
+  background: linear-gradient(to bottom, var(--ink) 0 61%, transparent 61% 73%, var(--ink) 73% 92%);
+  opacity: 0.62;
+  transform-origin: left center;
+}
+.voice-line [data-edge-ink='first']::after {
+  clip-path: polygon(0% 44%, 54% 6%, 100% 0%, 100% 100%, 10% 100%);
+}
+.voice-line [data-edge-ink='last']::after {
+  clip-path: polygon(0 0, 100% 20%, 80% 48%, 98% 63%, 41% 94%, 0 100%);
+}
+.voice-line [data-edge-ink='single']::after {
+  clip-path: polygon(0% 49%, 35% 3%, 100% 20%, 82% 41%, 97% 57%, 52% 98%, 7% 94%);
 }
 .voice-signal {
   display: inline-flex;
   align-items: center;
-  gap: 0.1em;
+  gap: 0.064em;
   height: 1.5em;
   color: var(--voice-accent);
+  flex: none;
 }
 .voice-signal i {
-  width: 0.103em;
-  height: 0.4em;
+  width: 0.105em;
+  height: 0.28em;
   border-radius: 1em;
   background: currentColor;
-  transition: height 0.3s;
+  transition: transform 115ms ease-out, height 180ms, background-color 160ms;
+  --gain: 1.1;
 }
 .voice-signal i:nth-child(2) {
-  height: 0.78em;
+  height: 0.42em;
+  --gain: 1.38;
+  transition-duration: 78ms;
+}
+.voice-signal i:nth-child(3) {
+  height: 0.55em;
+  background: var(--voice-seal);
+  --gain: 1.26;
+  transition-duration: 61ms;
+}
+.voice-signal i:nth-child(4) {
+  height: 0.38em;
+  --gain: 1.56;
+  transition-duration: 136ms;
 }
 .voice-signal i:last-child {
-  height: 0.56em;
+  height: 0.2em;
+  transition-duration: 172ms;
 }
 .voice-caption[data-final='true'] .voice-signal i {
   height: 0.14em;
+  background: currentColor;
 }
 .voice-caption[data-fading] {
   opacity: 0;
@@ -93,19 +197,66 @@
 .field-root.weaving-box .voice-caption {
   visibility: hidden;
 }
-@keyframes voice-in {
-  from {
-    opacity: 0.38;
-    translate: 0 0.09em;
-  }
-  to {
-    opacity: 1;
-    translate: 0 0;
-  }
+/* Entrance uses individual transform properties. Mic energy stays on
+   transform, independent of the burst clock and the fixed line box. */
+@keyframes voice-reveal {
+  from { opacity: 0.2; translate: 0 0.7em; scale: 0.95 0.86 }
+  55% { opacity: 1; translate: 0 -0.09em; scale: 1 1.06 }
+  80% { translate: 0 0.02em; scale: 1 0.99 }
+  to { opacity: 1; translate: 0 0; scale: 1 }
+}
+@keyframes voice-press {
+  from { opacity: 0.28; translate: 0 0.45em; scale: 0.82 0.78 }
+  48% { opacity: 1; translate: 0 -0.07em; scale: 1.07 1.19 }
+  75% { translate: 0 0.03em; scale: 0.99 0.95 }
+  to { opacity: 1; translate: 0 0; scale: 1 }
+}
+@keyframes voice-amount {
+  from { opacity: 0.4; translate: 0 -0.19em; scale: 1.06 1.38 }
+  52% { opacity: 1; translate: 0 0.04em; scale: 0.98 0.9 }
+  74% { translate: 0 -0.035em; scale: 1 1.08 }
+  to { opacity: 1; translate: 0 0; scale: 1 }
+}
+@keyframes voice-correct {
+  from { color: var(--voice-seal); scale: 1.02 1.12 }
+  to { scale: 1 }
+}
+@keyframes voice-brush {
+  from { transform: scaleX(0); opacity: 0.1 }
+  75% { transform: scaleX(1.04); opacity: 0.85 }
+  to { transform: scaleX(1); opacity: 0.62 }
 }
 @media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true'] .voice-line > [data-fresh] {
+    animation: var(--voice-entry, voice-reveal) calc(var(--voice-time, 285ms) * var(--speech-pace, 1)) cubic-bezier(.22,.65,.33,1) var(--voice-delay, 0ms) backwards;
+  }
+  .voice-line [data-arrival='word'] {
+    --voice-entry: voice-press;
+    --voice-time: 355ms;
+  }
+  .voice-line [data-arrival='amount'] {
+    --voice-entry: voice-amount;
+    --voice-time: 380ms;
+  }
+  .voice-line :is([data-arrival='correct'], [data-arrival='revision']) {
+    --voice-entry: voice-correct;
+    --voice-time: 215ms;
+  }
+  .field-root[data-motion='true'] .voice-line [data-accent][data-fresh]::after {
+    animation: voice-brush 235ms ease-out calc(var(--voice-delay, 0ms) + 85ms) backwards;
+  }
   .field-root[data-motion='true'] .voice-line [data-recent] {
-    transform: scale(calc(1 + var(--voice-rise)));
+    transform:
+      translateY(calc(var(--voice-rise) * -0.085em))
+      scale(calc(1 + var(--voice-rise) * 0.033), calc(1 + var(--voice-rise) * 0.105));
+    -webkit-text-stroke-width: calc(0.014em + var(--voice-rise) * 0.025em);
+  }
+  .field-root[data-motion='true'] .voice-line [data-recent][data-accent] {
+    -webkit-text-stroke-width: calc(0.022em + var(--voice-rise) * 0.022em + var(--speech-stress, 0) * 0.024em);
+    text-shadow: 0 0 calc(var(--speech-stress, 0) * .48em) color-mix(in srgb, currentColor 42%, transparent);
+  }
+  .field-root[data-motion='true'] .voice-signal i {
+    transform: scaleY(calc(1 + var(--voice-rise) * var(--gain)));
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -189,4 +340,17 @@
 }
 .voice-caption[data-lines='1'] .voice-phrase {
   padding-block: 0.1em;
+}
+
+.voice-caption .voice-expression {
+  width: 2.75em;
+  height: 2.75em;
+  align-self: center;
+  margin-block: -0.625em;
+  flex: none;
+}
+.field-root[data-narration] .voice-caption .voice-line > [data-feeling] {
+  color: var(--voice-seal);
+  font-weight: 650;
+  background: linear-gradient(177deg, transparent 70%, #dd956e42 72% 87%, transparent 89%);
 }

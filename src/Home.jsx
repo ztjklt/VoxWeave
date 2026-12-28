@@ -19,7 +19,7 @@ import {
   Layers,
   Workflow,
 } from 'lucide-react'
-import { api, routes, isCloud, serviceName, usable, serverAvailable, isDesktop } from './ai'
+import { api, routes, localReview, isCloud, serviceName, usable, serverAvailable, isDesktop } from './ai'
 import { fieldWriter, group2, liveOptions } from './modelGroup.js'
 import { AiSettings, SessionModels, ModelReviews } from './AiPanel'
 import { Library } from './CanvasLibrary.jsx'
@@ -29,6 +29,14 @@ import { visualExample, pierExample } from './editorial'
 import { RidgeSignature } from './RidgeSignature.jsx'
 import { emphasisExample } from './FrequencyDemo'
 import { Scenarios } from './Scenarios'
+import { wetlandDuration } from './wetlandTiming.js'
+import { lectureExamples } from './lectureExamples.js'
+import { useArtChoice } from './ArtModes.jsx'
+
+const wetlandLength = Math.round(wetlandDuration / 1000)
+const wetlandTime = [Math.floor(wetlandLength / 60), wetlandLength % 60]
+  .map((n) => String(n).padStart(2, '0'))
+  .join(':')
 
 const modes = [
   ['voice', '现场收音', AudioLines],
@@ -86,7 +94,7 @@ export function Home({
   useEffect(() => {
     if (!serverAvailable || modal === 'ai') return
     let valid = true
-    // Keep offline recording available while the app discovers installed services.
+    // File import can start while the microphone defaults are still being resolved.
     if (isDesktop)
       api('local')
         .then((next) => {
@@ -120,8 +128,13 @@ export function Home({
     window.addEventListener('keydown', handle)
     return () => window.removeEventListener('keydown', handle)
   }, [])
-  const { speech, writer } = routesFor(status || {}, mode, preferred)
-  const explore = exploreChoice ?? (mode === 'voice' && writer === group2)
+  const art = useArtChoice(status, visuals)
+  const explore = art.prepared || (exploreChoice ?? (mode === 'voice'))
+  const { speech, writer } = routesFor(
+    status || {},
+    mode,
+    mode !== 'voice' && art.prepared && !preferred.writer ? { ...preferred, writer: 'excerpt' } : preferred,
+  )
   const isText = mode === 'text',
     importing = mode === 'file'
   const speechList = options.speech.filter(
@@ -170,11 +183,16 @@ export function Home({
         writer,
         outline: [],
         records: [],
-        review: !!status?.whisper && speech !== 'local',
+        review: localReview(status, speech),
+        ...art.options,
+        ...(explore && {motionSession:true}),
       }
       if (isText) Object.assign(data, await textCanvas({ title: titleValue, text, writer, sceneMode }))
       else if (importing) data.audioFile = file
-      else data.recordNow = true
+      else {
+        data.recordNow = true
+        data.startWithCaptions = explore
+      }
       enter(data)
     } catch (e) {
       fail(e.message || '暂时无法整理，原文已保留')
@@ -217,7 +235,7 @@ export function Home({
           changed={!!Object.keys(preferred).length || !structure || !relations}
         >
           {mode === 'voice' && explore && fieldWriter(writer) && (
-            <ModelReviews {...{ writer, structure, relations, setStructure, setRelations }} />
+            <ModelReviews direction={['auto', 'talk'].includes(sceneMode)} {...{ writer, structure, relations, setStructure, setRelations }} />
           )}
         </SessionModels>
       }
@@ -278,7 +296,38 @@ export function Home({
             </button>
             {menu === 'examples' && (
               <div className="popover loom-examples">
-                <button onClick={voiceDemo}>
+                <button onClick={() => voiceDemo('album')}>
+                  <CirclePlay />
+                  画中有声
+                  <small>春天的来信 · 动态图文试讲</small>
+                </button>
+                <button onClick={() => voiceDemo('press')}>
+                  <Layers />
+                  随声动画
+                  <small>手绘表情与山水 · 语音试讲</small>
+                </button>
+                {[...lectureExamples.values()].map(({ kind, label, name }) => (
+                  <button key={kind} onClick={() => voiceDemo(kind)}>
+                    <AudioLines />
+                    {label}
+                    <small>{name}</small>
+                  </button>
+                ))}
+                <button className="wetland-story-entry" onClick={() => voiceDemo('wetland')}>
+                  <svg aria-hidden="true" viewBox="0 0 28 28" fill="none">
+                    <path
+                      d="M13 19C13 11 10 7 6 5c1 4 4 6 7 7M14 16C15 10 18 7 23 6c-1 4-4 6-8 7"
+                      fill="#73a27d"
+                    />
+                    <g stroke="currentColor" strokeLinecap="round" strokeWidth="1.5">
+                      <path d="M12 19Q14 15 9 9m5 9q0-4 6-9m-6 5V5" />
+                      <path d="M3 19q5 2 11 0t11 0M7 23q4 1 8 0t6 0" />
+                    </g>
+                    <circle fill="#bf6036" cx="20.5" cy="4" r="2.2" />
+                  </svg>
+                  湿地的变化<small>虚构故事 · {wetlandTime}</small>
+                </button>
+                <button onClick={() => voiceDemo('book')}>
                   <InfinityIcon />
                   春日书展<small>无限画布 · 00:50</small>
                 </button>
@@ -388,7 +437,7 @@ export function Home({
                         aria-label="画布主题"
                       />
                       <span className="loom-tip">
-                        {explore ? '实时转写并生成无限画布，分享和外查需另行开启' : sceneHints[sceneMode]}
+                        {explore ? '随声动画 · 开始后显示实时字幕，可在画布中关闭' : sceneHints[sceneMode]}
                       </span>
                     </>
                   )}
@@ -434,6 +483,7 @@ export function Home({
                     </div>
                   )}
                 </div>
+                {art.buttons}
                 <div className="loom-submit">
                   <div className="loom-routes">
                     <button
@@ -452,7 +502,8 @@ export function Home({
                       type="button"
                       className="loom-infinite"
                       aria-label="无限画布"
-                      title="创建后直接打开无限画布"
+                      title={art.prepared ? '备用文档在无限画布中展示' : '创建后直接打开无限画布'}
+                      disabled={art.prepared}
                       aria-pressed={explore}
                       onClick={() => setExplore(!explore)}
                     >
@@ -497,7 +548,9 @@ export function Home({
                 <strong>{error}</strong>
               ) : offline ? (
                 '本机服务暂时不可用，可先粘贴文字做本地摘录'
-              ) : status && !status.waiting && !isText && !speech ? (
+              ) : status?.waiting && mode === 'voice' ? (
+                '正在确认语音转写和实时导图模型…'
+              ) : status && !isText && !speech ? (
                 <strong>
                   {importing
                     ? '导入录音需要本机 Whisper 听写环境'
@@ -544,6 +597,7 @@ export function Home({
   return (
     <>
       {drawer !== 'library-archive' && home}
+      {art.dialog}
       {models}
       {drawer && (
         <Library

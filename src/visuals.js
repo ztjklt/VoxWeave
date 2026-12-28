@@ -16,6 +16,7 @@ export function visualSettings() {
     theme: styles.some((s) => s.id === theme) || systemFor(theme) ? theme : defaultTheme,
     emphasis: stored?.emphasis !== false,
     reactions: stored?.reactions !== false,
+    scenes: stored?.scenes !== false,
     motion: stored?.motion ?? !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   }
 }

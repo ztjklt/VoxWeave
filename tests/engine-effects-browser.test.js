@@ -98,7 +98,7 @@ test(
     const browser = await chromium.launch({ executablePath })
     t.after(() => browser.close())
     const ctx = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1280, height: 820 } })
-    await ctx.clock.install()
+    await ctx.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
     const requests = [],
       errors = []
     const active = ['success', 'theme', 'withdraw', 'failed', 'timeout', 'late']
@@ -162,12 +162,19 @@ test(
     for (const id of ['failed', 'timeout'])
       await pages[id].locator('output[data-enabled="0"][data-art="false"]').waitFor()
     for (const id of ['manual', 'audience']) await pages[id].locator('output[data-jobs="0"]').waitFor()
+    // The manual re-entry must last less than the 1.8 s settle delay.
+    // Freeze wall time across Playwright calls so waiting for the click
+    // on a busy machine doesn't start an extra automatic image request.
+    await ctx.clock.pauseAt(new Date('2026-01-01T00:10:00Z'))
     await act('manual', '恢复跟随')
+    await ctx.clock.runFor(100)
     await pages.manual.locator('output[data-ready="true"]').waitFor()
     await ctx.clock.fastForward(1200)
     assert.equal(requests.length, active.length)
     await act('manual', '手动查看')
+    await pages.manual.locator('output[data-ready="false"]').waitFor()
     await ctx.clock.fastForward(2000)
+    await pages.manual.locator('output[data-jobs="0"]').waitFor()
     assert.equal(requests.length, active.length)
     assert.deepEqual(errors, [])
   },

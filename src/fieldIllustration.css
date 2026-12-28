@@ -1,4 +1,9 @@
 /* Same 132 world pixels already reserved for media by measurePanel. */
+.field-root .field-money {
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--f-ink) 70%, #b24f23);
+  background: linear-gradient(transparent 69%, #efac495c 69% 92%, transparent 92%);
+}
 .field-root .field-layer:not([data-bridge]) .field-panel-main .field-miniature {
   position: relative;
   display: block;
@@ -26,55 +31,160 @@
   background-image: linear-gradient(to top, #de5a3026 22%, transparent 22%);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .field-root[data-motion='true'] .is-near .field-calendar-sheet {
+  /* Only the fresh, locally visible asset draws. Plain markup, the reduced
+     motion view and an exported copy always contain the complete picture. */
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] :is(.field-miniature, .field-panorama) {
+    animation: none;
+    --pen-ink: #234e47;
+  }
+  .field-root.field-dark[data-motion='true']
+    .field-node[data-drawing='play']
+    :is(.field-miniature, .field-panorama) {
+    --pen-ink: #ffedc9;
+  }
+  .field-root[data-motion='true']
+    .field-node[data-drawing='play']
+    :is(.field-miniature, .field-panorama)
+    .field-contour {
+    stroke: var(--pen-ink);
+    stroke-width: 2.2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    stroke-dasharray: 1;
+    stroke-opacity: 0;
+    animation: field-contour var(--pen-span) var(--pen-at) linear backwards;
+  }
+  .field-root[data-motion='true']
+    .field-node[data-drawing='play']
+    :is(.field-miniature, .field-panorama)
+    .field-pen {
+    stroke-dasharray: 1;
+    animation: field-pen var(--pen-span) var(--pen-at) ease-in-out backwards;
+  }
+  .field-root[data-motion='true']
+    .field-node[data-drawing='play']
+    :is(.field-miniature, .field-panorama)
+    .field-wash {
+    animation: field-wash var(--pen-span) var(--pen-at) ease-in-out backwards;
+  }
+  .field-root[data-motion='true']
+    .field-node[data-drawing='play']
+    :is(.field-miniature, .field-panorama)
+    .field-route-dash {
+    animation: field-wash 95ms var(--pen-at) ease-out backwards;
+  }
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-calendar-sheet {
     transform-origin: 60px 44px;
-    animation: calendar-unfold 540ms cubic-bezier(0.22, 0.78, 0.27, 1);
+    animation: calendar-unfold 580ms 440ms ease-out backwards;
   }
-  .field-root[data-motion='true'] .is-near .field-page-turn {
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-cancel-seal {
+    transform-origin: 0 0;
+    animation: field-seal-press 350ms 1290ms ease-out backwards;
+  }
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-cushion {
+    transform-origin: 53px 90px;
+    animation: field-cushion-settle 480ms 720ms ease-out backwards;
+  }
+  /* Keep ratios exact even mid-animation. Only the ink density changes. */
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-capacity-bar {
+    animation: field-wash 460ms 1460ms ease-in backwards;
+  }
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-page-turn {
     transform-origin: 67px 103px;
-    animation: page-ruffle 720ms ease-out;
+    animation: page-ruffle 580ms 1440ms ease-in-out;
   }
-  .field-root[data-motion='true'] .is-near .field-cancel-stroke {
-    animation: stamp-cross 280ms 180ms ease-out backwards;
-  }
-  .field-root[data-motion='true'] .is-near .field-pennant {
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-pennant {
     transform-origin: 81px 10px;
-    animation: pennant-flutter 820ms ease-in-out;
+    animation: pennant-flutter 460ms 1610ms ease-in-out;
   }
-  .field-root[data-motion='true'] .is-near .field-pin {
-    animation: route-pin 480ms ease-out;
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-pin {
+    animation: route-pin 530ms 1500ms ease-out backwards;
   }
-  .field-root[data-motion='true'] .is-near .field-entry {
-    animation: field-entry 480ms ease-out;
+  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-entry {
+    animation: field-entry 570ms 1420ms ease-out backwards;
+  }
+}
+@keyframes field-contour {
+  0% {
+    stroke-dashoffset: 1;
+    stroke-opacity: 0;
+    stroke-width: 1.2;
+    fill-opacity: 0;
+  }
+  6% {
+    stroke-opacity: 0.94;
+  }
+  34% {
+    stroke-width: 2.4;
+  }
+  53% {
+    fill-opacity: 0;
+  }
+  72% {
+    stroke-dashoffset: 0;
+    stroke-opacity: 0.94;
+    stroke-width: 1.75;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    stroke-opacity: 0;
+    stroke-width: 1;
+    fill-opacity: 1;
+  }
+}
+@keyframes field-pen {
+  0% {
+    stroke-dashoffset: 1;
+    stroke-opacity: 0;
+  }
+  0%,
+  53% {
+    fill-opacity: 0;
+  }
+  8% {
+    stroke-opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes field-wash {
+  from {
+    opacity: 0;
   }
 }
 @keyframes field-entry {
   from {
-    transform: translateY(8px);
+    transform: translateY(7px);
   }
 }
 @keyframes calendar-unfold {
   from {
-    transform: scaleY(0.25) skewX(-5deg);
+    transform: scaleY(0.72);
+  }
+}
+@keyframes field-seal-press {
+  from {
+    transform: translateY(-5px) rotate(-11deg) scale(1.12);
   }
   70% {
-    transform: scaleY(1.04);
+    transform: translateY(1px) rotate(2deg) scale(0.94);
+  }
+}
+@keyframes field-cushion-settle {
+  from {
+    transform: translateY(-7px);
+  }
+  62% {
+    transform: scaleY(0.92);
   }
 }
 @keyframes page-ruffle {
-  from {
-    transform: rotate(-29deg) scaleX(0.6);
+  44% {
+    transform: rotate(-12deg) scaleX(0.84);
   }
-  65% {
-    transform: rotate(5deg);
-  }
-}
-@keyframes stamp-cross {
-  from {
-    stroke-dasharray: 0 1;
-  }
-  to {
-    stroke-dasharray: 1 1;
+  78% {
+    transform: rotate(3deg);
   }
 }
 @keyframes pennant-flutter {
@@ -87,9 +197,493 @@
 }
 @keyframes route-pin {
   from {
-    transform: translateY(-7px);
+    transform: translateY(-6px);
   }
-  70% {
-    transform: translateY(2px);
+  72% {
+    transform: translateY(1.8px);
+  }
+}
+
+/* A newly drawn object starts moving with the ink. Only the focused card
+   continues for a finite number of cycles. Settled non-focus cards show
+   its finished artwork, as do the overview, exports and reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-mobile-cards {
+    animation: field-screen-pan 4.4s ease-in-out 0.95s 3;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-mobile-note {
+    transform-origin: 85px 72px;
+    animation: field-notice-pop 4.4s ease 1.08s 3;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-watch-heart {
+    transform-origin: 60px 48px;
+    animation: field-pulse 2.15s ease 0.85s 6;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-watch-wave {
+    stroke-dasharray: 16 100;
+    animation: field-pulse-trail 2.15s linear 1.53s 6;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-weight-lift {
+    transform-origin: 66px 64px;
+    animation: field-weight-lift 3.3s cubic-bezier(0.35, 0.04, 0.32, 1) 1.15s 4;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-timer-hand {
+    transform-origin: 64px 68px;
+    animation: field-spindle 60s steps(60, end) 0.75s 1;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-clapper {
+    transform-origin: 13px 42px;
+    animation: field-slate-snap 5.4s ease 0.86s 3;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-reel {
+    animation: field-spindle 7.5s linear 1.15s 2;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-wallet-card {
+    animation: field-card-present 4.1s ease-in-out 0.98s 3;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-contactless {
+    animation: field-wave-glint 4.1s ease-in-out calc(1.4s + var(--contact-index) * 140ms) 3;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-gear-drive {
+    animation: field-spindle 12s linear 1s 3;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-gear-idler {
+    animation: field-spindle 7.2s linear 1s reverse 5;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-workspace-file {
+    animation: field-file-peek 4.5s ease-in-out 1.42s 3;
+  }
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge], [data-lens='atlas'], [data-lens='exchange'])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    .field-receipt-coin {
+    transform-origin: 97px 93px;
+    animation: field-coin-roll 5.5s ease-in-out 1.28s 3;
+  }
+}
+@keyframes field-screen-pan {
+  0%,
+  26%,
+  100% {
+    transform: translateY(0);
+  }
+  41%,
+  78% {
+    transform: translateY(-5px);
+  }
+}
+@keyframes field-notice-pop {
+  0%,
+  24%,
+  100% {
+    transform: scale(1);
+  }
+  9% {
+    transform: translateY(-4px) scale(1.065);
+  }
+  15% {
+    transform: translateY(1px) scale(0.985);
+  }
+}
+@keyframes field-pulse {
+  0%,
+  31%,
+  100% {
+    transform: scale(1);
+  }
+  9% {
+    transform: scale(1.16);
+  }
+  15% {
+    transform: scale(0.97);
+  }
+  22% {
+    transform: scale(1.08);
+  }
+}
+@keyframes field-pulse-trail {
+  0%,
+  24% {
+    stroke-dashoffset: 16;
+  }
+  85%,
+  100% {
+    stroke-dashoffset: -100;
+  }
+}
+@keyframes field-weight-lift {
+  0%,
+  78%,
+  100% {
+    transform: translateY(0);
+  }
+  30%,
+  41% {
+    transform: translateY(-13px) rotate(-4deg);
+  }
+  68% {
+    transform: translateY(2px) rotate(1deg);
+  }
+}
+@keyframes field-spindle {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes field-slate-snap {
+  0%,
+  28%,
+  100% {
+    transform: rotate(0deg);
+  }
+  5%,
+  14% {
+    transform: rotate(10.6deg);
+  }
+  9% {
+    transform: rotate(9deg);
+  }
+}
+@keyframes field-card-present {
+  0%,
+  76%,
+  100% {
+    transform: translateY(0);
+  }
+  32%,
+  50% {
+    transform: translateY(13px);
+  }
+}
+@keyframes field-wave-glint {
+  0%,
+  37%,
+  100% {
+    opacity: 1;
+  }
+  12%,
+  20% {
+    opacity: 0.29;
+  }
+}
+@keyframes field-file-peek {
+  0%,
+  65%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25%,
+  44% {
+    transform: translate(4px, -13px);
+  }
+}
+@keyframes field-coin-roll {
+  0%,
+  34%,
+  100% {
+    transform: translateX(0) rotate(0);
+  }
+  17% {
+    transform: translateX(-8px) rotate(-24deg);
+  }
+}
+
+/* Only local parts move. The page, chip socket and rear window stay
+   registered with their own node throughout a camera flight. */
+@media (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion='true']
+    .field-layer:not([data-bridge])
+    .field-node:is([data-drawing='play'], .is-near, .is-speaking):not(
+      [data-drawing='wait'],
+      [data-drawing='queued']
+    )
+    :is(
+      .field-answer,
+      .field-speaking-dot,
+      .field-caption-spool,
+      .field-caption-head,
+      .field-search-glass,
+      .field-glass-light,
+      .field-chip-board,
+      .field-chip-die,
+      .field-chip-spark,
+      .field-program-pane,
+      .field-program-lines,
+      .field-program-pointer
+    ) {
+    animation: var(--object-motion) var(--cycle, 4s) cubic-bezier(0.45, 0.03, 0.27, 1) var(--wait, 1s) 3;
+  }
+  .field-answer {
+    --object-motion: field-answer-in;
+    transform-origin: 110px 102px;
+  }
+  .field-speaking-dot {
+    --object-motion: field-dot-beat;
+    --wait: calc(1s + var(--dot) * 0.16s);
+    --cycle: 2.6s;
+  }
+  .field-caption-spool {
+    --object-motion: field-spool;
+    transform-origin: 26px 70px;
+  }
+  .field-caption-head {
+    --object-motion: field-scrub;
+  }
+  .field-search-glass {
+    --object-motion: field-search-scan;
+    transform-origin: 66px 61px;
+  }
+  .field-glass-light {
+    --object-motion: field-search-shine;
+    --cycle: 2s;
+  }
+  .field-chip-board {
+    --object-motion: field-chip-lift;
+    --lift: -5px;
+  }
+  .field-chip-die {
+    --object-motion: field-chip-lift;
+    --lift: -12px;
+    --wait: 1.13s;
+  }
+  .field-chip-spark {
+    --object-motion: field-chip-light;
+    --cycle: 1.9s;
+    --wait: calc(1.32s + var(--pin, 0) * 110ms);
+  }
+  .field-program-pane {
+    --object-motion: field-program-open;
+    --wait: 0.8s;
+    transform-origin: 90px 84px;
+  }
+  .field-program-lines {
+    --object-motion: field-program-write;
+    --wait: 0.8s;
+    transform-origin: 69px 70px;
+  }
+  .field-program-pointer {
+    --object-motion: field-program-click;
+    --wait: 0.8s;
+    transform-origin: 87px 80px;
+  }
+}
+@keyframes field-search-scan {
+  0%,
+  79%,
+  100% {
+    transform: translate(0, 0);
+  }
+  18% {
+    transform: translate(-15px, -14px) rotate(-7deg);
+  }
+  38% {
+    transform: translate(5px, -8px) rotate(-3deg);
+  }
+  61% {
+    transform: translate(-16px, 8px) rotate(7deg);
+  }
+}
+@keyframes field-search-shine {
+  0%,
+  68%,
+  100% {
+    opacity: 1;
+  }
+  36% {
+    opacity: 0.22;
+  }
+}
+@keyframes field-chip-lift {
+  0%,
+  74%,
+  100% {
+    transform: translateY(0);
+  }
+  22%,
+  41% {
+    transform: translateY(var(--lift));
+  }
+  58% {
+    transform: translateY(1.5px);
+  }
+}
+@keyframes field-chip-light {
+  0%,
+  40%,
+  100% {
+    opacity: 1;
+  }
+  18% {
+    opacity: 0.16;
+  }
+}
+@keyframes field-program-open {
+  0%,
+  28%,
+  79%,
+  100% {
+    transform: scale(1);
+  }
+  46%,
+  51% {
+    transform: translate(-3px, -6px) scale(0.46, 0.28);
+  }
+  69% {
+    transform: scale(1.03);
+  }
+}
+@keyframes field-program-click {
+  0%,
+  32%,
+  47%,
+  100% {
+    transform: translate(0, 0);
+  }
+  18%,
+  63% {
+    transform: translate(5px, 3px);
+  }
+  29%,
+  50% {
+    transform: scale(0.81);
+  }
+}
+@keyframes field-program-write {
+  0%,
+  36%,
+  89%,
+  100% {
+    transform: scaleX(1);
+  }
+  50%,
+  60% {
+    transform: scaleX(0.1);
+  }
+}
+@keyframes field-answer-in {
+  0%,
+  55%,
+  100% {
+    transform: none;
+  }
+  22% {
+    transform: scale(0.84) rotate(4deg);
+  }
+  42% {
+    transform: scale(1.06) rotate(-3deg);
+  }
+}
+@keyframes field-dot-beat {
+  0%,
+  36%,
+  100% {
+    transform: none;
+  }
+  18% {
+    transform: translateY(-8px);
+    fill: #efac49;
+  }
+}
+@keyframes field-spool {
+  0%,
+  100% {
+    transform: none;
+  }
+  42%,
+  54% {
+    transform: scaleX(0.64);
+  }
+}
+@keyframes field-scrub {
+  0%,
+  100% {
+    transform: none;
+  }
+  40% {
+    transform: translateX(39px);
+  }
+  52% {
+    transform: translateX(-31px);
   }
 }

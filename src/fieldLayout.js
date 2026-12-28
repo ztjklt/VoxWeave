@@ -2,6 +2,9 @@
 // A branch is an island in its own right. The title is document metadata.
 import { unreliable, disputed, isQuestion } from './statementChecks.js'
 import { seriesFor } from './series.js'
+import { nativeTheme } from './visualIdentity.js'
+import { pictureFor, spokenQuestion } from './motion/album.js'
+import { motionPanel } from './motionScore.js'
 import { excerptNumber } from './publicMap.js'
 import { enclose, fitAddition, packTrees } from './fieldPacking.js'
 import { routeConnections } from './fieldWires.js'
@@ -91,7 +94,20 @@ function measureFormula(item, width) {
     font: clamp(Math.floor((width - 64) / Math.max(1, glyphs(label))), 26, central ? 60 : 47),
   }
 }
-function measurePanel(item) {
+function measurePanel(item, narrated=false) {
+  // A real asset sits beside its public caption. Long transcripts, numeric
+  // graphics, formulas and notes keep their full-size dedicated layout.
+  const caption=item.detail && item.detail!==item.text ? item.detail : ''
+  if(narrated && item.image && !item.performance && !item.mark && !item.formula && !item.variable &&
+     !item.hasNotes && !item.listPart && item.role!=='question' && item.text?.trim() &&
+     glyphs(item.text)<=36 && glyphs(caption)<=48) {
+    const size=glyphs(item.text)<=15?40:glyphs(item.text)<=24?34:29
+    const h=Math.max(424, textLines(item.text,Math.floor(300/size))*size*1.4+
+      (caption?textLines(caption,13)*32+26:0)+120)
+    return {...item,label:item.text,detail:caption,kind:'note',panel:true,folio:true,w:800,h:Math.ceil(h),font:size}
+  }
+  if (item.performance && !item.poster)
+    return { ...item, kind:'note', label:item.text, w:800, h:424, font:32, panel:true, visual:'performance' }
   const width = 480
   if (item.visual === 'formula' && item.formula) return measureFormula(item, width)
   const label = item.text || ''
@@ -105,6 +121,12 @@ function measurePanel(item) {
     (series ? 12 + series.length * 33 : 0)
   const detail = typeof item.detail === 'string' && item.detail !== label ? item.detail : ''
   const extra = detail ? 24 + textLines(detail, 18) * 30 : 0
+  if (item.poster && item.image) {
+    // Stable space for the full uncropped original, even before it decodes.
+    const words = textLines(label, 18) * Math.ceil(font * 1.35)
+    return { ...item, label, detail, kind: 'note', panel: true, font, w: 720,
+      h: 478 + words + extra + (item.hasNotes ? 65 : 0) }
+  }
   return {
     ...item,
     label,
@@ -175,7 +197,7 @@ function formulaIsland(b, weight) {
   const { w, h } = enclose(nodes)
   return { id: b.id, nodes, hub, w, h, equation: formula.id }
 }
-function makeIsland(b, weight, modern, links, mode) {
+function makeIsland(b, weight, modern, links, mode, narrated = false) {
   if (
     modern &&
     b.groups.length === 1 &&
@@ -186,7 +208,16 @@ function makeIsland(b, weight, modern, links, mode) {
   )
     return formulaIsland(b, weight)
   function measureGroup(g) {
-    if (modern) return g.items.map(measurePanel)
+    if (modern) return g.items.map(item => {
+      const panel = measurePanel(item,narrated)
+      // After promotion, a numbered excerpt can move beneath a semantic
+      // chapter. Keep its actual art and footprint there as well.
+      if (narrated && /^片段\s*\d+$/u.test(g.label || b.label) && motionPanel(panel)) {
+        panel.narratedExcerpt = true
+        sizeNarration(panel)
+      }
+      return panel
+    })
     const label = g.label || b.label
     const statements = g.items.map((t) => t.text)
     const blocked = uncertain(label)
@@ -288,30 +319,50 @@ export function placeCores(graph, previous) {
 // source label small and place consecutive excerpts in adjacent cells,
 // walking the outer edge of a growing square. Previously occupied cells
 // never change row or column when another batch arrives.
-function excerptBlock(b, index, modern) {
+export const narratedMap = (graph) => !!(graph.narrated && graph.engineVersion === 2 &&
+  nativeTheme(graph.theme || 'ink') === 'ink' && !['interview', 'debate'].includes(graph.sceneMode))
+
+function sizeNarration(node) {
+  node.w = 568
+  node.h = glyphs(node.label) > 22 || glyphs(node.detail) > 25 ? 266 : 230
+}
+
+function excerptBlock(b, index, modern, narrated = false) {
   const ring = Math.floor(Math.sqrt(index))
   const step = index - ring * ring
   const u = Math.min(ring, step),
     v = Math.min(ring, 2 * ring - step)
-  const labelWidth = Math.max(154, Math.ceil(glyphs(b.label) * 26) + 52)
+  const title = b.subjectTitle || b.label
+  const labelWidth = Math.max(154, Math.ceil(glyphs(title) * 26) + 52)
   const hub = {
     id: b.id,
     owner: b.id,
     kind: 'core',
     compact: true,
-    label: b.label,
+    label: title,
+    ...(b.subjectTitle && {sequenceLabel:b.label}),
     font: 25,
-    w: labelWidth,
-    h: 58,
+    w: narrated ? Math.max(180, labelWidth + 39) : labelWidth,
+    h: narrated ? 72 : 58,
     x: 0,
     y: 0,
   }
   const nodes = [hub]
   const items = b.groups.flatMap((g) => g.items)
-  const horizontal = items.length > 1
+  const horizontal = narrated || items.length > 1
   let top = horizontal ? 0 : hub.h / 2 + 52
   for (const item of items) {
-    const n = modern ? measurePanel(item) : measureNote(item, null, false)
+    const n = modern ? measurePanel(item,narrated) : measureNote(item, null, false)
+    // The animation belongs to the point's permanent footprint. Reserving
+    // it at layout time keeps selection, routing and overview in agreement.
+    if (narrated && n.actorId && !item.hasNotes) {
+      n.annotation = true
+      n.font = 25
+      n.w = 592
+      const aside = n.feeling?.word
+      const note = aside && !n.label.includes(aside) ? aside + '　' + n.label : n.label
+      n.h = Math.max(78, textLines(note, 19) * 36 + 34)
+    } else if (narrated && motionPanel(n)) sizeNarration(n)
     Object.assign(n, {
       x: horizontal ? (hub.w + n.w) / 2 + 102 : 0,
       y: top + n.h / 2,
@@ -362,19 +413,38 @@ function treeGrid(blocks) {
     b.r = Math.floor(b.index / columns)
   }
 }
+// Keep the speaker's public quotation in the same 800x424 frame even
+// after topic promotion. Do not add a semantic performance to a question.
+function spokenPage(item, index) {
+  if (!['claim', 'question'].includes(item.role) || item.performance || item.actorId ||
+    item.image || item.poster || item.formula || item.variable || item.mark || item.generated ||
+    item.listPart || item.ordinal || item.hasNotes || item.private || item.withdrawn ||
+    item.provisional || item.draft || item.speakerReview || !item.text?.trim() ||
+    glyphs(item.text)>52 || /私下|不公开|撤回|待核|验证码|保密|不上屏|不展示/u.test(item.detail || item.text)) return item
+  const question = item.role==='question' || spokenQuestion(item.text)
+  return {...item, performance:{
+    id:item.id, owner:item.id, phrase:item.text, source:item.text, kind:'spread',
+    action:'introduce', accent:'', label:'', word:'', picture:'verse', items:[],
+    artSide:index % 2 ? 'left':'right', variant:question ? 'question':'quote',
+  }}
+}
 function buildBlocks(graph) {
   const modern = graph.engineVersion === 2
   const order = placeCores(graph, graph.slots)
   const chronological = (b) =>
     (/^片段\s*\d+$/u.test(b.label) || excerptNumber(b.label)) && b.groups.every((g) => !g.label)
   const excerpts = graph.branches.length > 0 && graph.branches.every(chronological)
-  const blocks = graph.branches.map((b) => {
+  const pages = narratedMap(graph) && !graph.bridge && ['auto','talk'].includes(graph.sceneMode)
+  const blocks = graph.branches.map((branch, i) => {
+    const b = pages ? { ...branch, groups:branch.groups.map(g=>({
+      ...g,items:g.items.map((item,j)=>spokenPage(item,i+j))
+    }))} : branch
     // A single newly recognised concept must not reclassify every earlier
     // chronological excerpt or restart the presenter's spatial sequence.
-    if (excerpts || (modern && chronological(b))) return excerptBlock(b, order[b.id], modern)
+    if (excerpts || (modern && chronological(b))) return excerptBlock(b, order[b.id], modern, narratedMap(graph))
     const weight = clamp(Number(graph.weights?.[b.id]) || 0, 0, 1)
     return {
-      ...makeIsland(b, weight, modern, graph.links, graph.sceneMode),
+      ...makeIsland(b, weight, modern, graph.links, graph.sceneMode, narratedMap(graph)),
       ...slot(order[b.id]),
       index: order[b.id],
     }
@@ -657,7 +727,8 @@ export function stabilizeField(graph, previous, { lockedIds = [] } = {}) {
   if (pending.size) groupedPlaces.set(next, pending)
   return next
 }
-export function layoutField(graph) {
+export function layoutField(graph, {scenes = true} = {}) {
+  if (!scenes && narratedMap(graph)) graph = stabilizeField({...graph, narrated:false})
   const { order, blocks, excerpts } = buildBlocks(graph)
   const modern = graph.engineVersion === 2
   const placements =
@@ -715,7 +786,10 @@ export function layoutField(graph) {
       }
     }
   }
-  if (!nodes.length)
+  if (!nodes.length) {
+    const title = graph.title || '现场记录'
+    const hit = narratedMap(graph) && !graph.cover && ['auto','talk'].includes(graph.sceneMode) &&
+      title.length <= 26 && pictureFor(title)
     nodes.push({
       id: 'root',
       label: graph.title || '现场记录',
@@ -729,8 +803,12 @@ export function layoutField(graph) {
       h: 150 + Math.max(1, Math.ceil(glyphs(graph.title) / (graph.cover ? 10 : 14))) * 84,
       opening: true,
       font: 60,
+      ...(hit && {w:800,h:424,performance:{
+        id:'root',owner:'root',kind:'spread',picture:hit.picture,word:hit.word,
+        action:'introduce',label:hit.word,phrase:title,cover:true
+      }}),
     })
-  else if (graph.cover) {
+  } else if (graph.cover) {
     // A supplied cover belongs to the document, never to the ancestry of
     // one of its trees. Its real bounds participate in overview and export.
     const bounds = enclose(nodes)
@@ -795,6 +873,18 @@ export function layoutField(graph) {
       } else valid.push(e)
     }
   }
+  // Dotted thread = succession of public fragments, never a semantic
+  // relationship. Do not bridge gaps in numbering or cross named topics.
+  if (narratedMap(graph)) {
+    let last
+    for (const block of blocks) {
+      const hub = block.hub
+      const serial = hub.compact && /^片段\s*(\d+)$/u.exec(hub.sequenceLabel || hub.label)?.[1]
+      if (last && serial && Number(serial) === last.serial + 1 && !semantic.has(pair(last.id, hub.id)))
+        valid.push({ from: last.id, to: hub.id, implicit: true, kind: 'timeline', label: '' })
+      last = serial && { id: hub.id, serial: Number(serial) }
+    }
+  }
   const wires = routeConnections(valid, nodes, byId)
   const extent = enclose([...nodes, ...wires.flatMap((w) => w.bounds)], 12)
   const active = byId.get(graph.activeId)
@@ -812,6 +902,7 @@ export function layoutField(graph) {
     activeId: newest?.id || graph.activeId,
     order,
     excerpts: compact,
+    ...(narratedMap(graph) && {narration:true}),
   }
   if (modern) {
     world.engineVersion = 2

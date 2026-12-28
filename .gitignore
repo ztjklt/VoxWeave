@@ -10,3 +10,16 @@ dist/
 __pycache__/
 
 release/
+
+# Local lecture audio, recordings and per-frame diagnostics.
+/output/盲测原声/
+/previews/原声盲测/*.mp4
+/previews/原声盲测/首批对照/*.mp4
+/output/场景迭代/
+/output/语速迭代/native-*.json
+/previews/随讲场景/*.mp4
+/previews/随讲场景/*.jpg
+/previews/随讲场景/基线/*.mp4
+/output/liveart/
+
+/output/act/

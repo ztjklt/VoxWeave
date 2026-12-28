@@ -30,8 +30,10 @@ export function connectFun(env, hints, handlers, Remote = WebSocket) {
       parameters: {
         format: 'pcm',
         sample_rate: 24000,
-        // Only the reviewed live path can stitch shorter turns back together.
-        max_sentence_silence: handlers.shortTurns ? liveTurnSilenceMs : 680,
+        // On direct live input a music bed can hold an entire 30 s turn
+        // open. Bias VAD by a single step. Keep review and file defaults.
+        max_sentence_silence: handlers.liveCanvas ? 200 : handlers.shortTurns ? liveTurnSilenceMs : 680,
+        ...(handlers.liveCanvas && { speech_noise_threshold: 0.1 }),
         heartbeat: true,
         multi_threshold_mode_enabled: true,
       },

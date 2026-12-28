@@ -1,0 +1,302 @@
+.city-grove {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  --cg-lime: #ffebba;
+  --cg-window: #ce984d;
+  --cg-earth: #8ead58;
+}
+.city-grove .cg-red {
+  --cg-tile: #c35b33;
+  --cg-deep: #853b29;
+  --cg-rib: #e58442;
+  --cg-glint: #ffc86a;
+}
+.city-grove .cg-blue {
+  --cg-tile: #275651;
+  --cg-deep: #143931;
+  --cg-rib: #4b8071;
+  --cg-glint: #e1bc72;
+}
+.city-grove[data-phase='restored'] {
+  --cg-lime: #fff9dc;
+  --cg-window: #ffce54;
+  --cg-earth: #7fb876;
+}
+.city-grove[data-phase='restored'] .cg-red {
+  --cg-tile: #cf482a;
+  --cg-rib: #ff8a44;
+}
+.city-grove[data-phase='damaged'] {
+  --cg-earth: #da9953;
+}
+.city-grove[data-phase='repairing'] {
+  --cg-earth: #c5b05d;
+}
+
+.city-grove .cg-plant,
+.city-grove .cg-renew,
+.city-grove .cg-rubble,
+.city-grove .cg-scaffold,
+.city-grove .cg-support,
+.city-grove .cg-seedling {
+  transform: scale(0);
+}
+.city-grove[data-phase='restored'] :is(.cg-plant, .cg-renew),
+.city-grove[data-phase='damaged'] .cg-rubble,
+.city-grove[data-phase='repairing'] :is(.cg-scaffold, .cg-support) {
+  transform: scale(1);
+}
+.city-grove .cg-tiles {
+  clip-path: inset(-20%) fill-box;
+}
+.city-grove:is([data-phase='damaged'], [data-phase='repairing']) .cg-tiles {
+  transform: translate(6px, -7px) rotate(-3deg) scaleY(0.85);
+  clip-path: inset(-20% -20% 125%) fill-box;
+  opacity: 0;
+}
+.city-grove:is([data-phase='damaged'], [data-phase='repairing']) .cg-beam {
+  transform: translateY(12px);
+  opacity: 0;
+}
+.city-grove:is([data-phase='damaged'], [data-phase='repairing']) .cg-trim {
+  transform: translateY(16px);
+  opacity: 0;
+}
+.city-grove :is(.cg-frame, .cg-wall) {
+  clip-path: inset(-8% -12% -8%) fill-box;
+}
+.city-grove[data-phase='damaged'] :is(.cg-frame, .cg-wall) {
+  clip-path: inset(110% -12% -8%) fill-box;
+}
+.city-grove[data-phase='repairing'] .cg-wall {
+  clip-path: inset(45% -12% -8%) fill-box;
+}
+.city-grove[data-phase='repairing'] .cg-door {
+  clip-path: inset(23% -12% -8%) fill-box;
+}
+
+@supports not (clip-path: inset(0) fill-box) {
+  .city-grove[data-phase='damaged'] :is(.cg-frame, .cg-wall) {
+    transform: scaleY(0);
+  }
+  .city-grove[data-phase='repairing'] .cg-wall {
+    transform: scaleY(0.57);
+  }
+}
+
+.city-grove[data-phase='intact'] .cg-ring {
+  opacity: 0;
+}
+.city-grove[data-phase='damaged'] .cg-sapling,
+.city-grove:not([data-phase='intact']) .cg-trunk {
+  transform: rotate(var(--cg-angle));
+}
+.city-grove .cg-boughs {
+  transform-origin: 0 -48px;
+}
+.city-grove:not([data-phase='intact']) .cg-trunk .cg-boughs {
+  transform: scale(0.03, 0.41);
+  opacity: 0;
+}
+.city-grove[data-phase='damaged'] .cg-log .cg-felled {
+  transform: scaleY(0.83);
+}
+.city-grove:not([data-phase='intact']) .cg-shade {
+  transform: scale(0.2);
+}
+.city-grove[data-phase='damaged'] .cg-timber:not(.cg-log) .cg-felled,
+.city-grove:is([data-phase='repairing'], [data-phase='restored']) .cg-felled {
+  transform: scaleY(0);
+}
+.city-grove[data-phase='repairing'] .cg-seedling {
+  transform: scale(0.37);
+}
+.city-grove[data-phase='restored'] .cg-seedling {
+  transform: scale(1);
+}
+
+.city-grove .cg-stroke {
+  stroke-dasharray: 1;
+}
+
+.city-grove[data-route='true'] .cg-underground,
+.city-grove[data-protection] .cg-boundary,
+.city-grove[data-signal='risk'] .cg-tree-risk {
+  opacity: 1;
+}
+.city-grove[data-protection='keep'] .cg-boundary {
+  stroke-dasharray: none;
+}
+.city-grove[data-protection='keep'] .cg-survey {
+  stroke: #217866;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .city-grove[data-scene-motion='true'] {
+    --cg-ease: cubic-bezier(0.38, 0, 0.21, 1);
+  }
+  .city-grove[data-scene-motion='true'] .cg-tunnel {
+    clip-path: inset(-8px 100% -8px 0) fill-box;
+  }
+  .city-grove[data-scene-motion='true'][data-route='true'] .cg-tunnel {
+    clip-path: inset(-8px) fill-box;
+    transition: clip-path 330ms var(--cg-at) linear;
+  }
+  /* The district already exists when a speaker revisits it or discusses
+     a railway. Let its silhouette settle before tracing the first bend. */
+  .city-grove[data-scene-motion='true'][data-standing][data-enter='true'] {
+    transition: opacity 820ms cubic-bezier(.32, 0, .25, 1);
+  }
+  .city-grove[data-scene-motion='true'][data-route='true'][data-enter='true'] .cg-tunnel {
+    transition-delay: calc(540ms + var(--cg-at));
+  }
+  .city-grove[data-scene-motion='true'] :is(.cg-boundary, .cg-tree-risk) {
+    transition: opacity 220ms ease-out;
+  }
+  .city-grove[data-scene-motion='true'] .cg-survey {
+    transition: stroke 220ms ease-out;
+  }
+  .city-grove[data-scene-motion='true'] .cg-stroke {
+    stroke-dashoffset: 0;
+    transition:
+      stroke-dashoffset 710ms var(--cg-at) ease-in-out,
+      stroke-opacity 70ms var(--cg-at);
+  }
+  .city-grove[data-scene-motion='true'] .cg-enter {
+    transition:
+      transform 650ms var(--cg-at) var(--cg-ease),
+      opacity 330ms var(--cg-at);
+  }
+  .city-grove[data-scene-motion='true'] .cg-ground {
+    transform-origin: 240px 165px;
+    transition:
+      transform 530ms 310ms var(--cg-ease),
+      opacity 400ms 300ms;
+  }
+  @starting-style {
+    .city-grove[data-scene-motion='true'][data-standing][data-enter='true'] {
+      opacity: 0;
+    }
+    .city-grove[data-scene-motion='true'][data-route='true'][data-enter='true'] .cg-tunnel {
+      clip-path: inset(-8px 100% -8px 0) fill-box;
+    }
+    .city-grove[data-scene-motion='true'][data-enter='true']:not([data-standing]) .cg-stroke {
+      stroke-dashoffset: 1;
+      stroke-opacity: 0;
+    }
+    .city-grove[data-scene-motion='true'][data-enter='true']:not([data-standing]) .cg-enter {
+      transform: translateY(11px) scaleY(0.72);
+      opacity: 0;
+    }
+    .city-grove[data-scene-motion='true'][data-enter='true']:not([data-standing]) .cg-ground {
+      transform: translateY(3px) scaleY(0.75);
+      opacity: 0;
+    }
+  }
+
+  .city-grove[data-scene-motion='true']
+    :is(
+      .cg-trim,
+      .cg-tiles,
+      .cg-beam,
+      .cg-wall,
+      .cg-frame,
+      .cg-rubble,
+      .cg-scaffold,
+      .cg-shade,
+      .cg-plant,
+      .cg-renew,
+      .cg-ring,
+      .cg-trunk,
+      .cg-felled,
+      .cg-boughs,
+      .cg-seedling,
+      .cg-support
+    ) {
+    transition-property: transform, opacity, clip-path;
+    transition-duration: 520ms;
+    transition-timing-function: var(--cg-ease);
+    transition-delay: var(--cg-house, 0ms);
+  }
+  .city-grove[data-scene-motion='true'] :is(.cg-earth, .cg-roof path, .cg-pigment) {
+    transition-property: fill, stroke;
+    transition-duration: 920ms;
+  }
+
+  /* The roof is lifted off before the wall bays come down. Rebuilding
+     uses the opposite order, with the scaffolding last to leave. */
+  .city-grove[data-scene-motion='true'][data-phase='restored'] .cg-plant {
+    transition-delay: calc(840ms + var(--cg-house));
+  }
+  .city-grove[data-scene-motion='true'] .cg-tiles {
+    transition-delay: calc(660ms + var(--cg-house) + 130ms * var(--cg-bay));
+  }
+  .city-grove[data-scene-motion='true'] .cg-trim {
+    transition-delay: calc(1120ms + var(--cg-house));
+  }
+  .city-grove[data-scene-motion='true'] .cg-beam {
+    transition-delay: calc(540ms + var(--cg-house));
+  }
+  .city-grove[data-scene-motion='true'] .cg-wall {
+    transition-delay: calc(150ms + var(--cg-house) + 100ms * var(--cg-bay));
+  }
+  .city-grove[data-scene-motion='true'] .cg-scaffold {
+    transition-delay: calc(790ms + var(--cg-house));
+  }
+  .city-grove[data-scene-motion='true']:is([data-phase='damaged'], [data-phase='repairing']) .cg-tiles {
+    transition-delay: calc(var(--cg-house) + 115ms * var(--cg-bay));
+  }
+  .city-grove[data-scene-motion='true']:is([data-phase='damaged'], [data-phase='repairing']) .cg-trim {
+    transition-delay: var(--cg-house);
+    transition-duration: 260ms;
+  }
+  .city-grove[data-scene-motion='true'][data-phase='damaged'] .cg-wall {
+    transition-delay: calc(460ms + var(--cg-house) + 145ms * var(--cg-bay));
+  }
+  .city-grove[data-scene-motion='true'][data-phase='damaged'] :is(.cg-frame, .cg-rubble) {
+    transition-delay: calc(870ms + var(--cg-house));
+  }
+
+  /* Each trunk pivots at the cut before the branches are stripped. A
+     neighbouring seedling has its own root, delays and growing canopy. */
+  .city-grove[data-scene-motion='true'][data-phase='damaged'] .cg-seedling {
+    transition-delay: calc(705ms + var(--cg-start));
+    transition-duration: 445ms;
+  }
+  .city-grove[data-scene-motion='true'] .cg-sapling {
+    transition: transform 145ms ease-out;
+  }
+  .city-grove[data-scene-motion='true'][data-phase='damaged'] .cg-sapling,
+  .city-grove[data-scene-motion='true'] .cg-trunk {
+    transition: transform 760ms var(--cg-start) cubic-bezier(0.55, 0.03, 0.8, 0.41);
+  }
+  .city-grove[data-scene-motion='true'] .cg-trunk .cg-boughs {
+    transition-delay: calc(700ms + var(--cg-start));
+    transition-duration: 420ms;
+  }
+  .city-grove[data-scene-motion='true'][data-phase='restored'] .cg-renew {
+    transition-delay: calc(670ms + var(--cg-start));
+  }
+  .city-grove[data-scene-motion='true'] .cg-ring,
+  .city-grove[data-scene-motion='true'] .cg-shade {
+    transition-delay: var(--cg-start);
+  }
+  .city-grove[data-scene-motion='true'][data-phase='damaged'] .cg-felled {
+    transition-delay: calc(1070ms + var(--cg-start));
+    transition-duration: 395ms;
+  }
+  .city-grove[data-scene-motion='true'] .cg-seedling {
+    transition-duration: 1050ms;
+    transition-delay: calc(160ms + var(--cg-start));
+  }
+  .city-grove[data-scene-motion='true'] .cg-support {
+    transition-delay: calc(460ms + var(--cg-start));
+  }
+  .field-root[data-motion='false'] .city-grove[data-scene-motion] * {
+    transition: none;
+  }
+}

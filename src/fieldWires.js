@@ -27,7 +27,7 @@ function box(n, extra = 0) {
     b: n.y + n.h / 2 + extra,
   }
 }
-function hits(a, b, r) {
+export function hits(a, b, r) {
   let lo = 0,
     hi = 1
   if (

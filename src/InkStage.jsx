@@ -21,6 +21,8 @@ export const InkStage = memo(function InkStage({ setting, cue, motion, paused = 
     const waves = []
     const hand = { x: 0, y: 0, strength: 0 }
     const aim = { x: 0, y: 0, strength: 0 }
+    let lastTick = 0,
+      crowdedUntil = 0
     let visible = true,
       frame,
       last = 0,
@@ -33,7 +35,13 @@ export const InkStage = memo(function InkStage({ setting, cue, motion, paused = 
     }
     function tick(now) {
       frame = requestAnimationFrame(tick)
-      if (now - last < (waves.length || aim.strength ? 21 : 40)) return
+      // Give text and foreground strokes the next paint after a slow
+      // frame. Lower the landscape cadence only during a burst of load.
+      const late = lastTick && now - lastTick > 44
+      lastTick = now
+      if (late) crowdedUntil = now + 950
+      const interval = now < crowdedUntil ? 78 : waves.length || aim.strength ? 21 : 40
+      if (now - last < interval || (late && now - last < 120)) return
       const dt = last ? Math.min(0.08, (now - last) / 1000) : 0
       last = now
       clock.current += dt
@@ -47,6 +55,7 @@ export const InkStage = memo(function InkStage({ setting, cue, motion, paused = 
     function refresh() {
       cancelAnimationFrame(frame)
       last = 0
+      lastTick = crowdedUntil = 0
       if (!draw) return
       if (!active() || !visible || document.hidden) {
         aim.strength = hand.strength = 0

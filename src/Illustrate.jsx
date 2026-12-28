@@ -12,6 +12,8 @@ import { api, routeDefaults, serverAvailable } from './ai.js'
 import { assetMetadata, usageFor } from './assetMemory.js'
 import { canReview, imageAspect, reviewAsset } from './assetReview.js'
 import './assetReview.css'
+import { emptyPresentation } from './presentation.js'
+import { PresentationPanel } from './PresentationPanel.jsx'
 export async function searchPublicImages(term, fetcher = fetch) {
   const params = new URLSearchParams({
     action: 'query',
@@ -51,14 +53,31 @@ export async function searchPublicImages(term, fetcher = fetch) {
     .slice(0, 8)
 }
 
-export function Illustrate({ session, commit, draw, close, services, setLibrary, visuals, initialLabel }) {
+export function Illustrate({
+  session,
+  commit,
+  draw,
+  close,
+  services,
+  setLibrary,
+  visuals,
+  initialLabel,
+  initialTab = 'apply',
+  preparing,
+  presentation,
+  prepared,
+  saveDoc,
+  showPoster,
+  locked,
+}) {
+  const [doc, changeDoc] = useState(presentation || emptyPresentation)
   const favorites = useMaterials()
   const selected = session.library || []
   const available = [...selected, ...favorites.items.filter((a) => !selected.some((s) => s.src === a.src))]
   const [library, changeLibrary] = useState(() =>
     (session.library || []).map((a) => ({ ...a, keywords: a.tags.join('，') })),
   )
-  const [automatic, enable] = useState(session.autoArt !== false)
+  const [automatic, enable] = useState(prepared || session.autoArt !== false)
   const [supplement, allow] = useState(!!session.artLimit)
   const [limit, setLimit] = useState(session.artLimit || 3)
   const used = session.artJobs?.length || 0
@@ -66,7 +85,7 @@ export function Illustrate({ session, commit, draw, close, services, setLibrary,
   const offerReview =
     serverAvailable && services.includes('gemini') && routeDefaults({ gemini: true }).art !== 'local'
   const candidate = session.artPlan?.next
-  const [tab, page] = useState('apply')
+  const [tab, page] = useState(initialTab)
   const picker = useRef()
   const ready = library.every((a) => a.caption.trim() && tagsFor(a.keywords).length)
   function saveLibrary() {
@@ -125,17 +144,19 @@ export function Illustrate({ session, commit, draw, close, services, setLibrary,
       if (!list.length) fail('没有合适的公有领域或 CC0 图片，请尝试其他关键词')
     })
   }
+  const savingDoc = tab === 'presentation' && !!busy
   return (
-    <ModalLayer label="画布配图" close={close} outside={false}>
+    <ModalLayer label="画布配图" close={() => !savingDoc && close()} outside={false}>
       <section className="dialog image-picker" data-pane={tab}>
         <div className="side-title">
           <h2>画布配图</h2>
-          <button className="tool" aria-label="关闭" onClick={close}>
+          <button className="tool" aria-label="关闭" disabled={savingDoc} onClick={close}>
             <X />
           </button>
         </div>
         <div className="tabs">
           <button
+            hidden={preparing}
             aria-pressed={tab === 'apply'}
             className={tab === 'apply' ? 'chosen' : ''}
             disabled={!!busy}
@@ -155,9 +176,23 @@ export function Illustrate({ session, commit, draw, close, services, setLibrary,
               fail('')
             }}
           >
-            自动匹配
+            {saveDoc ? '即兴配图' : '自动匹配'}
           </button>
+          {saveDoc && (
+            <button
+              aria-pressed={tab === 'presentation'}
+              className={tab === 'presentation' ? 'chosen' : ''}
+              disabled={!!busy}
+              onClick={() => {
+                page('presentation')
+                fail('')
+              }}
+            >
+              备用文档
+            </button>
+          )}
           <button
+            hidden={preparing || prepared}
             aria-pressed={tab === 'online'}
             className={tab === 'online' ? 'chosen' : ''}
             disabled={!!busy}
@@ -169,8 +204,21 @@ export function Illustrate({ session, commit, draw, close, services, setLibrary,
             搜图与生成
           </button>
         </div>
-        {tab === 'library' ? (
+        {tab === 'presentation' ? (
+          <PresentationPanel
+            doc={doc}
+            change={changeDoc}
+            save={saveDoc}
+            preparing={preparing}
+            prepared={prepared}
+            busy={busy}
+            wait={wait}
+            locked={locked}
+            showPoster={doc === presentation ? showPoster : undefined}
+          />
+        ) : tab === 'library' ? (
           <div className="art-library">
+            {prepared && <p className="hint">应用即兴配图后暂停备用文档，并从画布撤下原图。可随时切回。</p>}
             <label className="save-toggle">
               <input type="checkbox" checked={automatic} onChange={(e) => enable(e.target.checked)} />{' '}
               根据本场发言和提纲匹配图片

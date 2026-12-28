@@ -268,7 +268,10 @@ export function planField(graph, previous = null, viewport = null, interaction =
   // and image decodes must not postpone the next focus indefinitely.
   let settledAt = previous?.settledAt
   let since = previous?.since ?? now
-  if (changed) {
+  // An edit to the active card deserves a fresh reading interval only
+  // while that card is still the speaker's destination. Late edits during
+  // a hand-off must not repeatedly restart the outgoing clock.
+  if (changed && (!requested || requested.id === current.id)) {
     since = now
     settledAt = null
   }
@@ -292,21 +295,27 @@ export function planField(graph, previous = null, viewport = null, interaction =
   } else if (requested && current.id !== requested.id && ratings[0].kind !== 'hold') {
     const continuing = requested.id === previous.pending?.id && words(requested) === previous.pending.text
     const delay = ratings[0].kind === 'highlight' ? 60 : 100
+    // Debounce the first destination, not each replacement. A stream of
+    // newer candidates (or corrections to a queued title) cannot starve
+    // the transition. Still account for the first settled viewport.
+    const readyAt = previous.pending?.readyAt ?? now + delay
     // Final, locally verified numbers are already safe to publish. Leave
     // the full latency budget to projection and the camera transition.
     const due =
-      requested.mark || requested.formula?.central || requested.collection || requested.revisit
+      requested.poster || requested.performance || requested.mark || requested.formula?.central || requested.collection || requested.revisit
         ? now
-        : Math.max(readUntil, continuing ? previous.pending.due : now + delay)
+        : Math.max(readUntil, continuing ? previous.pending.due : readyAt)
     if (now >= due) {
       target = requested
       action = ratings[0].kind
+      if (requested.performance) reason = '继续展示同一个画布对象'
       if (requested.mark) reason = '原话与单位已核实，立即展示数值'
+      if (requested.poster) reason = '命中备用文档，展示原图'
       if (requested.collection || requested.revisit) reason = '讲者明确回到已有话题，展示历次讨论'
       if (requested.formula)
         reason = requested.formula.central ? '核心公式与变量共同取景' : '在当前话题内展示公式'
     } else {
-      pending = { id: requested.id, text: words(requested), due }
+      pending = { id: requested.id, text: words(requested), due, readyAt }
       reason = '等当前内容读完，再跟随最新发言'
     }
   } else if (changed) {

@@ -1,18 +1,83 @@
 import React, { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Scissors, Search, Pencil, ChevronUp, ChevronDown } from 'lucide-react'
+import { Scissors, Search, Pencil, ChevronUp, ChevronDown, ArrowRight, ListTree } from 'lucide-react'
 import { splitAt, reviewMatches } from './corrections.js'
+import { outlineCorrection } from './outlineCorrection.js'
 import './corrections.css'
 
-export function Corrections({ rows, draft, change, save, blocked, highlight, compact = false }) {
+function OutlinePreview({ plan, draft, update, priorReview }) {
+  const [editing, edit] = useState(false)
+  if (!plan.entries.length) return <small>提纲要点未变，保留原有节点。</small>
+  return (
+    <section className="correction-outline" aria-label="提纲预览">
+      <div className="correction-heading">
+        <ListTree size={16} aria-hidden="true" />
+        <span role="status">
+          {plan.review ? '请核对关联内容' : '同步到提纲 · ' + plan.entries.length + ' 处'}
+        </span>
+        <button onClick={() => edit(!editing)}>{editing ? '收起编辑' : '调整'}</button>
+      </div>
+      {plan.entries.map(({ key, topic, heading, limit, before, value }) => {
+        const next = draft.overrides?.[key] ?? value ?? before
+        return (
+          <div className="correction-point" key={key}>
+            <small>
+              {heading ? '分支标题' : topic}
+              {!value && ' · 待核对'}
+            </small>
+            {editing || !value ? (
+              <input
+                aria-label={(heading ? '校对标题 · ' : '校对要点 · ') + topic}
+                maxLength={limit}
+                value={next}
+                onChange={(e) =>
+                  update({ overrides: { ...draft.overrides, [key]: e.target.value }, checked: false })
+                }
+              />
+            ) : (
+              <div className="correction-diff">
+                {next !== before && (
+                  <>
+                    <del>{before}</del>
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </>
+                )}
+                <ins>{next}</ins>
+              </div>
+            )}
+          </div>
+        )
+      })}
+      {plan.review ? (
+        <label className="correction-review">
+          <input
+            type="checkbox"
+            checked={!!draft.checked}
+            onChange={(e) => update({ checked: e.target.checked })}
+          />
+          <span>我已核对标为「待核对」的内容</span>
+        </label>
+      ) : (
+        !priorReview && <small>仅自己可见，确认后一起更新原文和画布。</small>
+      )}
+      {priorReview && <small>保存后仍需核对之前的提纲，完成后再展示。</small>}
+    </section>
+  )
+}
+
+export function Corrections({ rows, session, draft, change, save, blocked, highlight, compact = false }) {
   const input = useRef()
   const [notice, setNotice] = useState('')
   const original = rows[draft.index]
   const names = [...new Set(rows.map((r) => r.speaker).filter(Boolean))]
   const count = rows.filter((r) => r.speaker === original.speaker).length
   const split = typeof draft.second === 'string'
+  const plan = session && outlineCorrection(session, draft)
+  const awaiting = plan?.review && !draft.checked
   const update = (patch) => {
     setNotice('')
-    change({ ...draft, ...patch })
+    // An approval and its local text overrides belong to this exact revision.
+    const reset = 'text' in patch || 'second' in patch
+    change({ ...draft, ...(reset && { checked: false, overrides: undefined }), ...patch })
   }
   useEffect(() => {
     if (highlight) {
@@ -35,6 +100,7 @@ export function Corrections({ rows, draft, change, save, blocked, highlight, com
   const changed = split || draft.speaker.trim() !== (original.speaker || '') || draft.text !== original.text
   function commit() {
     if (blocked || !changed) return
+    if (awaiting) return setNotice('请先核对提纲中的要点。')
     try {
       save()
     } catch (e) {
@@ -95,7 +161,7 @@ export function Corrections({ rows, draft, change, save, blocked, highlight, com
         data-initial-focus={compact || undefined}
         ref={input}
         aria-label="校对发言"
-        rows={compact || split ? 3 : 5}
+        rows={compact || split || plan ? 3 : 5}
         value={draft.text}
         onChange={(e) => update({ text: e.target.value })}
       />
@@ -129,11 +195,24 @@ export function Corrections({ rows, draft, change, save, blocked, highlight, com
           从光标拆成两段
         </button>
       )}
+      {plan && <OutlinePreview plan={plan} draft={draft} update={update} priorReview={session.needsReview} />}
+      {!plan &&
+        session?.outline.length > 0 &&
+        draft.text !== original.text &&
+        !split &&
+        (session.writer !== 'excerpt' || session.corrected) && (
+          <small>没有可直接同步的要点。保存后请核对提纲，相关内容可能暂时隐藏。</small>
+        )}
       {notice && <small role="alert">{notice}</small>}
-      <div className="edit-row">
+      <div className="edit-row correction-actions">
         <button onClick={() => change(null)}>取消</button>
-        <button disabled={blocked || !changed} onClick={commit} title="⌘ / Ctrl + Enter 保存">
-          {compact ? '保存并核对' : '保存校对'}
+        <button
+          className="confirm"
+          disabled={blocked || !changed || awaiting}
+          onClick={commit}
+          title="⌘ / Ctrl + Enter 保存"
+        >
+          {compact ? '保存并核对' : plan?.entries.length && !session.needsReview ? '保存并更新画布' : '保存校对'}
         </button>
       </div>
     </div>
@@ -158,6 +237,7 @@ function HitText({ text, ranges }) {
 export function TranscriptReview({
   ref,
   rows,
+  session,
   draft,
   change,
   save,
@@ -293,6 +373,7 @@ export function TranscriptReview({
         <Corrections
           key={draft.index}
           rows={rows}
+          session={session}
           draft={draft}
           change={closeEditor}
           save={commit}
