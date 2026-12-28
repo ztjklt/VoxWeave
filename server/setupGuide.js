@@ -50,18 +50,20 @@ export function presets(status = {}) {
   ]
 }
 
-// A one-line, per-provider account of what leaves the device. Kept in sync with
-// the wording already shown in the settings panel; no new claims about storage.
+// Keep the summary accurate even if a client only renders this line.
 export function dataFlow() {
+  const minutes = '生成云端纪要时会发送会议标题、发言人标签和提交的逐段原文。'
   return {
-    summary: '只有公开画面所需的文字会发给云端模型；本机听写的音频不上传、不落盘。密钥只存在本机，不随内容发送。',
+    summary:
+      '本机 Whisper 听写不上传音频。云端转写会发送音频和识别提示，云端导图会发送发言和相关上下文。' +
+      minutes + '云端配图会发送画面描述和相关文字。',
     items: [
-      { id: 'whisper', label: '本机 Whisper', leavesDevice: false, sends: '音频在本机听写，不上传、不落盘' },
+      { id: 'whisper', label: '本机 Whisper', leavesDevice: false, sends: '听写音频在本机处理，不上传' },
       { id: 'qwen', label: '本机千问', leavesDevice: false, sends: '文字在本机处理' },
-      { id: 'deepseek', label: 'DeepSeek', leavesDevice: true, sends: '公开要点、相关录音定稿、标题与人名提示' },
-      { id: 'openai', label: 'OpenAI', leavesDevice: true, sends: '实时转写音频流、生成图请求、要点文字' },
-      { id: 'gemini', label: 'Gemini', leavesDevice: true, sends: '分段音频、要点文字、生成图请求' },
-      { id: 'aliyun', label: '阿里百炼 Fun-ASR', leavesDevice: true, sends: '实时音频流' },
+      { id: 'deepseek', label: 'DeepSeek', leavesDevice: true, sends: '导图发言、相关上下文、核对材料和配图描述。' + minutes },
+      { id: 'openai', label: 'OpenAI', leavesDevice: true, sends: '实时音频流、识别提示、导图文字、核对材料和配图描述。' + minutes },
+      { id: 'gemini', label: 'Gemini', leavesDevice: true, sends: '分段音频、识别提示、导图文字、核对材料和配图描述。' + minutes },
+      { id: 'aliyun', label: '阿里百炼 Fun-ASR', leavesDevice: true, sends: '实时音频流和识别提示' },
     ],
   }
 }

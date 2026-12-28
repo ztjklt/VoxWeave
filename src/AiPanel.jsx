@@ -432,6 +432,7 @@ function ModelRoutes({ status, openKeys, onChange }) {
         <span>
           {pref.writer === group2 && groupSummary}
           转写和导图用于新画布，纪要和配图在下次使用时生效。云端调用可能计费。
+          {status.setup?.dataFlow?.summary && <span className="model-data-flow">{status.setup.dataFlow.summary}</span>}
         </span>
       </div>
       <div className={'route-feedback' + (feedback?.error ? ' ai-error' : '')} role="status">

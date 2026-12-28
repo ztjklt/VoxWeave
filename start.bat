@@ -1,4 +1,5 @@
 @echo off
+setlocal
 cd /d "%~dp0"
 title Forma Live Canvas
 
@@ -14,36 +15,43 @@ if not errorlevel 1 (
   echo Opening browser...
   start "" http://127.0.0.1:5173
   timeout /t 5 /nobreak >nul
-  exit /b
+  exit /b 0
 )
 
 where node >nul 2>&1
 if errorlevel 1 (
   echo [ERROR] Node.js not found. Please install Node.js 22.12 or newer.
-  pause
-  exit /b
+  if not defined CI pause
+  exit /b 1
+)
+
+where npm.cmd >nul 2>&1
+if errorlevel 1 (
+  echo [ERROR] npm.cmd not found. Please install npm with Node.js.
+  if not defined CI pause
+  exit /b 1
 )
 
 rem Install dependencies on first run (node_modules missing).
 if not exist "node_modules" (
   echo First run: installing dependencies with npm ci...
-  npm ci
+  call npm.cmd ci
   if errorlevel 1 (
     echo [ERROR] npm ci failed. Check your network and retry.
-    pause
-    exit /b
+    if not defined CI pause
+    exit /b 1
   )
 )
 
 echo Starting Forma dev server...
-echo Browser will open automatically in 3 seconds.
+echo Vite will open the browser when ready.
 echo Press Ctrl+C in this window to stop the service.
 echo.
 
-start "" cmd /c "timeout /t 3 /nobreak >nul & start http://127.0.0.1:5173"
-
-npm run dev
+call npm.cmd run dev -- --open
+set "serviceExit=%errorlevel%"
 
 echo.
 echo Service stopped.
-pause
+if not defined CI pause
+exit /b %serviceExit%

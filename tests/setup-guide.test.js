@@ -135,3 +135,18 @@ test('费用口径说明动效规划沿用既有模型单价且限流', () => {
   assert.match(price.animationNote, /不另计费/)
   assert.match(price.animationNote, /3 秒/)
 })
+
+test('云端转写和纪要逐项披露音频与逐段原文，覆盖全部可选纪要服务', () => {
+  const { summary, items } = dataFlow()
+  assert.doesNotMatch(summary, /只有公开|不落盘/)
+  assert.match(summary, /云端转写.*音频/)
+  assert.match(summary, /纪要.*发言人.*原文/)
+  for (const id of ['openai', 'gemini', 'aliyun']) {
+    assert.match(items.find((item) => item.id === id).sends, /音频/)
+  }
+  for (const id of ['openai', 'gemini', 'deepseek']) {
+    const item = items.find((it) => it.id === id)
+    assert.ok(item.leavesDevice)
+    assert.match(item.sends, /纪要.*标题.*发言人.*原文/)
+  }
+})
