@@ -45,6 +45,7 @@ export function listening({
     next = firstDraft,
     early = false,
     slowDrafts = 0,
+    lastAt,
     previousFrames = 0,
     longest = '',
     previous = ''
@@ -112,7 +113,8 @@ export function listening({
       if (evidence.length >= 14)
         return { text: evidence.slice(0, 192), reviewOnly: collapsed || evidence.length > 192 }
     },
-    frame(buf, voice = true, untilCut = Infinity) {
+    frame(buf, voice = true, untilCut = Infinity, now) {
+      lastAt = now
       if (!preview) return
       draft.push(buf)
       remaining = untilCut
@@ -147,6 +149,7 @@ export function listening({
             else from = continuation.frames - 1
           }
           const prior = previous
+          const at = lastAt
           const frames = draft.length
           const added = frames - previousFrames
           const pcm = Buffer.concat(draft.slice(from))
@@ -174,11 +177,21 @@ export function listening({
               longest = partial.slice(0, 192)
             previousFrames = frames
           } else if (!localPreview || id + 1 !== generation || !finalPending()) return
-          send({ partial, replace: true, id: 'local-' + id })
+          send({ partial, replace: true, id: 'local-' + id, ...(Number.isFinite(at) ? { at } : {}) })
         } finally {
           rendering = false
         }
       })
+    },
+    discard() {
+      // A rejected noise burst never enters the review queue or seeds a draft.
+      generation++
+      draft = []
+      voiced = quiet = previousFrames = 0
+      next = firstDraft
+      early = false
+      previous = longest = ''
+      continuation = undefined
     },
     commit(pcm, at, to, breath = 0) {
       const id = 'local-' + generation++

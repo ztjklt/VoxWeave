@@ -1,3 +1,4 @@
+import { observeFieldPaint } from './field-paint-probe.mjs'
 // node scripts/check-live-captions.mjs  (optional CHROME_BIN, UI_SHOTS)
 // Production React entry, two Chrome windows, synthetic microphone and ASR.
 // Keep all requests in memory. No backend, saved credentials or real device.
@@ -44,7 +45,10 @@ function instrument() {
         const whenVisible = (selector, kind) => {
           const frame = () => {
             const el = [...document.querySelectorAll(selector)].find((n) =>
-              n.textContent.includes(partial || final),
+              selector === '.field-node'
+                ? n.querySelector('.field-piece')?.ariaLabel?.includes(final) &&
+                  window.painted(n).includes(final.split('，')[0])
+                : n.textContent.includes(partial || final),
             )
             const ms = performance.now() - start
             if (el?.checkVisibility({ opacityProperty: true }) && el.getBoundingClientRect().width)
@@ -78,6 +82,7 @@ try {
     viewport: { width: 1440, height: 890 },
     serviceWorkers: 'block',
   })
+  await context.addInitScript(observeFieldPaint)
   context.setDefaultTimeout(8000)
   const errors = []
   context.on('weberror', (e) => errors.push(e.error().message))
@@ -125,6 +130,7 @@ try {
   await host.getByLabel('输入方式').selectOption('whisper')
   await host.getByLabel('观点整理').selectOption('excerpt')
   await tap('关闭')
+  await host.getByText(/开始后显示实时字幕/).waitFor()
   await tap('开始收音')
   const transcript = host.getByRole('button', { name: '实时转写', exact: true })
   await host.getByRole('button', { name: '停止收音', exact: true }).waitFor()
@@ -133,7 +139,11 @@ try {
   await transcript.click()
   await host.getByLabel('麦克风输入电平').waitFor()
   assert.equal((await host.locator('.infinite-stage').boundingBox()).width, viewport.width)
+  // The infinite live entrance discloses that captions start on. Mute them
+  // before connecting the projector and verify the muted partial stays local.
   const toggle = host.locator('.voice-switch')
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true')
+  await toggle.click()
   assert.equal(await toggle.getAttribute('aria-pressed'), 'false')
   await tap('演示选项')
   const [screen] = await Promise.all([context.waitForEvent('page'), tap('打开独立投影窗口')])
@@ -194,7 +204,9 @@ try {
   const final = '我们在看两个场地，甲馆有三百座。'
   await cue({ id: 1, final })
   await host.waitForFunction(() => timings.length === 5)
-  await screen.locator('.field-node').filter({ hasText: final }).waitFor()
+  await screen.waitForFunction((text) => [...document.querySelectorAll('.field-node')].some(n =>
+    n.querySelector('.field-piece')?.ariaLabel?.includes(text) && window.painted(n).includes(text.split('，')[0])
+  ), final)
   await capture('定稿')
   console.log('模拟识别事件到讲者端首个可见动画帧（毫秒）', await host.evaluate(() => timings))
 
@@ -226,7 +238,9 @@ try {
 
   await cue({ id: 5, partial: '周六上午' })
   await screen.reload()
-  await screen.locator('.field-node').filter({ hasText: final }).waitFor()
+  await screen.waitForFunction((text) => [...document.querySelectorAll('.field-node')].some(n =>
+    n.querySelector('.field-piece')?.ariaLabel?.includes(text) && window.painted(n).includes(text.split('，')[0])
+  ), final)
   send({ id: 5, partial: '重载后的旧句', replace: true })
   await host.locator('.voice-caption[aria-label="重载后的旧句"]').waitFor()
   await quiet()
@@ -241,7 +255,7 @@ try {
   send({ id: 6, final: '' })
   await cue({ id: 7, partial: '接下来讨论票价' })
   await tap('停止收音')
-  await screen.locator('.field-node').filter({ hasText: '收尾句' }).waitFor()
+  await screen.waitForFunction(() => [...document.querySelectorAll('.field-node')].some(n => window.painted(n).includes('收尾句')))
   await quiet()
   assert.ok(frames > 0 && peak > 0)
   assert.deepEqual(errors, [])

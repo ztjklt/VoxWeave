@@ -9,13 +9,14 @@ export function routesFor(status, mode, preferred = {}) {
   const voice = preferred.speech || defaults.speech
   const file = preferred.fileSpeech
   const offline = status.whisper ? (status.speakers ? 'whisper-speakers' : 'whisper') : ''
+  const importFallback = offline || (status.aliyun ? 'aliyun' : '')
   const speech =
     mode === 'text'
       ? 'local'
       : mode === 'file'
-        ? file?.startsWith('whisper') && usable(status, file)
+        ? (file?.startsWith('whisper') || file === 'aliyun') && usable(status, file)
           ? file
-          : offline
+          : importFallback
         : voice !== 'local' && usable(status, voice)
           ? voice
           : offline || ['aliyun', 'openai', 'gemini'].find((id) => status[id]) || ''

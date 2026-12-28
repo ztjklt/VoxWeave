@@ -46,10 +46,12 @@ class SessionWhisper(WhisperModel):
                 # A boilerplate prompt is itself a possible continuation
                 # ("简体中文") at a pause. The locale is already explicit and
                 # OpenCC normalises the decoded characters for both paths.
-                initial_prompt=(hints or None) if mode == 'draft' else '以下是普通话访谈，使用简体中文。' + hints,
+                initial_prompt=(hints or None) if mode == 'draft' else initial_prompt(hints),
                 condition_on_previous_text=False, without_timestamps=True,
                 no_speech_threshold=.55, repetition_penalty=1.05)
-            return ''.join(s.text for s in region if s.avg_logprob > -1.25).strip()
+            kept = [s for s in region if s.avg_logprob > -1.25]
+            self.needs_retry = mode == 'final' and low_confidence(kept)
+            return ''.join(s.text for s in kept).strip()
 
         use_full = self.retry_full
         self.retry_full = False
@@ -180,6 +182,14 @@ def convert(raw):
 def send(data):
     print(json.dumps(data, ensure_ascii=False), flush=True)
 
+# hints can be a plain term list (legacy) or a full decoding prompt carrying
+# public finalized context. Do not duplicate the fixed prefix on a full prompt.
+def initial_prompt(hints):
+    text = (hints or '').strip()
+    if not text:
+        return '以下是普通话访谈，使用简体中文。'
+    return text if text.startswith('以下是普通话访谈') else '以下是普通话访谈，使用简体中文。涉及：' + text
+
 # Some interludes decode to stock subtitle credits. Check a whole-line
 # signature only. Preserve the original as a draft if the retry disagrees.
 def suspect_caption(text):
@@ -190,19 +200,48 @@ def suspect_caption(text):
         r'(?:中文|文)?字幕志愿者(?:[一-龥]{2,5})?|字幕由Amaraorg社区提供|优优独播剧场(?:YoYoTelevisionSeriesExclusive)?)+',
         letters, flags=re.I))
 
-def recheck(engine, audio, simplify, original):
-    if not suspect_caption(original):
-        return original, None
+# Keep short answers such as "A." and "7%", but not a stray character
+# embedded in a run of corrupt symbols. Preserve the recognizer's wording.
+def meaningful(text):
+    if re.search(r'[\u3400-\u4dbf\u4e00-\u9fff]|[^\W_]{2}', text):
+        return True
+    answer = text.strip(' \t\r\n.,!?，。！？、…')
+    if len(answer) == 1 and answer.isalpha():
+        return True
+    return bool(re.fullmatch(r'[+−-]?\d+(?:[.．]\d+)?\s*[%％‰]?', answer))
+
+def low_confidence(segments):
+    if not segments:
+        return False
+    weights = [max(1, len(s.text or '')) for s in segments]
+    avg = sum(s.avg_logprob * w for s, w in zip(segments, weights)) / sum(weights)
+    return avg < -.85
+
+def recheck(engine, audio, simplify, original, hints='', retry=False):
+    caption = suspect_caption(original)
+    if not caption and not retry:
+        return original, None, None
     try:
-        region, _ = engine.transcribe(audio, language='zh', beam_size=1, temperature=0,
+        region, _ = engine.transcribe(audio, language='zh', beam_size=5 if retry else 1, temperature=0,
+            initial_prompt=initial_prompt('' if caption else hints),
             condition_on_previous_text=False, without_timestamps=False, no_speech_threshold=.45,
             repetition_penalty=1.12)
         recovered = simplify.convert(''.join(s.text for s in region if s.avg_logprob > -1)).strip()
-        if recovered and not suspect_caption(recovered):
-            return '', recovered
+        if not meaningful(recovered) or suspect_caption(recovered):
+            return ('', original, None) if caption else (original, None, None)
+        if caption:
+            return '', recovered, None
+        # A low-confidence retry becomes a reviewable suggestion with the
+        # original decoding kept as "heard", never a silent overwrite.
+        if recovered != original:
+            # A second decode cannot override a disputed amount, negation
+            # or privacy request, even if it has better likelihood.
+            if protected_tokens(original) != protected_tokens(recovered):
+                return '', original + '\n' + recovered, None
+            return recovered, None, original
     except (RuntimeError, ValueError):
         pass
-    return '', original
+    return ('' if caption else original), (original if caption else None), None
 
 
 def matching_start(seen, heard):
@@ -275,6 +314,7 @@ def recover_prefix(engine, audio, simplify, text, witness):
 
 _protected = re.compile(
     r'不要公开|不能公开|不要上屏|别上屏|别公开|不公开|不可|禁止|保密|私密|隐私|撤回|撤销|取消|收回|更正|改口|说错|别发|口误|'
+    r'仅供内部|私下说|请勿|机密|不外传|密码|密钥|身份证|(?:不要|别)(?:展示|记录|投屏|上传)|'
     r'尚未|没有|未曾|不要|不是|不再|不|未|无|没|勿|别|否|并非|如果|假设|大约|约|'
     r'(?:人民币|美元|港币|[$¥€£])?[+\-−负]?(?:\d+(?:,\d{3})*(?:\.\d+)?|'
     r'[零〇一二两三四五六七八九十百千万亿]+(?:点[零〇一二三四五六七八九]+)?)'
@@ -395,6 +435,10 @@ def recover_gap(engine, audio, simplify, text, witness, mps, review_only=False):
 
 
 if __name__ == '__main__':
+    # The parent reads UTF-8 JSON lines, including from a Windows GUI launch.
+    for stream in (sys.stdin, sys.stdout):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8')
     is_mps = os.environ.get('FORMA_ASR_DEVICE','mps' if platform.system()=='Darwin' and platform.machine()=='arm64' else 'cpu') == 'mps'
     background = not is_mps and os.environ.get('ZHIYU_REVIEW_CPU') == '1'
     if background:
@@ -424,20 +468,29 @@ if __name__ == '__main__':
         analysis = None
         if pool and mode == 'final' and len(audio) >= 5 * 16000:
             analysis = pool.submit(speakers.analyze, audio)
-        text = simplify.convert(engine.read_turn(audio, mode, request['hints'], is_mps))
+        hints = request.get('hints', '')
+        text = simplify.convert(engine.read_turn(audio, mode, hints, is_mps))
+        if not meaningful(text):
+            text = ''
         tentative = None
         gap_review = None
         gap_restored = False
         heard = None
         if mode == 'final':
+            decoded = text
             text = recover_prefix(engine, audio, simplify, text, request.get('witness'))
             first = text
             evidence = request.get('gapEvidence') or {}
             text, gap_review = recover_gap(engine, audio, simplify, text, evidence.get('text'), is_mps,
                                            evidence.get('reviewOnly', False))
             gap_restored = bool(text and text != first)
-            text, tentative = recheck(engine, audio, simplify, text)
-            if is_mps and not request['hints'] and not gap_restored and text:
+            # A failed gap recovery is speaker-only. Do not run another
+            # automatic pass on that hold or on a restored prefix.
+            retry = engine.needs_retry and bool(text) and text == decoded and not gap_review
+            text, tentative, heard = recheck(engine, audio, simplify, text, hints, retry)
+            if retry and not text and tentative and not suspect_caption(decoded):
+                gap_review, tentative = tentative, None
+            if is_mps and initial_prompt(hints) == initial_prompt('') and not gap_restored and text and not heard:
                 checked = recheck_name(engine, audio, simplify, text)
                 if checked != text:
                     heard, text = text, checked

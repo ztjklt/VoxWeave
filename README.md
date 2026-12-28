@@ -239,9 +239,16 @@ Apple 芯片 Mac 在个人「应用程序」目录只保留「织语」和「织
 - 构建默认用本机有效的 Apple Development 证书。同一开发者有多张证书时优先选到期最晚的。有多个开发者时，用环境变量 `ZHIYU_SIGN_IDENTITY` 指定证书的 SHA-1 指纹。没有可用证书时仅能临时签名。构建和安装在替换已有开发签名版前，会用 macOS 检查新版能否沿用原应用的签名身份，校验失败会保留原版。
 - 桌面服务只监听本机 48376 端口，应用关闭后停止。安装脚本在有本机听写环境时将其复制到 `~/Library/Application Support/织语/Speech`，继续使用当前 Mac 的 Python 解释器和已缓存的 Whisper 模型。单独复制应用到另一台电脑不会带走本机模型、密钥或会议记录。
 
+## 语音与动画集成版
+
+- 在首页选「现场收音」或「导入录音」，展开「更多设置」。场景词表、CSV / TXT 专名导入、整理时跳过疑似口误、讲者端 2D 浮窗可分别选择。疑似口误的原话仍保留。录音转写后可暂停、继续、回放和按节点回访，浮窗可拖动或恢复自动避让。浮窗只用于本场讲者预览，独立投影仍以原有的公开画布为准。
+- 默认关闭额外的 2D 浮窗。勾选后默认在本地编排，已有的无限画布随声动画继续使用原设置。可在开发服务或桌面进程中设置 `ZHIYU_ANIMATION=1` 预选浮窗。只有显式设置 `ZHIYU_ANIMATION_AI=1` 才会为开启的浮窗请求云端编排，`ZHIYU_ASR_AI=1` 单独开启云端同音词校对。两者会发送相应的定稿或待核对语句及上下文，可能产生费用。若需全程本机处理，请同时选择本机听写、原文摘录或本机千问、本地配图，并保持额外云服务关闭。
+- 本机访谈联调可运行 `node scripts/check-local-animation.mjs`。需本机 Whisper、已安装的项目依赖、可用的测试内核路径 `CHROME_BIN`。可用 `ZHIYU_SPEECH_HOME` 指向现有语音环境，`UI_SHOTS` 指定截图目录。脚本使用本机测试服务和仓库样本，按普通话文件导入路径统计识别误差。分段听写基准请另跑 `npm run check:asr`。
+- Windows x64 可用 `start.bat` 启动开发版。按需运行 `node scripts/setup-whisper-win.mjs` 安装本机听写，默认使用当前账户的 `%APPDATA%\织语\Speech`，显式指定的语音环境优先。桌面打包使用 `npm run build:win`，须在 Windows x64 实机执行。
+
 ## 先看效果
 
-在 Mac App 或[本机演示台](http://127.0.0.1:5173/)首页选择「现场收音」「导入录音」或「粘贴文字」，选好风格后直接开始。导入录音仅用本机 Whisper，单个文件最大 100 MB，最长 30 分钟。粘贴文字最多 12000 字，选择云端整理后整段只请求一次。原文和提纲会保存在本机的「画布库」。
+在 Mac App 或[本机演示台](http://127.0.0.1:5173/)首页选择「现场收音」「导入录音」或「粘贴文字」，选好风格后直接开始。导入录音优先用本机 Whisper。选择百炼 Fun-ASR 时，需逐个文件确认上传。单个文件最大 100 MB，最长 30 分钟。粘贴文字最多 12000 字，选择云端整理后整段只请求一次。原文和提纲会保存在本机的「画布库」。
 
 打开右上角「示例画布」可以播放[创作者访谈](http://127.0.0.1:5173/?open=demo)，也可以查看虚构的河岸图表与两份老码头市集同稿实测。[DeepSeek Flash 结果](./previews/voxweave-deepseek.png)和[GPT-4o mini 结果](./previews/voxweave-gpt.png)使用同一段中文虚构发言，封面取自本地图库，查看示例不会产生新的模型调用。访谈声音由语音合成生成，人名、数字和情境仅用于展示。
 
@@ -341,14 +348,25 @@ Apple 芯片 Mac 在个人「应用程序」目录只保留「织语」和「织
 
 ### 本机语音和观点整理
 
-在 macOS 上复现本机听写环境可用以下命令。Python 依赖和权重独立于可携带的 HTML。
+Python 依赖和权重独立于可携带的 HTML。虚拟环境解释器路径各平台不同：macOS/Linux 为 `.venv/bin/python`，Windows 为 `.venv\Scripts\python.exe`，启动脚本会自动探测。
+
+macOS / Linux：
 
 ```sh
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements-local.txt
 ```
 
-- 安装 [faster-whisper 中文可用的多语种权重](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo)到 `.models/whisper`，或在启动服务前用环境变量 `FORMA_ASR_PATH` 指向完整模型目录。服务也能读取本机对应的 Hugging Face 缓存。Apple Silicon 默认用 MPS，若设备不支持可设 `FORMA_ASR_DEVICE=cpu`。
+Windows（PowerShell，先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)）：
+
+```powershell
+uv venv .venv --python 3.12
+uv pip install --python .venv\Scripts\python.exe -r requirements-local.txt
+```
+
+Windows 的语音合成重建脚本 `scripts/audio.mjs` 改用系统自带的 SAPI 中文语音（无需 macOS 的 `say`），需先安装 FFmpeg。API 密钥在 Windows 上存入系统凭据管理器（Credential Manager），macOS 存钥匙串，均不写入前端。
+
+- 安装 [faster-whisper 中文可用的多语种权重](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo)到 `.models/whisper`，或在启动服务前用环境变量 `FORMA_ASR_PATH` 指向完整模型目录。服务也能读取本机对应的 Hugging Face 缓存。Apple Silicon 默认用 MPS，Windows 与其它设备默认用 CPU/int8，可用 `FORMA_ASR_DEVICE` 覆盖。
 - 分人选项还需要 [3D-Speaker ONNX 模型](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_large_sv_zh-cn_3dspeaker_16k.onnx)，存为 `.models/speaker.onnx`。参考 [sherpa-onnx 示例](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/speaker-identification-with-vad-dynamic.py)。每次收音单独按声音特征聚类，最多 6 个匿名编号，声纹向量只在工作进程内保留。短句、回声和重叠发言容易错分。
 - 本机运行 Ollama 并安装 Qwen3 GGUF 模型即可启用千问。此次使用 `qwen3:4b-instruct-2507-q4_K_M`。程序只询问本机 11434 端口的已有模型，不自动拉取权重。参见 [Ollama 结构化输出](https://docs.ollama.com/capabilities/structured-outputs)。没有可用模型时仍能输入提纲或选「原文摘录」。
 - [中文转写评测](./中文转写评测.md)记录样例成绩和实录验收建议。
@@ -360,7 +378,7 @@ uv pip install --python .venv/bin/python -r requirements-local.txt
 在「默认模型」分别选转写、实时导图、纪要、按需配图。新建现场画布时会再次显示所选服务。首次默认优先本机 Whisper，有 DeepSeek 密钥时默认用其处理实时导图和纪要。切换到纯本机可选 Whisper 和本机千问或原文摘录，按需配图选「仅本地配图」。试跑 92 秒入口始终走本机。云端操作可能计费。
 
 - 可在「模型设置」→「阿里百炼」配置北京地域工作空间 ID 和该空间的密钥，再为新画布选择 Fun-ASR 实时。参考[百炼客户端事件](https://help.aliyun.com/zh/model-studio/fun-asr-client-events)和[服务端事件](https://help.aliyun.com/zh/model-studio/fun-asr-server-events)。音频和专名提示发送到选定服务，复听仅在本机执行。
-- 选择 [OpenAI 实时转写](https://developers.openai.com/api/docs/guides/realtime-transcription/) 会向 gpt-live-transcribe 发送单声道语音和专名提示，采用简体中文和英文语言提示。Gemini 可分段转写。云端不自动区分发言人。录音文件导入使用本机 Whisper。
+- 选择 [OpenAI 实时转写](https://developers.openai.com/api/docs/guides/realtime-transcription/) 会向 gpt-live-transcribe 发送单声道语音和专名提示，采用简体中文和英文语言提示。Gemini 可分段转写。云端不自动区分发言人。录音文件导入支持本机 Whisper 和经确认的百炼 Fun-ASR。
 - 选择云端实时导图时，会发送主题、相关提纲和新发言。DeepSeek Flash 还会收到最多 80 个已有话题的编号及名称，随提纲返回有原话依据的事件。手动 Pro 复核另行计费，范围见[视觉判断](./织语视觉引擎设计.md)。「AI 纪要」发送标题、发言人标签和文字。纪要不包含音频请求。DeepSeek Flash 和 GPT-4o mini 做过同稿文案测试。Gemini 可读取模型列表，生成请求因项目预付额度耗尽未完成。
 - 点击「现场记录」→「配图」，可为封面或某个话题输入画面描述。DeepSeek 输出几何形状，程序按限定画板与色板绘制 SVG。也可调用 [OpenAI Image API](https://developers.openai.com/api/docs/guides/image-generation/) 或 Gemini 图像模型。生成前会提交画面描述和风格提示，确认应用后再替换图片。默认自动配图仅使用本机素材。本场单独开启 GPT 补图后，返回的图片会再次核对适用条件，再自动应用。
 

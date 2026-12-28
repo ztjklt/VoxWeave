@@ -6,7 +6,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from server.local_asr import SessionWhisper, convert, OpenCC, recover_prefix, recover_gap, recheck
+from server.local_asr import SessionWhisper, convert, OpenCC, recover_prefix, recover_gap, recheck, meaningful
 
 
 def inspect(engine, simplify, raw):
@@ -40,8 +40,10 @@ def inspect(engine, simplify, raw):
         accepted = simplify.convert(engine.read_turn(audio, "final", "", True))
     finally:
         engine.transcribe = original
-    recovered = recover_prefix(engine, audio, simplify, accepted, witness)
-    final, uncertain = recheck(engine, audio, simplify, recovered)
+    decoded = accepted if meaningful(accepted) else ''
+    recovered = recover_prefix(engine, audio, simplify, decoded, witness)
+    final, uncertain, _ = recheck(engine, audio, simplify, recovered,
+                                  retry=engine.needs_retry and bool(decoded) and decoded == recovered)
 
     # Only a comparison. Never append or send this candidate to the canvas.
     options.update(initial_prompt=None, without_timestamps=False)

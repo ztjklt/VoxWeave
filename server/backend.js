@@ -30,6 +30,7 @@ import { createGroup2 } from './visualStrategy.js'
 import { localSupport } from './local.js'
 import { connectSpeech } from './speech.js'
 import { makeMeter } from './usage.js'
+import { setupGuide } from './setupGuide.js'
 
 function local(req) {
   const host = req.headers.host
@@ -74,16 +75,25 @@ export async function createBackend(
     grants.delete(id)
     research.revoke(id)
   }
+  // The quick local probe must disclose paid routing even before the
+  // credential inventory finishes loading.
+  const speechOptions = () => ({
+    ...localSupport(),
+    animation: env.ZHIYU_ANIMATION === '1',
+    animationAI: env.ZHIYU_ANIMATION_AI === '1',
+    asrAI: env.ZHIYU_ASR_AI === '1',
+  })
   const status = async () => {
     const credentials = vault.status()
     if (cloud) for (const item of Object.values(credentials)) item.tail = ''
-    return {
+    const state = {
       ...Object.fromEntries(Object.entries(credentials).map(([id, item]) => [id, item.enabled])),
       modelGroups: [group2],
       credentials,
-      ...localSupport(),
+      ...speechOptions(),
       qwen: !!(await localWriter()),
     }
+    return { ...state, setup: setupGuide(state) }
   }
   async function apiHandler(req, res) {
     res.setHeader('Content-Type', 'application/json')
@@ -101,7 +111,7 @@ export async function createBackend(
       return reply(403, { error: '仅限本机访问' })
 
     if (req.url === '/usage') return reply(200, env.meter.report())
-    if (req.url === '/local') return reply(200, localSupport())
+    if (req.url === '/local') return reply(200, speechOptions())
     try {
       if (req.url === '/status') {
         await load()
@@ -264,9 +274,16 @@ export async function createBackend(
       if (req.url === '/credentials') {
         try {
           const checks = await vault.change(input)
-          return reply(200, { ...(await status()), checks })
+          const state = await status()
+          const item = state.credentials?.[input.provider]
+          const labels = { keychain: '系统钥匙串', env: '环境变量', memory: '本次临时密钥' }
+          const notice =
+            input.action === 'test'
+              ? `连接测试通过：生效密钥来自${labels[item?.source] || '当前配置'}${item?.tail ? '（尾号 ' + item.tail + '）' : ''}，已核对 ${checks.length} 项服务模型。`
+              : undefined
+          return reply(200, { ...state, checks, ...(notice ? { notice } : {}) })
         } catch (e) {
-          return reply(400, {
+          return reply(e.rateLimited ? 429 : 400, {
             error: /^[一-龥]/u.test(e.message) ? e.message : '连接失败，请检查网络或重试',
           })
         }
@@ -299,22 +316,31 @@ export async function createBackend(
         })
       return reply(400, { error: '无法处理该请求' })
     } catch (e) {
-      return reply(502, {
+      return reply(e.rateLimited ? 429 : 502, {
         error:
           /[\u4e00-\u9fa5]/.test(e.message) && !(e instanceof SyntaxError)
             ? e.message
             : '生成未完成，请检查网络或重试',
+        ...(e.rateLimited ? { retryAfterMs: e.retryAfterMs || 0 } : {}),
       })
     }
   }
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 5100 })
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 8192 })
   const remotes = new WebSocketServer({ noServer: true, maxPayload: 16000 })
   const rooms = new WebSocketServer({ noServer: true, maxPayload: mapMaxPayload })
   httpServer.on('close', () => {
     for (const id of grants.keys()) expire(id)
     for (const c of [...remotes.clients, ...wss.clients, ...rooms.clients]) c.terminate()
   })
-  httpServer.on('upgrade', (req, socket, head) => {
+  // Only ask for the selected provider's secret after origin/session checks.
+  // Optional language services can unlock later, on the first eligible sentence.
+  async function unlockPlanner() {
+    await load()
+    const credentials = vault.status()
+    const provider = ['deepseek', 'gemini', 'openai'].find((p) => credentials[p]?.enabled)
+    if (provider) await vault.unlock(provider)
+  }
+  httpServer.on('upgrade', async (req, socket, head) => {
     const url = new URL(req.url, 'http://localhost')
     if (url.pathname === '/api/forma/map-room') {
       if (cloud || !allowed(req) || !authorize(req)) return socket.destroy()
@@ -332,21 +358,38 @@ export async function createBackend(
       )
     }
     if (url.pathname !== '/api/forma/listen') return
+    if (!allowed(req) || !authorize(req)) return socket.destroy()
     const p = url.searchParams.get('provider')
+    if (['openai', 'gemini', 'aliyun'].includes(p)) {
+      try {
+        await load()
+        await vault.unlock(p)
+      } catch {
+        return socket.destroy()
+      }
+      if (socket.destroyed) return
+    }
     const requestReview = url.searchParams.get('review') === '1'
     const supported = p === 'aliyun' && !requestReview ? null : localSupport()
     const offline = supported?.whisper && (p === 'whisper' || (p === 'whisper-speakers' && supported.speakers))
     const review = requestReview && !!supported?.whisper
     const ali = p === 'aliyun' && !!env.DASHSCOPE_WORKSPACE && !!env.DASHSCOPE_API_KEY
-    if (!allowed(req) || !authorize(req) || !(enabled(env, p) || offline || ali)) return socket.destroy()
+    if (!(enabled(env, p) || offline || ali)) return socket.destroy()
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.on('error', () => ws.close())
       ws.once('message', (raw, binary) => {
         if (binary || raw.length > 2000) return ws.close()
-        connectSpeech(ws, env, p, raw.toString().slice(0, 160), undefined, {
+        connectSpeech(ws, env, p, raw.toString().slice(0, 600), undefined, {
           preview: url.searchParams.get('live') === '1',
           review,
+          unlockPlanner,
           clauses: review && url.searchParams.get('clauses') === '1',
+          title: (url.searchParams.get('title') || '').slice(0, 40),
+          speakers: (url.searchParams.get('speakers') || '')
+            .split(/[,，]/)
+            .map((s) => s.trim().slice(0, 24))
+            .filter(Boolean)
+            .slice(0, 8),
         })
       })
     })

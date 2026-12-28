@@ -1,5 +1,22 @@
-// Local files stay on this computer. Send in windows and wait for the worker before adding more.
-export function transcribeFile(file, service, hints, report, finish, { review = false, trial = false } = {}) {
+function sendContext(socket, payload) {
+  if (socket?.readyState !== 1) return
+  try {
+    const frame = JSON.stringify(payload)
+    if (frame.length <= 1900) socket.send('context:' + frame)
+  } catch {
+    // A failed advisory update must not break the current audio stream.
+  }
+}
+
+// Decode locally. Send bounded windows to the selected service, after Home confirms any cloud import.
+export function transcribeFile(
+  file,
+  service,
+  hints,
+  report,
+  finish,
+  { review = false, trial = false, animation = false, title = '', speakers = [], confirmedUpload = false, contextPayload } = {},
+) {
   let pacing
   let closed = false,
     socket,
@@ -12,7 +29,9 @@ export function transcribeFile(file, service, hints, report, finish, { review = 
     finish(error)
   }
   async function run() {
-    if (!service.startsWith('whisper')) return close('录音导入仅支持本机听写')
+    if (!/^(?:whisper(?:-speakers)?|aliyun)$/.test(service))
+      return close('录音导入仅支持本机 Whisper 或百炼 Fun-ASR')
+    if (service === 'aliyun' && !confirmedUpload) return close('请先确认将这份录音发送至百炼转写')
     if (file.size > 100 * 1024 * 1024) return close('单个录音最大 100 MB')
     try {
       const decoder = new OfflineAudioContext(1, 1, 24000)
@@ -28,10 +47,16 @@ export function transcribeFile(file, service, hints, report, finish, { review = 
           '&live=' +
           (trial ? '1' : '0') +
           '&review=' +
-          (review ? '1' : '0'),
+          (review && service !== 'aliyun' ? '1' : '0') +
+          (title ? '&title=' + encodeURIComponent(title.slice(0, 40)) : '') +
+          (speakers.length ? '&speakers=' + encodeURIComponent(speakers.join(',')) : ''),
       )
-      socket.onopen = () => socket.send(hints || ' ')
-      socket.onclose = () => close('本机听写已中断')
+      socket.onopen = () => {
+        if (closed) return
+        socket.send(hints || ' ')
+        socket.send(animation ? 'animation:1' : 'animation:0')
+      }
+      socket.onclose = () => close('录音转写已中断')
       socket.onerror = () => close('无法连接本机服务')
       let pos = 0
 
@@ -45,10 +70,16 @@ export function transcribeFile(file, service, hints, report, finish, { review = 
         socket.send(frame)
       }
       socket.onmessage = (e) => {
-        const item = JSON.parse(e.data)
         if (closed) return
+        let item
+        try {
+          item = JSON.parse(e.data)
+        } catch {
+          return close('转写服务响应无效')
+        }
         if (item.end || item.error) return close(item.error)
         report(item)
+        if (!stopping && contextPayload && (item.ready || item.final)) sendContext(socket, contextPayload())
         if (trial && item.ready) {
           const step = () => {
             if (closed || stopping || socket.readyState !== 1) return
@@ -105,9 +136,14 @@ export function microphoneLink({
         '/api/forma/listen?provider=' +
         service +
         '&live=1&review=' +
-        (review && service !== 'aliyun' ? '1' : '0'),
+        (review && service !== 'aliyun' ? '1' : '0') +
+        (title ? '&title=' + encodeURIComponent(title.slice(0, 40)) : '') +
+        (speakers.length ? '&speakers=' + encodeURIComponent(speakers.join(',')) : ''),
     ),
   delays = [350, 1000, 2500],
+  animation = false,
+  title = '',
+  speakers = [],
 }) {
   const local = service === 'whisper' || service === 'whisper-speakers'
   let socket, timer, drainTimer, overload
@@ -166,7 +202,9 @@ export function microphoneLink({
     pacing = false
     timer = setTimeout(() => lost(ws), 20000)
     ws.onopen = () => {
-      if (!closed && ws === socket) ws.send(hints || ' ')
+      if (closed || ws !== socket) return
+      ws.send(hints || ' ')
+      ws.send(animation ? 'animation:1' : 'animation:0')
     }
     ws.onerror = ws.onclose = () => lost(ws)
     ws.onmessage = ({ data }) => {
@@ -227,6 +265,9 @@ export function microphoneLink({
   }
   open()
   return {
+    updateContext(payload) {
+      if (!closed && !stopping) sendContext(socket, payload)
+    },
     frame(data) {
       if (closed || stopping || !running) return
       if (!local) {

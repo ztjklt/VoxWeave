@@ -7,6 +7,13 @@ import { listening } from './listening.js'
 import { connectFun } from './funAsr.js'
 import { recognize } from './providers.js'
 import { privateTurn } from './topicEvents.js'
+import { explicitRemoval } from '../src/withdrawal.js'
+
+import { buildAsrContext, parseContextFrame } from './asrContext.js'
+import { disambiguate, findAmbiguity } from './disambiguate.js'
+import { detectRepair } from './asrRepair.js'
+import { animationPlan } from './animation.js'
+import { createDirector, shouldWait, WAIT_AFTER_MS } from './animationDirector.js'
 
 // Opt-in measurements for a local rehearsal. No recording, transcript,
 // glossary, filename or speaker identity goes into this channel.
@@ -16,9 +23,16 @@ const decodeTimes = channel('zhiyu.speech.decode')
 // A solo file can use longer phrases than the interactive mic. Keep
 // speaker-aware audio in short windows, so voice changes remain detectable.
 export function phraseWindow(provider, live) {
-  if (provider === 'whisper' && !live) return [15, 230]
-  return [provider === 'whisper' || provider === 'whisper-speakers' ? 4 : 6, 125]
+  // A deliberate pause in an imported interview often lasts less than
+  // a second. Split at that breath while preserving long continuous speech.
+  if (provider === 'whisper' && !live) return [4, 230]
+  if (provider === 'whisper' && live) return [8, 125]
+  return [provider === 'whisper-speakers' ? 4 : 6, 125]
 }
+// Local Whisper is single-slot and CPU-bound. Merge adjacent queued segments
+// instead of cutting the session when the decoder falls behind.
+const MAX_LOCAL_PENDING = 6
+const MAX_MERGE_BYTES = 125 * 4800
 const silencePower = 280 ** 2
 const breathPower = 175 ** 2
 // A pause can straddle two voiced packets. Count consecutive 10 ms
@@ -49,8 +63,43 @@ function relativePause(history, packet) {
   return history.slice(head - 21).every((value) => value <= threshold)
 }
 
+// A short answer can be only two or three packets. Before discarding it
+// as an energy spike, look for periodic voicing in the 80–400 Hz range.
+// Zero-mean autocorrelation excludes DC and isolated clicks. The decoder
+// still decides whether any word is present; no text is inferred here.
+function periodicVoice(buf) {
+  if (buf.length !== 4800) return false
+  const samples = new Float32Array(800)
+  let sum = 0
+  for (let i = 0; i < samples.length; i++) sum += samples[i] = buf.readInt16LE(6 * i)
+  const mean = sum / samples.length
+  let energy = 0
+  for (let i = 0; i < samples.length; i++) energy += (samples[i] -= mean) ** 2
+  if (energy < samples.length * silencePower) return false
+  for (let lag = 20; lag <= 100; lag++) {
+    let correlation = 0
+    for (let i = lag; i < samples.length; i++) correlation += samples[i] * samples[i - lag]
+    if (correlation >= 0.6 * energy) return true
+  }
+  return false
+}
+
 export function segmenter(push, commit, pause = 6, maxFrames = 125, liveLocal = false, adaptive = false) {
-  const history = []
+  // Plain Whisper can reject short noise bursts and trim the quiet tail.
+  // Keep streaming the draft independently; never duplicate speech as pre-roll.
+  const options = typeof liveLocal === 'object' ? liveLocal : {}
+  if (typeof liveLocal === 'object') {
+    liveLocal = !!options.liveLocal
+    adaptive = !!options.adaptive
+  }
+  const { trimTail = false, minFrames = 0, observe, discard } = options
+  const history = [], floor = [], chunk = []
+  let voiced = 0
+  const append = (buf, voice, remaining) => {
+    if (trimTail) chunk.push(buf)
+    else push(buf, voice, remaining)
+    observe?.(buf, voice, remaining)
+  }
   let leading = [],
     lastVoiced,
     trailingBins = 0,
@@ -60,19 +109,30 @@ export function segmenter(push, commit, pause = 6, maxFrames = 125, liveLocal = 
     quiet = 0,
     elapsed = 0,
     start = 0
-  function finish(early = false) {
-    if (spoken) commit(start, elapsed / 10, early ? pause + 1 : 0)
+  function finish(early = false, stop = false) {
+    const trim = trimTail ? quiet : 0
+    const shortVoice = trimTail && voiced >= 2 && voiced < minFrames &&
+      chunk.slice(chunk.length - spoken, chunk.length - trim).some(periodicVoice)
+    if (spoken && (voiced >= minFrames || shortVoice || (stop && quiet === 0))) {
+      // For very brief replies preserve the original 400 ms of end context
+      // for decoding, outside the final timestamp and next 300 ms pre-roll.
+      const release = shortVoice ? Math.min(4, Math.max(0, trim - 3)) : 0
+      for (const frame of chunk.slice(0, chunk.length - trim + release)) push(frame)
+      commit(start, (elapsed - trim) / 10, early ? pause + 1 : 0)
+    } else if (spoken) discard?.()
+    leading = trim ? chunk.slice(-Math.min(trim, 3)) : []
+    chunk.length = 0
+    voiced = 0
     // After an early cut retain the next deadline for continuous speech.
     // Only the following turn may borrow the saved time (at most 1 s).
     limit = early ? maxFrames + (maxFrames - spoken) : maxFrames
     spoken = quiet = trailingBins = 0
     lastVoiced = undefined
     history.length = 0
-    leading = []
     quietWindow = []
   }
   return {
-    finish,
+    finish: () => finish(false, true),
     get speaking() {
       return spoken > 0
     },
@@ -88,7 +148,12 @@ export function segmenter(push, commit, pause = 6, maxFrames = 125, liveLocal = 
         }
       } else for (let j = 0; j < buf.length; j += 2) power += buf.readInt16LE(j) ** 2
       const meanPower = power / (buf.length / 2)
-      const voice = meanPower > silencePower
+      if (options.adaptive) {
+        floor.push(Math.sqrt(meanPower))
+        if (floor.length > 20) floor.shift()
+      }
+      const threshold = floor.length ? Math.max(280, Math.min(600, ...floor) * 2.2) : 280
+      const voice = meanPower > threshold ** 2
       if (packet && voice && limit === maxFrames && relativePause(history, packet)) finish()
       // As a forced cut approaches, prefer a clean 150 ms breath to
       // splitting a word. Use the actual adjacent 10 ms bins, even if
@@ -125,9 +190,10 @@ export function segmenter(push, commit, pause = 6, maxFrames = 125, liveLocal = 
         history.push(...packet)
         if (history.length > 400) history.splice(0, 10)
       }
-      for (const chunk of leading) push(chunk, false)
+      for (const chunk of leading) append(chunk, false)
       leading = []
-      push(buf, voice, limit - spoken - 1)
+      append(buf, voice, limit - spoken - 1)
+      if (voice) voiced++
       spoken++
       quiet = voice ? 0 : quiet + 1
       if (quiet >= pause || spoken >= limit) return finish()
@@ -144,19 +210,20 @@ export function segmenter(push, commit, pause = 6, maxFrames = 125, liveLocal = 
   }
 }
 
-export function transcriptionSettings(hints) {
-  const keywords = hints
+export function transcriptionSettings(hints, context) {
+  const keywords = String(hints || '')
     .replace(/[<>]/g, ' ')
     .split(/[,，、；;\r\n]/)
     .map((s) => s.trim())
     .filter(Boolean)
     .slice(0, 20)
+  const guided = (context?.keywords || []).filter((k) => !/[<>\r\n]/.test(k)).slice(0, 20)
   return {
     model: 'gpt-live-transcribe',
     languages: ['zh-cn', 'en'],
     delay: 'low',
-    prompt: '以普通话为主的中文访谈、辩论或演讲，偶尔出现英文专有名词。使用简体中文。',
-    ...(keywords.length ? { keywords } : {}),
+    prompt: context?.prompt || '以普通话为主的中文访谈、辩论或演讲，偶尔出现英文专有名词。使用简体中文。',
+    ...(guided.length ? { keywords: guided } : keywords.length ? { keywords } : {}),
   }
 }
 
@@ -178,31 +245,81 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   // decision for the authoritative local record too, even if a later
   // partial or a spelling correction dropped the cue. No text is cached.
   const withheld = new Map()
+  const partialEnds = new Map()
+  const noRecord = /(?:别|不要|请勿)记录/u
+  const hiddenIntervals = []
+  let context = buildAsrContext({ hints })
   let upstream,
     frames = [],
     pending = 0,
+    tail,
+    backpressure = false,
     finishing = false,
     queue = Promise.resolve(),
     done = false
-  const send = (data) => {
-    if (offline && options.preview && data.id && data.partial && privateTurn(data.partial))
-      withheld.set(data.id, withheld.get(data.id) || /(?:别|不要|请勿)记录/u.test(data.partial))
-    if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(data))
+  let finalCount = 0
+  const recentFinals = []
+  // Flag false starts without ever rewriting or dropping the spoken text.
+  const annotateFinal = (msg) => {
+    if (typeof msg?.final !== 'string' || !msg.final || msg.replayed) return msg
+    const repair = detectRepair(msg.final, recentFinals)
+    recentFinals.push(msg.final)
+    if (recentFinals.length > 8) recentFinals.shift()
+    return {
+      ...msg,
+      ...(repair ? { repair } : {}),
+      ...(!msg.speaker && (!directFun || options.title !== undefined || options.speakers) ? { speakerNote } : {}),
+    }
   }
-  const fail = (message) => {
+  const send = (data) => {
+    if (data.id && data.partial) {
+      // Streaming deltas can split a privacy cue across adjacent frames.
+      const partial = data.replace ? data.partial : (partialEnds.get(data.id) || '') + data.partial
+      if (!data.replace) partialEnds.set(data.id, partial.slice(-24))
+      if (privateTurn(partial)) {
+        withheld.set(data.id, withheld.get(data.id) || noRecord.test(partial))
+        clearAnimation()
+      }
+    }
+    if (data.id && data.partial && withheld.has(data.id)) data = { ...data, private: true }
+    if (data.review && (noRecord.test(data.review) ||
+        hiddenIntervals.some(([start, end]) => data.to > start && data.at < end)))
+      data = { warning: '本段包含禁记要求，已略过复听结果。', at: data.at, to: data.to }
+    if (client.readyState !== WebSocket.OPEN) return
+    client.send(JSON.stringify(data))
+    // Keep the canvas in step with finalized turns during long sessions.
+    // A progress frame is advisory only: it never carries or replaces text.
+    if (typeof data?.final === 'string' && data.final && !data.replayed) {
+      finalCount++
+      if (finalCount % 3 === 0)
+        client.send(JSON.stringify({ progress: { finals: finalCount, at: clock / 10, pending } }))
+    }
+  }
+  const fail = (message, code) => {
     if (done) return
     done = true
-    send({ error: message })
+    send({ error: message, ...(code ? { code } : {}) })
     client.close()
   }
   let timeout = setTimeout(() => fail('语音服务连接超时'), 15000)
+  const startedAt = new Date().toISOString()
+  const speakerMode = provider === 'whisper-speakers' ? 'voice-separated' : 'not-separated'
+  const speakerNote = speakerMode === 'voice-separated' ? '按声纹区分发言人' : '未区分发言人'
+  const metaSpeakers = (Array.isArray(options.speakers) ? options.speakers : []).slice(0, 8)
+  const sessionTitle = String(options.title || '').trim().slice(0, 40)
+  let sessionReady = false
   const ready = () => {
+    sessionReady = true
     clearTimeout(timeout)
+    if (!directFun || options.title !== undefined || options.speakers) send({
+      meta: { title: sessionTitle, startedAt, speakerMode, speakers: metaSpeakers, speakerNote },
+    })
     send({ ready: true })
   }
   const end = (deadline = false) => {
     const discard = deadline && offline && reviews && jobs === reviews
     if (finishing && pending === 0 && (!jobs || discard) && dashDrained && !done) {
+      if (!deadline && (animationPumping || animationQueue.length)) return
       if (discard) {
         // An earlier slow read may be holding up results that are
         // already complete. At the deadline skip gaps, retaining order.
@@ -216,11 +333,151 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
       client.close()
     }
   }
-  const result = (text, id, speaker, at, details) => {
-    send({ final: text.trim(), id, speaker, at, ...details })
-    pending--
-    end()
+  // Optional beats do not block finals. Stop drains them up to the session deadline.
+  // One beat per finalized sentence, in order, driven by a session director so
+  // the first sentence creates the stage and every later sentence evolves it.
+  let animationOn = options.animation ?? env.ZHIYU_ANIMATION === '1'
+  let animationTheme = options.theme
+  const plan = options.planAnimation || animationPlan
+  const newDirector = () => createDirector({ plan, allowFallback: !options.planAnimation })
+  let director = newDirector()
+  let nextPaidAt = 0
+  async function plannerEnvironment() {
+    try {
+      await options.unlockPlanner?.()
+      // Optional calls must not retry past their short live deadlines.
+      return { ...env, retryDraft: false }
+    } catch {
+      return localOnly
+    }
   }
+  const localOnly = Object.freeze({ ZHIYU_ANIMATION_AI: '0' })
+  const animationQueue = []
+  let animationPumping = false,
+    lastAnimationAt = 0
+  const waitAfterMs = options.waitAfterMs ?? WAIT_AFTER_MS
+  const waitTimer =
+    waitAfterMs > 0
+      ? setInterval(() => {
+          if (done || !animationOn || finishing || !clock) return
+          if (!director.beat) {
+            const out = director.standby()
+            if (out?.animation && client.readyState === WebSocket.OPEN)
+              send({ animation: out.animation, id: 'standby', at: clock / 10, text: '' })
+            return
+          }
+          if (shouldWait(Date.now(), lastAnimationAt, director.waitingSent, true, waitAfterMs)) {
+            const out = director.waiting()
+            if (out?.animation && client.readyState === WebSocket.OPEN)
+              send({ animation: out.animation, id: 'wait-' + director.beat, at: clock / 10, text: '' })
+          }
+        }, Math.min(500, Math.max(80, Math.floor(waitAfterMs / 3))))
+      : null
+  waitTimer?.unref?.()
+  function pumpAnimation() {
+    if (animationPumping) return
+    animationPumping = true
+    Promise.resolve()
+      .then(async () => {
+        while (animationQueue.length && !done) {
+          const item = animationQueue.shift()
+          try {
+            const now = Date.now()
+            const paid = env.ZHIYU_ANIMATION_AI === '1' && now >= nextPaidAt
+            const plannerEnv = paid ? await plannerEnvironment() : localOnly
+            if (!animationOn || item.owner !== director || done) continue
+            if (paid) nextPaidAt = Date.now() + 3000
+            const out = await director.next(plannerEnv, item.text, item.snapshot, { theme: item.theme })
+            if (!animationOn || item.owner !== director) continue
+            if (!done && out?.animation && client.readyState === WebSocket.OPEN)
+              send({ animation: out.animation, id: item.id, at: item.at, text: item.text })
+          } catch {}
+        }
+      })
+      .finally(() => {
+        animationPumping = false
+        if (!done && animationOn && animationQueue.length) pumpAnimation()
+        if (finishing) end()
+      })
+  }
+  function clearAnimation() {
+    // In-flight planners may settle after a pause or revocation. Never let
+    // their old subject become the next director's focus, even after re-enable.
+    animationQueue.length = 0
+    director = newDirector()
+  }
+  function scheduleAnimation(text, id, at, details, snapshot) {
+    if (!animationOn || done || !text) return
+    if (details?.review || details?.captionCheck || details?.private) return
+    animationQueue.push({ text, id, at, snapshot, theme: animationTheme, owner: director })
+    lastAnimationAt = Date.now()
+    pumpAnimation()
+  }
+  // Keep optional corrections ordered even when a later cloud sentence
+  // arrives before a previous homophone decision. Fast paths stay synchronous.
+  const disambig = options.disambiguate || disambiguate
+  let finalQueue
+  let fileTurn = 0
+  let animationEpoch = 0
+  const capture = () => ({ snapshot: context, epoch: animationOn ? animationEpoch : null })
+  function emitFinal(item, { snapshot, epoch }, counted = false) {
+    const owner = director
+    // File imports run without partials, so there is no draft ID to inherit.
+    // Attach an immutable turn ID before any asynchronous disambiguation.
+    if (!item.id) item = { ...item, id: 'final-' + fileTurn++ }
+    const hidden = withheld.has(item.id) || privateTurn(item.final) || privateTurn(item.heard || '') || item.private
+    const restricted = hidden || explicitRemoval.test(item.final.trim()) || item.speakerReview != null || item.captionCheck
+    if (hidden) {
+      item = { ...item, private: true }
+      if (withheld.get(item.id) || noRecord.test(item.final) || noRecord.test(item.heard || '')) {
+        item = { ...item, final: '', heard: undefined }
+        hiddenIntervals.push([item.at, item.to ?? clock / 10])
+      }
+    }
+    withheld.delete(item.id)
+    partialEnds.delete(item.id)
+    if (restricted) {
+      clearAnimation()
+      recentFinals.length = 0
+    }
+    const emit = (fixed) => {
+      if (done) return
+      const msg = restricted ? item : annotateFinal(fixed
+        ? { ...item, final: fixed.text, heard: item.heard || fixed.audit.heard, audit: fixed.audit }
+        : item)
+      send(msg)
+      if (!restricted && owner === director && epoch === animationEpoch && !msg.repair) scheduleAnimation(msg.final, msg.id, msg.at, msg, snapshot)
+      if (counted) {
+        pending--
+        if (offline && backpressure && pending <= 2) {
+          backpressure = false
+          send({ backpressure: false, pending })
+        }
+      }
+      end()
+    }
+    const ambiguity = !restricted && findAmbiguity(item.final)
+    if (!finalQueue && !ambiguity) return emit()
+    jobs++
+    const task = (finalQueue || Promise.resolve()).then(async () => {
+      if (done) return
+      let fixed
+      if (ambiguity) {
+        try {
+          const modelEnv = env.ZHIYU_ASR_AI === '1' ? await plannerEnvironment() : localOnly
+          if (!done) fixed = await disambig(modelEnv, item.final, snapshot)
+        } catch { /* A failed optional correction must never drop the original. */ }
+      }
+      emit(fixed)
+    }).finally(() => {
+      jobs--
+      if (finalQueue === task) finalQueue = undefined
+      end()
+    })
+    finalQueue = task
+  }
+  const result = (text, id, speaker, at, details, captureAtCommit) =>
+    emitFinal({ final: text.trim(), id, speaker, at, ...details }, captureAtCommit, true)
   const tell = (data) => upstream?.readyState === WebSocket.OPEN && upstream.send(JSON.stringify(data))
   const waiting = [],
     starts = [],
@@ -237,7 +494,8 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
         usage: event.usage,
         seconds: durations.shift(),
       })
-      result(event.transcript || '', id, undefined, starts.shift())
+      const { at, captured } = starts.shift()
+      result(event.transcript || '', id, undefined, at, {}, captured)
       results.delete(id)
     }
   }
@@ -267,24 +525,29 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
     try {
       dash = connectFun(
         env,
-        hints,
+        context,
         {
           liveCanvas: directFun && options.preview === true,
           shortTurns: !!short,
           send(item) {
             send(item)
-            if (item.partial) short?.partial?.(item, clock * 100)
+            if (item.partial && !withheld.has(item.id)) short?.partial?.(item, clock * 100)
           },
           ready,
           fail,
           sentence(item, start, stop) {
+            const captured = capture()
             if (!audio || short) {
               if (short) short.reset(item.id)
               const complete = Number.isFinite(start) && Number.isFinite(stop) && stop > start
               // The final never waits behind a speculative decode. Re-listen to
               // the original interval separately for the presenter's math audit.
-              send({ ...item, ...(complete ? { to: stop / 1000 } : {}) })
-              if (!short || !complete || disabled || !mathSignal.test(item.final)) return
+              // File imports run without partials, so there is no draft ID to inherit.
+    // Attach an immutable turn ID before any asynchronous disambiguation.
+    if (!item.id) item = { ...item, id: 'final-' + fileTurn++ }
+    const hidden = withheld.has(item.id) || privateTurn(item.final)
+              emitFinal({ ...item, ...(complete ? { to: stop / 1000 } : {}) }, captured)
+              if (hidden || !short || !complete || disabled || !mathSignal.test(item.final)) return
               const clip = audio.slice(
                 Math.max(0, start - 200, stop - 27000),
                 Math.min(stop + 200, clock * 100),
@@ -321,7 +584,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
                     disableReview()
                   }
                 }
-                if (!done) send(item)
+                if (!done) emitFinal(item, captured)
               })
               .finally(() => {
                 jobs--
@@ -351,7 +614,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
           audio: {
             input: {
               format: { type: 'audio/pcm', rate: 24000 },
-              transcription: transcriptionSettings(hints),
+              transcription: transcriptionSettings(hints, context),
               turn_detection: null,
             },
           },
@@ -365,7 +628,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
       } catch {
         return fail('语音服务响应无效')
       }
-      if (e.type === 'session.updated') ready()
+      if (e.type === 'session.updated' && !sessionReady) ready()
       if (e.type === 'input_audio_buffer.committed') {
         waiting.push(e.item_id)
         flush()
@@ -393,6 +656,26 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
     send({ warning: '本机辅助听写暂不可用，云端转写仍在继续' })
   }
   if (allowReview && !offline) second = worker(hints, false, () => {}, disableReview)
+  // Refresh decoding context on the same connection. OpenAI Realtime accepts
+  // session.update mid-session; Fun-ASR accepts continue-task; local workers
+  // read the new prompt on their next JSON-line request.
+  function applyContext(frame) {
+    context = buildAsrContext(frame, { local: offline })
+    local?.setContext?.(context)
+    second?.setContext?.(offline ? context : buildAsrContext(frame, { local: true }))
+    dash?.setContext?.(context)
+    if (upstream?.readyState === WebSocket.OPEN) {
+      tell({
+        type: 'session.update',
+        session: {
+          type: 'transcription',
+          audio: {
+            input: { transcription: transcriptionSettings(hints, context), turn_detection: null },
+          },
+        },
+      })
+    }
+  }
   async function timedReview(pcm, limit = 8000) {
     let timer
     try {
@@ -430,7 +713,10 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   async function localReview(pcm) {
     if (!usePrimary && (second || !finishing)) {
       try {
-        second ||= separateReview(hints, false, () => {}, revertReview, true)
+        if (!second) {
+          second = separateReview(hints, false, () => {}, revertReview, true)
+          second.setContext?.(context)
+        }
         // A warm worker can temporarily take longer than real time when
         // the Mac is busy. Do not turn one slow 25 s span into primary
         // queue contention for the rest of the talk. A cold start keeps
@@ -508,50 +794,77 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
         byteCount += buf.length
       }
       if (offline || (!upstream && !dash) || allowReview) frames.push(buf)
-      extra.frame(buf, voice, remaining)
+      if (provider !== 'whisper') extra.frame(buf, voice, remaining, clock / 10)
     },
     (at, to, breath) => {
       const pcm = Buffer.concat(frames)
       const witness = local && options.preview ? extra.draftWitness() : ''
       const gapEvidence = local && options.preview ? extra.gapWitness() : undefined
       frames = []
-      if (!dash && ++pending > 8) return fail('转写积压，请检查网络后重试')
+      if (!dash && ++pending > 8 && !offline)
+        return fail('转写积压，请检查网络后重试', 'asr_backpressure')
+      const captured = capture()
+      const { snapshot, epoch } = captured
+      const localId = extra.commit(pcm, at, to, breath)
       if (upstream) {
-        starts.push(at)
+        starts.push({ at, captured })
         durations.push(byteCount / 48000)
         byteCount = 0
         tell({ type: 'input_audio_buffer.commit' })
       } else if (!dash) {
+        // Preserve speaker boundaries, timing witnesses and context snapshots.
+        // A merge is safe only while neither piece has been decoded or shown.
+        const mergeable = provider === 'whisper' && pending >= MAX_LOCAL_PENDING && tail &&
+          tail.snapshot === snapshot && tail.epoch === epoch && !tail.witness && !witness && !tail.gapEvidence && !gapEvidence &&
+          !withheld.has(localId) && !withheld.has(tail.localId) &&
+          tail.pcm.length + pcm.length <= MAX_MERGE_BYTES
+        if (offline && pending >= MAX_LOCAL_PENDING && !backpressure) {
+          backpressure = true
+          send({
+            backpressure: true, pending,
+            warning: mergeable ? '本机听写繁忙，已合并相邻语句，请稍候' : '本机听写繁忙，正在排队处理，请稍候',
+          })
+        }
+        if (mergeable) {
+          tail.pcm = Buffer.concat([tail.pcm, pcm])
+          tail.to = to
+          pending--
+          return
+        }
+        const task = { pcm, to, snapshot, epoch, localId, witness, gapEvidence }
+        if (offline) tail = task
         const queued = performance.now()
         queue = queue
           .then(async () => {
             if (done) return
+            if (tail === task) tail = undefined
+            const { pcm, to } = task
             if (local) {
               // A final syllable immediately before stop may be shorter
               // than the local decoder's 400 ms minimum. Pad only its
               // decoding copy, not the source clock, review PCM or ack.
-              const tail = options.preview && finishing && pcm.length < 19200
+              const audio = (provider === 'whisper' || (options.preview && finishing)) && pcm.length < 19200
                 ? Buffer.concat([pcm], 19200)
                 : pcm
               const { text, speaker, speakerReview, uncertainText, heard, gapReview, gapRestored } =
-                await measured('final', queued, () => local.run(tail, 'final', witness, undefined, gapEvidence))
+                await measured('final', queued, () => local.run(audio, 'final', witness, undefined, gapEvidence, snapshot))
               const lostRestriction = (withheld.has(localId) || (heard && privateTurn(heard))) &&
                 text && !privateTurn(text)
-              const omit = withheld.get(localId) || /(?:别|不要|请勿)记录/u.test(heard || '')
-              withheld.delete(localId)
+              const omit = withheld.get(localId) || [heard, text, gapReview, uncertainText].some((s) => noRecord.test(s || ''))
+              if (omit) hiddenIntervals.push([at, to])
               if (lostRestriction)
                 send({
                   ...(omit ? {} : { review: text, gapReview: true }), at, to,
                   warning: '本段出现过发布限制，未将有分歧的听写送入画布。',
                 })
-              else if (gapReview)
+              else if (gapReview && !omit)
                 send({
                   review: gapReview, at, to, gapReview: true,
                   warning: '这一段两次听写有分歧，候选内容已留在「长段复听」，请核对。',
                 })
               else if (!text && !uncertainText && gapEvidence && pcm.length >= 6 * 48000)
                 send({ warning: '这一段未能定稿，请核对原声或长段复听。', at, to })
-              if (uncertainText)
+              if (uncertainText && !omit)
                 send({
                   review: uncertainText,
                   captionCheck: true,
@@ -560,25 +873,36 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
                   warning: '发现疑似无关字幕，已单独保留在「长段复听」，未送入画布。',
                 })
               const details = {
-                ...(gapRestored && text && !lostRestriction ? { gapRestored: true } : {}),
+                ...(omit || lostRestriction ? { private: true } : {}),
+                ...(gapRestored && text && !omit && !lostRestriction ? { gapRestored: true } : {}),
                 ...(provider === 'whisper-speakers' ? { to, speakerReview } : {}),
-                ...(heard && !lostRestriction ? { heard } : {}),
+                ...(heard && !omit && !lostRestriction ? { heard } : {}),
               }
               result(
-                lostRestriction ? '' : text,
+                omit || lostRestriction ? '' : text,
                 localId,
                 speaker,
                 at,
                 options.preview ? { ...details, ack: Math.round(to * 10) } : details,
+                captured,
               )
-            } else result(await (options.recognize || recognize)(env, pcm, hints), localId, undefined, at)
+            } else {
+              const text = await (options.recognize || recognize)(env, pcm, snapshot.prompt)
+              result(text, localId, undefined, at, {}, captured)
+            }
           })
           .catch(() => fail(local ? '本机听写失败，请重试' : 'Gemini 听写失败，请检查网络、模型权限和余额'))
       }
-      const localId = extra.commit(pcm, at, to, breath)
     },
     ...(geminiDraft ? [10, 230] : phraseWindow(provider, options.preview)),
-    offline && options.preview,
+    provider === 'whisper' ? {
+      liveLocal: !!options.preview,
+      adaptive: true,
+      minFrames: 4,
+      trimTail: true,
+      observe: (buf, voice, remaining) => extra.frame(buf, voice, remaining, clock / 10),
+      discard: () => extra.discard(),
+    } : offline && options.preview,
     offline && options.preview,
   )
   client.on('message', (buf, binary) => {
@@ -594,7 +918,24 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
         send({ elapsed: clock / 10, ack })
       }
       if (input && clock % 10 === 0 && !input.speaking) extra.tick(clock / 10)
-    } else if (local && !binary && buf.toString() === 'pace') queue.then(() => send({ more: true }))
+    } else if (!binary && buf.toString().startsWith('context:')) {
+      const parsed = parseContextFrame(buf.toString())
+      if (parsed) {
+        applyContext(parsed)
+        if (parsed.theme) animationTheme = parsed.theme
+      }
+    } else if (!binary && (buf.toString() === 'animation:1' || buf.toString() === 'animation:0')) {
+      animationOn = buf.toString() === 'animation:1'
+      if (!animationOn) {
+        animationEpoch++
+        clearAnimation()
+      }
+    } else if (!binary && buf.toString() === 'pace') {
+      // File import paces frames with `pace` for both local Whisper and the
+      // Fun-ASR fallback; cloud live streams are pushed continuously.
+      if (local) queue.then(() => send({ more: true }))
+      else if (dash) send({ more: true })
+    }
     else if (!binary && buf.toString() === 'stop') {
       if (options.preview || allowReview) send({ elapsed: clock / 10 })
       input?.finish()
@@ -619,12 +960,14 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
       if (!done) timeout = setTimeout(() => {
         end(true)
         if (!done) fail('等待最后一句转写超时')
-      }, 40000)
+      }, offline && pending >= MAX_LOCAL_PENDING ? pending * 20000 : 40000)
     } else fail('音频格式无效')
   })
   client.on('error', () => client.close())
   client.on('close', () => {
     short?.stop?.()
+    clearInterval(waitTimer)
+    animationQueue.length = 0
     clearTimeout(timeout)
     done = true
     local?.stop()

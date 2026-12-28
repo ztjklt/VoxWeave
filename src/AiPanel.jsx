@@ -34,7 +34,6 @@ import {
   prefKey,
   reportGroups,
   reportMarkdown,
-  isDesktop,
   serverAvailable,
 } from './ai'
 import { CostPanel } from './CostPanel'
@@ -47,7 +46,7 @@ const addresses = {
   gemini: 'https://aistudio.google.com/apikey',
   openai: 'https://platform.openai.com/api-keys',
 }
-const storeNames = { env: '环境变量', keychain: 'Mac 钥匙串', memory: '仅本次服务', none: '未配置' }
+const storeNames = { env: '环境变量', keychain: '系统凭据库', memory: '仅本次服务', none: '未配置' }
 const icons = { minutes: FileText, writer: Workflow, art: Image, speech: AudioLines }
 function Frame({ title, close, children, icon: Icon, kind }) {
   return (
@@ -59,7 +58,7 @@ function Frame({ title, close, children, icon: Icon, kind }) {
           </span>
           <h2>{title}</h2>
           {kind === 'config' && serverAvailable && (
-            <kbd>{isDesktop || /mac/i.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
+            <kbd>{/mac/i.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
           )}
           <button aria-label="关闭" className="tool" onClick={close}>
             <X />
@@ -73,6 +72,7 @@ function Frame({ title, close, children, icon: Icon, kind }) {
 
 function Protocol({ status, choose, provider, update }) {
   const meta = status.credentials[provider]
+  const storage = meta.storeLabel || storeNames.keychain
   const [persist, keep] = useState(meta.canPersist),
     [feedback, show] = useState(null),
     [busy, wait] = useState(''),
@@ -113,11 +113,12 @@ function Protocol({ status, choose, provider, update }) {
         ok: true,
         checks: next.checks,
         text:
-          action === 'save'
+          next.notice ||
+          (action === 'save'
             ? '已保存，立即生效'
             : action === 'test'
               ? '已连接，仅查询了模型列表。实际调用还需对应权限和余额。'
-              : '已移除本次配置',
+              : '已移除本次配置'),
       })
     } catch (e) {
       show({ text: e.message })
@@ -192,7 +193,7 @@ function Protocol({ status, choose, provider, update }) {
                 disabled={!meta.canPersist || !!busy}
                 onChange={(e) => keep(e.target.checked)}
               />
-              {meta.canPersist ? '保存到这台 Mac 的钥匙串' : '钥匙串不可用，仅在本次服务中使用'}
+              {meta.canPersist ? '保存到' + storage : storage + '不可用，仅在本次服务中使用'}
             </label>
             <div className="key-actions">
               {replacement && (
@@ -231,8 +232,8 @@ function Protocol({ status, choose, provider, update }) {
                 {meta.deferred
                   ? meta.locked
                     ? '未授权 · 点「测试连接」重试'
-                    : 'Mac 钥匙串 · 已保存'
-                  : storeNames[meta.source]}
+                    : storage + ' · 已保存'
+                  : meta.source === 'keychain' ? storage : storeNames[meta.source]}
               </span>
             </div>
             <div className="key-actions">
@@ -436,6 +437,7 @@ function ModelRoutes({ status, openKeys, onChange }) {
         <span>
           {pref.writer === group2 && groupSummary}
           转写和导图用于新画布，纪要和配图在下次使用时生效。云端调用可能计费。
+          {status.setup?.dataFlow?.summary && <span className="model-data-flow">{status.setup.dataFlow.summary}</span>}
         </span>
       </div>
       <div className={'route-feedback' + (feedback?.error ? ' ai-error' : '')} role="status">

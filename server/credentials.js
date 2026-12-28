@@ -3,7 +3,8 @@ import { dashHost } from './funAsr.js'
 export const keychainService = (trial) => (trial === true ? '织语试用版 · API' : 'Forma Canvas · API')
 // Only inspect existence. Never request password output or capture any attributes.
 export function savedProviders(trial = false) {
-  if (process.platform !== 'darwin') return []
+  // Other native keyrings are queried once by vault.load().
+  if (process.platform !== 'darwin') return null
   const service = keychainService(trial)
   return Object.keys(names).filter(
     (p) =>
@@ -27,7 +28,6 @@ const endpoints = {
 
 // Use native bindings so a key is never put on a command line or in a file served by Vite.
 export async function macEntries(trial = false) {
-  if (process.platform !== 'darwin') return null
   const service = keychainService(trial)
   try {
     const { AsyncEntry } = await import('@napi-rs/keyring')
@@ -42,7 +42,8 @@ export function keyStore(base, entries) {
     issues = new Set()
   const deferred = new Map()
   const pending = new Map()
-  const deniedMessage = '未获钥匙串访问权限。请到「AI 设置 → API 密钥」选择该服务，点「测试连接」重试。'
+  const storeLabel = process.platform === 'win32' ? 'Windows 凭据管理器' : process.platform === 'darwin' ? 'Mac 钥匙串' : '系统钥匙串'
+  const deniedMessage = '未获' + storeLabel + '访问权限。请到「AI 设置 → API 密钥」选择该服务，点「测试连接」重试。'
   function stored(p, value) {
     deferred.delete(p)
     issues.delete(p)
@@ -117,6 +118,7 @@ export function keyStore(base, entries) {
             enabled: deferred.has(p) || (!!key && (p !== 'aliyun' || !!env.DASHSCOPE_WORKSPACE)),
             deferred: deferred.has(p),
             source: source[p],
+            storeLabel,
             tail: key.length >= 12 ? key.slice(-4) : '',
             canPersist: !!entries && !issues.has(p),
             locked: issues.has(p) || deferred.get(p) === 'denied',
@@ -134,7 +136,7 @@ export function keyStore(base, entries) {
         try {
           await entries[p].deleteCredential()
         } catch {
-          throw Error('未能从钥匙串移除，请解锁后重试')
+          throw Error('未能从' + storeLabel + '移除，请解锁后重试')
         }
       } else if (source[p] !== 'memory') throw Error('环境变量中的密钥需要在原配置中移除')
       restore(p)
@@ -164,10 +166,17 @@ export function keyStore(base, entries) {
         signal: AbortSignal.timeout(10000),
       })
       if (!res.ok)
-        throw Error(
-          res.status === 401 || res.status === 403
-            ? '密钥无效或权限不足，请检查服务商和密钥'
-            : '连接测试未通过，请检查网络或账户状态',
+        throw Object.assign(
+          Error(
+            res.status === 401 || res.status === 403
+              ? '密钥无效或权限不足（' + res.status + '），请检查服务商和密钥'
+              : res.status === 429
+                ? '服务商限流（429），请求过于频繁，请稍后再测试连接'
+                : res.status === 402
+                  ? '账户余额不足（402），请检查服务商余额'
+                  : '连接测试未通过（' + res.status + '），请检查网络或账户状态',
+          ),
+          { status: res.status, rateLimited: res.status === 429 },
         )
       const data = await res.json()
       if (p === 'aliyun') {
@@ -200,13 +209,13 @@ export function keyStore(base, entries) {
     }
     if (action !== 'save' || !input || typeof persist !== 'boolean') throw Error('请输入有效密钥')
     if (persist) {
-      if (!entries || issues.has(p)) throw Error('系统钥匙串不可用，可改用临时密钥')
+      if (!entries || issues.has(p)) throw Error(storeLabel + '不可用，可改用临时密钥')
       try {
         await entries[p].setPassword(
           p === 'aliyun' ? JSON.stringify({ key: input, workspace: space }) : input,
         )
       } catch {
-        throw Error('钥匙串写入失败，可改用临时密钥')
+        throw Error(storeLabel + '写入失败，可改用临时密钥')
       }
     }
     if (p === 'aliyun') env.DASHSCOPE_WORKSPACE = space

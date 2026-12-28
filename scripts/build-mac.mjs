@@ -1,3 +1,4 @@
+import { desktopFiles } from './desktop-files.mjs'
 import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -87,69 +88,7 @@ try {
   )
   // Only runtime dependencies and production assets can enter the app bundle.
   const include = (path) => cpSync(path, join(root, path), { recursive: true })
-  for (const name of ['main.js', 'menu.js', 'service.js', 'preload.cjs', 'edition.js'])
-    include('desktop/' + name)
-  for (const name of [
-    'ai',
-    'modelGroup',
-    'motion/feelings',
-    'motion/pictureNames',
-    'fieldWires',
-    'assetVectors',
-    'sceneEvidence',
-    'statementChecks',
-    'artDirection',
-    'model',
-    'visuals',
-    'visualSystem',
-    'terms',
-    'live',
-    'spokenExcerpt',
-    'series',
-    'overview',
-    'speechRelations',
-    'meetingGraph',
-    'engine/proposals',
-    'engine/evidence',
-    'engine/enrichment',
-    'engine/dictated',
-    'engine/surveyNotes',
-    'engine/clauseCoverage',
-    'engine/publicTerms',
-  ])
-    include('src/' + name + '.js')
-  for (const name of [
-    'archive',
-    'architecture',
-    'relationReview',
-    'backend',
-    'visualStrategy',
-    'credentials',
-    'funAsr',
-    'fieldProposals',
-    'fieldDraft',
-    'shortClauses',
-    'mapRoom',
-    'mapProtocol',
-    'mapViewer',
-    'formulaReview',
-    'enrichment',
-    'secondPass',
-    'illustration',
-    'listening',
-    'local',
-    'minutes',
-    'providers',
-    'remote',
-    'speech',
-    'usage',
-    'topicEvents',
-  ])
-    include('server/' + name + '.js')
-  include('server/phone.html')
-  include('server/mapViewer.html')
-  include('server/contribute.html')
-  include('server/local_asr.py')
+  for (const file of desktopFiles) include(file)
   for (const name of ['ws', '@napi-rs/keyring', '@napi-rs/keyring-darwin-arm64'])
     include('node_modules/' + name)
   cpSync('release/site', join(root, 'site'), { recursive: true })

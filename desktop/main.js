@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { menus } from './menu.js'
 import { configureDesktop, trialTitle } from './edition.js'
 
+const isMac = process.platform === 'darwin'
 const root = app.getAppPath()
 const edition = configureDesktop(app, JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')))
 let service, studio, audience
@@ -48,8 +49,8 @@ function createStudio() {
     minWidth: 900,
     minHeight: 600,
     backgroundColor: '#f7f1e7',
-    titleBarStyle: 'hidden',
-    trafficLightPosition: { x: 18, y: 24 },
+    titleBarStyle: isMac ? 'hidden' : 'default',
+    ...(isMac ? { trafficLightPosition: { x: 18, y: 24 } } : {}),
     webPreferences: {
       preload: join(root, 'desktop/preload.cjs'),
       sandbox: true,
@@ -149,11 +150,14 @@ function installSession() {
     if (permission === 'fullscreen') return reply(!!details.isMainFrame && canPresent(web))
     if (!trusted(web, permission) || !details.isMainFrame || details.mediaTypes?.join() !== 'audio')
       return reply(false)
-    systemPreferences.askForMediaAccess('microphone').then(reply, () => reply(false))
+    // macOS needs an explicit TCC prompt; Windows grants media via the normal
+    // Electron permission flow, so accept here and let the OS handle consent.
+    if (isMac) systemPreferences.askForMediaAccess('microphone').then(reply, () => reply(false))
+    else reply(true)
   })
 }
 async function start() {
-  process.env.ZHIYU_SPEECH_HOME = edition.speechHome
+  if (isMac || !process.env.ZHIYU_SPEECH_HOME) process.env.ZHIYU_SPEECH_HOME = edition.speechHome
   const { serveDesktop } = await import('./service.js')
   service = await serveDesktop(join(root, 'site'), edition.options)
   installSession()

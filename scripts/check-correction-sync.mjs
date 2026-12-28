@@ -1,3 +1,4 @@
+import { observeFieldPaint } from './field-paint-probe.mjs'
 // Real React / Studio / projector with a virtual mic and deterministic local
 // recognizer + writer responses. All HTTP and WS traffic stays in Playwright.
 import assert from 'node:assert/strict'
@@ -44,6 +45,7 @@ try {
     viewport: { width: 1440, height: 900 },
     serviceWorkers: 'block',
   })
+  await context.addInitScript(observeFieldPaint)
   context.setDefaultTimeout(12000)
   const errors = [],
     calls = []
@@ -121,7 +123,7 @@ try {
   const old = '计划招收120人',
     now = '计划招收150人'
   const graph = async (p) =>
-    p.locator('.field-node').evaluateAll((nodes) => nodes.map((n) => [n.dataset.id, n.textContent]))
+    p.locator('.field-node').evaluateAll((nodes) => nodes.map((n) => [n.dataset.id, window.painted(n)]))
   const before = await graph(screen)
   const ids = before.filter(([, text]) => text.includes(old)).map(([id]) => id)
   assert.equal(ids.length, 2, JSON.stringify(before))
@@ -151,7 +153,7 @@ try {
   }, ids)
   await click('保存并更新画布')
   for (const p of [host, screen]) {
-    await p.locator('.field-node').filter({ hasText: now }).first().waitFor()
+    await p.waitForFunction((t) => [...document.querySelectorAll('.field-node')].some(n => window.painted(n).includes(t)), now)
     const g = await graph(p)
     assert.ok(g.some(([id, text]) => id === ids[0] && text.includes(now)))
     assert.ok(g.some(([id, text]) => id === ids[1] && text.includes(old)))
@@ -159,7 +161,7 @@ try {
   assert.deepEqual(await screen.evaluate(() => window.dropped), [])
   assert.ok(await record.filter({ hasText: '150人' }).count())
   await screen.waitForFunction((t) => {
-    const el = [...document.querySelectorAll('.field-node')].find((el) => el.textContent.includes(t))
+    const el = [...document.querySelectorAll('.field-node')].find((el) => window.painted(el).includes(t))
     const r = el?.getBoundingClientRect()
     return r && r.x > 3 && r.right < innerWidth && r.y > 3 && r.bottom < innerHeight
   }, now)
@@ -168,7 +170,7 @@ try {
   await host.locator('.studio-actions').getByText('撤销').click()
   await screen.waitForFunction(
     (t) =>
-      [...document.querySelectorAll('.field-node')].filter((n) => n.textContent.includes(t)).length === 2,
+      [...document.querySelectorAll('.field-node')].filter((n) => window.painted(n).includes(t)).length === 2,
     old,
   )
   assert.ok(await record.filter({ hasText: '120人' }).count())
@@ -193,12 +195,12 @@ try {
   await shot('03核对')
   assert.deepEqual(await graph(screen), before)
   await save.click()
-  await screen.locator('.field-node').filter({ hasText: '拟录取160人' }).first().waitFor()
+  await screen.waitForFunction((t) => [...document.querySelectorAll('.field-node')].some(n => window.painted(n).includes(t)), '拟录取160人')
   assert.ok((await graph(screen)).some(([id, text]) => id === ids[1] && text.includes(old)))
   await host.locator('.studio-actions').getByText('撤销').click()
   await screen.waitForFunction(
     (t) =>
-      [...document.querySelectorAll('.field-node')].filter((n) => n.textContent.includes(t)).length === 2,
+      [...document.querySelectorAll('.field-node')].filter((n) => window.painted(n).includes(t)).length === 2,
     old,
   )
   assert.deepEqual(await graph(screen), before)

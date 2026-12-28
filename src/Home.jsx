@@ -28,6 +28,7 @@ import { routesFor, textCanvas, textLimit } from './launch'
 import { visualExample, pierExample } from './editorial'
 import { RidgeSignature } from './RidgeSignature.jsx'
 import { emphasisExample } from './FrequencyDemo'
+import { TermTools } from './TermTools.jsx'
 import { Scenarios } from './Scenarios'
 import { wetlandDuration } from './wetlandTiming.js'
 import { lectureExamples } from './lectureExamples.js'
@@ -83,6 +84,10 @@ export function Home({
   })
   const [structure, setStructure] = useState(true)
   const [relations, setRelations] = useState(true)
+  const [animationChoice, setAnimation] = useState(null)
+  const animationOn = animationChoice ?? status?.animation === true
+  const [cleanTurns, setCleanTurns] = useState(false)
+  const [approvedFile, confirmUpload] = useState(null)
   const picker = useRef(null)
   const [offline, unavailable] = useState(false)
   const [drawer, library] = useState(() => {
@@ -137,17 +142,22 @@ export function Home({
   )
   const isText = mode === 'text',
     importing = mode === 'file'
+  const cloudImport = importing && isCloud(speech)
   const speechList = options.speech.filter(
     ([id]) =>
-      (!importing || id.startsWith('whisper')) &&
+      (!importing || id.startsWith('whisper') || id === 'aliyun') &&
       (id === 'whisper-speakers' ? status?.whisper && status.speakers : status?.[id]),
   )
   const writerList = options.writer.filter(([id]) => usable(status || {}, id))
   const length = isText ? text.trim().length : 0
   const ready =
-    status && !busy && (isText ? length > 0 && length <= textLimit : !!speech && (!importing || !!file))
+    status && !busy &&
+    (isText
+      ? length > 0 && length <= textLimit
+      : !!speech && (!importing || (!!file && (!cloudImport || approvedFile === file))))
   function pick(f) {
     if (!f) return
+    confirmUpload(null)
     attach(null)
     if (f.size > 104857600) return fail('单个录音最多 100 MB')
     if (!f.type.startsWith('audio/') && !/\.(mp3|wav|m4a|flac|ogg|aac|webm)$/i.test(f.name))
@@ -185,11 +195,14 @@ export function Home({
         records: [],
         review: localReview(status, speech),
         ...art.options,
-        ...(explore && {motionSession:true}),
+        ...(explore && { motionSession: true }),
+        ...(!isText && { animation: animationOn, cleanTurns }),
       }
       if (isText) Object.assign(data, await textCanvas({ title: titleValue, text, writer, sceneMode }))
-      else if (importing) data.audioFile = file
-      else {
+      else if (importing) {
+        data.audioFile = file
+        data.confirmedUpload = cloudImport && approvedFile === file
+      } else {
         data.recordNow = true
         data.startWithCaptions = explore
       }
@@ -387,6 +400,7 @@ export function Home({
                         key={key}
                         aria-pressed={mode === key}
                         onClick={() => {
+                          confirmUpload(null)
                           switchMode(key)
                           fail('')
                         }}
@@ -423,7 +437,7 @@ export function Home({
                       <ArrowUpFromLine size={20} />
                       <span>
                         {file ? file.name : '拖入录音，或点此选择文件'}
-                        <small>本机听写 · 最长 30 分钟 · 100 MB 以内</small>
+                        <small>{cloudImport ? '云端听写 · 百炼 Fun-ASR' : '本机听写'} · 最长 30 分钟 · 100 MB 以内</small>
                       </span>
                     </button>
                   ) : (
@@ -463,24 +477,57 @@ export function Home({
                         />
                       )}
                       {!isText && (
-                        <input
-                          value={hints}
-                          onChange={(e) => hint(e.target.value)}
-                          maxLength={120}
-                          placeholder={
-                            speech.startsWith('whisper')
-                              ? '专名词表，如 良渚=梁祖/梁主'
-                              : '人名、产品名等专有名词（选填）'
-                          }
-                          title={
-                            speech.startsWith('whisper')
-                              ? '逗号分隔。只填专名用于提示，正字=误写/误写 还会替换同场错词，可核对原识别。'
-                              : '专有名词'
-                          }
-                          aria-label="专有名词"
-                        />
+                        <>
+                          <input
+                            value={hints}
+                            onChange={(e) => hint(e.target.value)}
+                            maxLength={600}
+                            placeholder={
+                              speech.startsWith('whisper')
+                                ? '专名词表，可选场景词表或导入；正字=误写/误写'
+                                : '人名、产品名等专有名词（选填）'
+                            }
+                            title={
+                              speech.startsWith('whisper')
+                                ? '逗号分隔。只填专名用于提示，正字=误写/误写 还会替换同场错词，可核对原识别。'
+                                : '专有名词'
+                            }
+                            aria-label="专有名词"
+                          />
+                          <TermTools value={hints} onChange={hint} />
+                        </>
                       )}
                     </div>
+                  )}
+                  {details && !isText && (
+                    <label className="save-toggle home-animation">
+                      <input
+                        type="checkbox"
+                        checked={animationOn}
+                        onChange={(e) => setAnimation(e.target.checked)}
+                      />
+                      讲者端显示 2D 动画浮窗，支持本场回放{status?.animationAI ? '（云端编排，可能计费）' : '（本机生成）'}
+                    </label>
+                  )}
+                  {details && !isText && (
+                    <label className="save-toggle home-animation">
+                      <input
+                        type="checkbox"
+                        checked={cleanTurns}
+                        onChange={(e) => setCleanTurns(e.target.checked)}
+                      />
+                      整理提纲时跳过疑似口误和重复句，保留原文供核对
+                    </label>
+                  )}
+                  {cloudImport && file && (
+                    <label className="save-toggle home-animation">
+                      <input
+                        type="checkbox"
+                        checked={approvedFile === file}
+                        onChange={(e) => confirmUpload(e.target.checked ? file : null)}
+                      />
+                      同意将这份录音发送至百炼 Fun-ASR 转写，可能产生费用
+                    </label>
                   )}
                 </div>
                 {art.buttons}
@@ -553,12 +600,14 @@ export function Home({
               ) : status && !isText && !speech ? (
                 <strong>
                   {importing
-                    ? '导入录音需要本机 Whisper 听写环境'
+                    ? '导入录音需要本机 Whisper 听写环境，或已配置百炼 Fun-ASR 云端回退'
                     : '请在模型设置中配置语音转写，或粘贴文字生成'}
                 </strong>
               ) : (
                 [
                   !isText && isCloud(speech) && '音频发送至 ' + serviceName(speech),
+                  !isText && animationOn && status?.animationAI && '公开发言送至云端编排动画',
+                  !isText && status?.asrAI && '疑似同音词送至云端消歧',
                   writer === group2
                     ? mode !== 'voice'
                       ? 'GPT-6.2 Sol 整理文字'
@@ -571,7 +620,7 @@ export function Home({
                   .join('，') +
                 (reviewEnabled
                   ? '，含云端复核，另计费'
-                  : isCloud(speech) || isCloud(writer)
+                  : isCloud(speech) || isCloud(writer) || (!isText && (status?.asrAI || (animationOn && status?.animationAI)))
                     ? '，可能计费'
                     : '')
               )}
