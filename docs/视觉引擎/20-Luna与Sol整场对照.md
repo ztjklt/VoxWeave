@@ -1,6 +1,6 @@
 # Luna 和两个 Sol 版本怎样整理同一场演讲
 
-2026 年 12 月 15 日　[同一时刻看两张画布](../../previews/混合模型试跑/画布对照.html) · [五组文案盲选和九组成本试算](../../previews/混合模型试跑/选模型.html) · [上一轮对照](19-模型选择与成本实测.md)
+2026 年 12 月 15 日　同一时刻看两张画布<sup>本机 1</sup> · [五组文案盲选和九组成本试算](../../previews/混合模型试跑/选模型.html) · [上一轮对照](19-模型选择与成本实测.md)
 
 在这场演讲中，GPT-6.2 Sol low 最能区分议题，也保留了更多具体事实。它的首轮写入较慢，片尾要点多。若先试一种主模型，我会选它做提炼与归组，保留 Luna 作为低延迟对照。产品默认配置未变。
 
@@ -59,3 +59,10 @@ node scripts/model-trial/report.mjs --expanded
 node scripts/model-trial/check-compare.mjs
 node scripts/model-trial/smoke.mjs --expanded
 ```
+
+<details>
+<summary>本机材料索引 · 下列路径相对项目根目录，仅供核对历史记录，未随仓库分发</summary>
+
+1. `previews/混合模型试跑/画布对照.html`
+
+</details>

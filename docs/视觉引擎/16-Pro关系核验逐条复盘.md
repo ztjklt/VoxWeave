@@ -1,6 +1,6 @@
 # Pro 的 17 条提议为何没有新增连线
 
-2026 年 12 月 14 日 · [上轮录像](../../previews/关系画布实录/从这里看.html) · [逐条核验与三次单项复算](../../output/观众探索验证/跨核心关系审计/逐条核验与单项复算.json) · [录制时代码](../../output/观众探索验证/关系画布实跑/实录版代码/src/engine/connections.js)
+2026 年 12 月 14 日 · 上轮录像<sup>本机 1</sup> · 逐条核验与三次单项复算<sup>本机 2</sup> · 录制时代码<sup>本机 3</sup>
 
 ## 先纠正统计口径
 
@@ -63,3 +63,12 @@
 可借鉴 [Graphiti 的来源与时效记录](https://github.com/getzep/graphiti)、[fCoSE 的位置与对齐约束](https://github.com/iVis-at-Bilkent/cytoscape.js-fcose)。这些工具能辅助组织证据和布局，不能替代对讲者真实意思的核对。
 
 本轮本机项目增量为 DeepSeek 0 次、0 token、¥0，GPT 0 次、0 token、$0，Gemini 0 次、0 token、$0。只重放已存结果，无新增 ASR、模型或生图调用，不计开发助手本身的开销，不代表全账户账单。
+
+<details>
+<summary>本机材料索引 · 下列路径相对项目根目录，仅供核对历史记录，未随仓库分发</summary>
+
+1. `previews/关系画布实录/从这里看.html`
+2. `output/观众探索验证/跨核心关系审计/逐条核验与单项复算.json`
+3. `output/观众探索验证/关系画布实跑/实录版代码/src/engine/connections.js`
+
+</details>

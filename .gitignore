@@ -88,8 +88,13 @@ id_dsa
 !/tests/fixtures/engine/turns.ndjson
 
 # 实录、临时导出与生成预览。已经跟踪的演示页仍需复核差异。
-/output/
-/previews/
+# 旧版已公开的两篇说明可继续校订，其他输出和预览仍保留在本机
+/output/*
+!/output/织语视觉引擎功能与优化方向.md
+/previews/*
+!/previews/多核心画布/
+/previews/多核心画布/*
+!/previews/多核心画布/复盘说明.md
 /Forma.html
 *.wav
 *.aif
