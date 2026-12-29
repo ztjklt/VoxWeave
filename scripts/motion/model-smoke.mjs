@@ -1,8 +1,8 @@
 // Opt-in, single-shot smoke test. No microphone, path argument, dialogue
 // script, reference transcript or glossary. See scripts/audio.mjs for provenance.
 import { execFileSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { baseline, readAudio } from '../speech-baseline.mjs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -22,9 +22,8 @@ const scene = import.meta.main && process.argv[2] === '--live-scene'
 const firstFrame = scene ? 132 : 0
 const frames = scene ? 155 : 132
 const frameBytes = 4800
-const hash = '2bc603cb26b9b4275f36f2a3a3425d0a552e4912282f25a123b48c1da768a8c0'
 const scope = {
-  sample: 'public/art/interview.mp3',
+  sample: baseline.audio.path,
   offset: firstFrame / 10,
   seconds: frames / 10,
   pcm: '24000 Hz mono PCM16LE, 100 ms/frame, 1x',
@@ -40,8 +39,7 @@ function check(condition, message) {
 }
 
 function sample() {
-  const source = readFileSync(new URL('../../public/art/interview.mp3', import.meta.url))
-  check(createHash('sha256').update(source).digest('hex') === hash, '合成访谈文件指纹不符，取消发送')
+  const source = readAudio()
   const pcm = execFileSync(
     'ffmpeg',
     [

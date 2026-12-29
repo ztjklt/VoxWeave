@@ -2,6 +2,14 @@
 
 [执行规范](AGENTS.md) · [产品愿景](PROJECT_VISION.md) · [总计划与验收条件](MASTER_PLAN.md)
 
+**2026-12-29 · 协作与仓库检查**　基于 `fde6be3`，范围只含协作、提交检查与合成回归。产品研发和真人验收状态沿用下文。
+
+| 项目 | 状态 | 可复核证据与边界 |
+| --- | --- | --- |
+| 公开提交检查 | 已完成 | [.gitignore](.gitignore)、[暂存检查](scripts/check-staged.mjs) 和 [隔离测试](tests/repo-privacy.test.js)。测试覆盖强制暂存、暂存后又改工作副本、凭据、号码和 10 MiB 文件。手动执行，不扫描图片像素或改写历史 |
+| 统一事实入口 | 已完成 | [Claude Code](CLAUDE.md) 引用[共同规范](AGENTS.md)和[事实索引](PROJECT_FACTS.md)，测试、产品状态和计划分别指向原始依据 |
+| 统一合成回归 | 已完成 | [清单](tests/fixtures/speech/interview-v1.json) 与 [错配测试](tests/speech-baseline.test.js)。`npm run check:audio` 校验通过，`npm run check:asr` 本机 Whisper 无专名整段重听，18 段定稿，字错 12/388（3.09%）。合成语音，不计入未见真人、现场延迟或画布理解验收 |
+
 **更新于 2026-12-28。** 本机 Mac 应用整理已完成。产品架构仍在技术方案讨论阶段，原研发和演示验收范围不变。
 
 **下一次从 S1 开始**　查同一笔账时，插入一句“我正在做视频”，该不该换主画面？把它和明确转题、临时改口、回访放在一起推演。列出系统在每个时刻可用的信息和选择依据，再讨论 S2–S4。先讨论通用方法，不为这段录音加关键词。

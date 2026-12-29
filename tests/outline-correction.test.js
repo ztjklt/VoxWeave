@@ -1,3 +1,4 @@
+import { syntheticMobile } from './fixtures/privacy.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { correctionPatch, correctionUndo, retainPointSources } from '../src/corrections.js'
@@ -131,7 +132,7 @@ test('原本有其他核对任务时不代为解除，私密、待核对、撤�
     '收回，改为150人',
     '请保密，今年拟招收150人。',
     '口误，更正为150人',
-    '联系方式13812345678',
+    '联系方式' + syntheticMobile,
     '今年讲者拟招收150人。',
   ]) {
     assert.equal(outlineCorrection(data, draft(text)), null)

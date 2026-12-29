@@ -1,5 +1,7 @@
 # 织语 VoxWeave · 无限画布演示台
 
+[项目事实与统一测试音频](PROJECT_FACTS.md) · [团队与 Codex 规范](AGENTS.md) · [Claude Code 入口](CLAUDE.md)
+
 > 从 GitHub 下载后，可直接用浏览器打开 [Forma.html](./Forma.html)、[视觉引擎导览](./previews/视觉引擎导览/织语视觉引擎.html) 或 [观众探索试演](./previews/观众探索实演/实时画布·离线试演.html)。下文及研发记录中涉及原声节目、完整实录、测试日志和 Mac 试用包的链接依赖开发机上的本地文件，仓库未附带这些文件。
 
 [六屏试演](http://127.0.0.1:5173/?open=story) · [打开本机首页](http://127.0.0.1:5173/) · [直接试演滨水步道夜谈](http://127.0.0.1:5173/?open=roundtable) · [工作台操作实录](./previews/织语工作台实录.mp4) · [现场评审与验证](./织语现场使用评审.md)

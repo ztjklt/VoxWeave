@@ -10,6 +10,8 @@
     "build:explore": "vite build && node scripts/standalone.mjs --explore-only",
     "check:explore": "node scripts/audience-field/check-ui.mjs",
     "test": "node --test tests/*.test.js",
+    "check:audio": "node scripts/speech-baseline.mjs",
+    "check:staged": "node scripts/check-staged.mjs",
     "check:asr": "node scripts/check-asr.mjs",
     "check:writer": "node scripts/check-writer.mjs",
     "build:mac": "vite build --mode desktop --outDir release/site && node scripts/icons.mjs && node scripts/build-mac.mjs",
