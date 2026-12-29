@@ -1,4 +1,5 @@
 import { hiddenSpeech } from './speechRelations.js'
+import { localFrameReceipts } from './captionTiming.js'
 import { projectionPolicy } from './stageRelations.js'
 
 // The live worklet already has the PCM16 RMS. Use the same scale for
@@ -25,7 +26,7 @@ export function drafts(captions, getSession) {
   let latest, policy, previous
   return (item, speakerReview) => {
     if (item.stopping || item.reconnecting || item.restart) {
-      captions?.clear()
+      captions?.clear(item.stopping ? 'stop' : 'reconnect')
       if (item.stopping) captions = null // still drain finals into the transcript
       if (item.restart) {
         open.clear()
@@ -35,6 +36,7 @@ export function drafts(captions, getSession) {
     }
     const id = item.id ?? 'current'
     const final = 'final' in item
+    const starting = !final && !open.has(id) && typeof item.partial === 'string'
     const turn = open.get(id) || { text: '', token: {} }
     if (final) {
       if (!open.has(id) && !latest) latest = turn // providers without drafts
@@ -47,6 +49,7 @@ export function drafts(captions, getSession) {
     if (captions && turn === latest) {
       const text = final ? item.final : turn.text
       const live = getSession()
+      if (starting) captions.follows?.(turn.token, live?.records?.at(-1))
       if (live && previous !== live) {
         policy = projectionPolicy(live)
         previous = live
@@ -70,11 +73,19 @@ export function drafts(captions, getSession) {
       // Providers open the following turn with an empty hypothesis, often
       // on the very same tick as the final. That is not a retraction.
       if (turn.blocked || !text.trim()) {
-        if (turn.blocked || turn.sent) captions.clear()
+        if (turn.blocked || turn.sent)
+          captions.clear(turn.blocked ? 'withheld' : final ? 'emptyFinal' : 'emptyDraft')
       } else if (!item.checking && (final || text !== turn.sent)) {
         // A provider may repeat the same hypothesis during silence. Don't
         // keep restarting the pause timer or sending it to the projector.
-        captions.text(text, final, turn.token, turn.sent)
+        // Timing stays in the presenter process. Do not forward speaker
+        // labels, provider IDs or recognition results to the observer.
+        captions.text(text, final, turn.token, turn.sent, {
+          startMs: Number.isFinite(item.at) ? item.at * 1000 : item.audioSpan?.startMs,
+          endMs: Number.isFinite(item.to) ? item.to * 1000 : item.audioSpan?.endMs,
+          ackBoundaryMs: final ? localFrameReceipts.get(item) : undefined,
+          speakerAssigned: !!item.speaker,
+        })
         turn.sent = text
       }
     }
@@ -92,9 +103,75 @@ export function clockLabel(seconds) {
     .map((v) => String(v).padStart(2, '0'))
     .join(':')
 }
+
+// Only the presenter sees this hint. It never confirms a person or grants
+// a transcript line to the projector, audio service or writer.
+function reviewable(row) {
+  return !!row?.recorded && !!row.speakerReview && !row.private && !row.withdrawn &&
+    !row.partial && !row.draft && !row.provisional && row.final !== false &&
+    !row.captionCheck && !row.checking && !hiddenSpeech(row.text) && !!row.text.trim()
+}
+
+export function speakerHold(records, recording) {
+  if (!records?.length) return null
+  let first = -1, count = 0, short = true
+  // While speaking, only surface consecutive completed rows at the end.
+  // Once stopped, the first unresolved item in the session is actionable.
+  for (let i = records.length - 1; i >= 0; i--) {
+    if (!reviewable(records[i])) {
+      if (recording) break
+      continue
+    }
+    first = i
+    count++
+    if (records[i].speakerReview !== 'short') short = false
+  }
+  return count >= (recording ? 2 : 1) ? { first, count, short } : null
+}
+
+// Moving to the next line is navigation, never an approval. Keep the original
+// object and its text so a later edit cannot redirect a queued click.
+export function speakerCheckFrom(session, start) {
+  if (!session?.id || session.accountPause || session.speech !== 'whisper-speakers' ||
+      !Number.isSafeInteger(start) || start < 0) return null
+  for (let first = start; first < (session.records?.length || 0); first++) {
+    const row = session.records[first]
+    if (!reviewable(row)) continue
+    return { first, row, session: session.id, text: row.text, reason: row.speakerReview, speaker: row.speaker }
+  }
+  return null
+}
+
+export function sameSpeakerCheck(session, target) {
+  if (!target || session?.accountPause) return false
+  const row = session?.records?.[target.first]
+  return !!session && session.id === target.session && row === target.row && reviewable(row) &&
+    row.text === target.text && row.speakerReview === target.reason && row.speaker === target.speaker
+}
+
+export const speakerNotes = Object.freeze({
+  short: '语音太短，未编号',
+  uncertain: '音色匹配不确定',
+  change: '前后音色不同，可能需要拆段',
+  restart: '续录后重新编号，请确认发言人',
+})
+
+export function speakerReviewLabel(reason, labels = speakerNotes) {
+  if (!reason) return ''
+  return typeof reason === 'string' && Object.hasOwn(labels, reason)
+    ? labels[reason]
+    : '请核对这段话的发言人'
+}
+
+// A proposed identity stays available in the correction editor. It is not
+// a reliable byline for the transcript, clipboard or plain text file.
+export function transcriptSpeaker(row) {
+  return row.speakerReview ? '发言人待核对' : row.speaker || ''
+}
+
 export function transcriptText(records) {
   return records
-    .map((r) => [r.to ? r.at + ' – ' + r.to : r.at, r.speaker, r.text].filter(Boolean).join('　'))
+    .map((r) => [r.to ? r.at + ' – ' + r.to : r.at, transcriptSpeaker(r), r.text].filter(Boolean).join('　'))
     .join('\n\n')
 }
 
@@ -113,8 +190,15 @@ export function speakerSession(records, highWater = 0) {
       seen.clear()
     },
     identify(number, review) {
+      if (review && (typeof review !== 'string' || !Object.hasOwn(speakerNotes, review))) {
+        review = 'uncertain'
+      }
+      if (number != null && (!Number.isInteger(number) || number < 1 || number > 6)) {
+        return { speaker: '', review: 'uncertain', highWater }
+      }
       if (!number) return { speaker: '', review, highWater }
       const id = offset + number
+      if (!Number.isSafeInteger(id)) return { speaker: '', review: 'uncertain', highWater }
       highWater = Math.max(highWater, id)
       if (offset && !seen.has(id)) review ||= 'restart'
       seen.add(id)

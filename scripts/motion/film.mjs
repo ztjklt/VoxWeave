@@ -163,7 +163,9 @@ function step(time) {
       const who = event.final && speakers.identify(event.speaker, event.speakerReview)
       merge(event, who?.review)
       if (who)
-        session = { ...session, records: [...session.records, { speaker: who.speaker, text: event.final }] }
+        session = { ...session, records: [...session.records, {
+          speaker: who.speaker, text: event.final, ...(who.review && { speakerReview: who.review }),
+        }] }
     }
     while (nextShot < shots.length && shots[nextShot].time <= now) {
       const packet = shots[nextShot++]

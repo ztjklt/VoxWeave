@@ -195,6 +195,32 @@
   color: #bd402c;
   background: #fce7df;
 }
+.app main .stage-controls .stage-follow {
+  width: auto;
+  padding-inline: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  color: var(--accent);
+  background: var(--pressed);
+}
+.stage-controls .stage-follow kbd {
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font: 600 11px/1.2 system-ui;
+}
+@media (max-width: 660px) {
+  .app main .stage-controls .stage-follow {
+    width: 36px;
+    justify-content: center;
+    padding-inline: 0;
+  }
+  .stage-controls .stage-follow :is(span, kbd) {
+    display: none;
+  }
+}
 .stage-stop svg {
   fill: currentColor;
   scale: 0.7;
@@ -523,6 +549,81 @@
     cursor: default;
   }
   .transcript-window:has(.transcript-dock[aria-pressed='true']) .side-title::before {
+    display: none;
+  }
+}
+
+/* The document and the view switch share one line. Give actions a line of
+   their own before a narrow or zoomed viewport squeezes the Back target.
+   Menu positions must follow the new height without covering the title. */
+@media (max-width: 479px) {
+  .app .app-header {
+    --compact-header: 84px;
+    height: var(--compact-header);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 38px 36px;
+    align-content: center;
+    gap: 2px 8px;
+    padding-inline: 8px;
+  }
+  .app .app-header .left-head {
+    min-width: 0;
+    gap: 4px;
+  }
+  .app .app-header .studio-identity {
+    width: 34px;
+    height: 36px;
+  }
+  .app .app-header .left-head > .doc-title,
+  .app .app-header .left-head > .menu-wrap:not(.studio-mark) .doc-title {
+    min-width: 36px;
+    height: 36px;
+    gap: 6px;
+    padding-inline: 5px;
+    max-width: 100%;
+  }
+  .app .app-header .left-head .doc-title > span {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .app .app-header > .right-head {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+    gap: 0;
+  }
+  .app .app-header .right-head .dr-launch { display: inline-flex }
+  .app .app-header .right-head :is(.action, .top-tool),
+  .app .app-header .right-head .canvas-actions .action,
+  .app .app-header .right-head .primary-group :is(.primary, .primary-more) {
+    width: clamp(30px, 10.6vw, 38px);
+    height: 36px;
+    padding-inline: 0;
+  }
+  .app .app-header .right-head .rec-dot {
+    width: 8px;
+    max-width: 8px;
+    margin: 0;
+    overflow: hidden;
+  }
+  .app .app-header .popover,
+  .app .app-header .visual-menu .looks {
+    position: fixed;
+    top: calc(var(--compact-header) + 3px);
+    max-height: calc(100dvh - var(--compact-header) - 12px);
+    max-width: calc(100vw - 16px);
+  }
+  .app .app-header .left-head .popover { left: 8px; right: auto }
+  .app .app-header .right-head .popover { right: 8px; left: auto }
+}
+
+/* Recording or a connected handset adds an extra control. At the narrow
+   end of the desktop range keep both view buttons and their accessible
+   names, using their existing compact icon treatment. */
+@media (min-width: 900px) and (max-width: 1110px) {
+  .app-header:has(.right-head > :is(.rec-dot, .top-tool.linked)) .canvas-mode button span {
     display: none;
   }
 }

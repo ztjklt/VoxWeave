@@ -1,6 +1,8 @@
-import { pictureNames } from './pictureNames.js'
+import { clockSubject, clockTerms, pictureNames } from './pictureNames.js'
+import { reserveText } from '../illustrationLexicon.js'
 import { hiddenSpeech } from '../speechRelations.js'
 import { disputed, unreliable, isQuestion } from '../statementChecks.js'
+import { conditionalClause } from '../captionScope.js'
 
 // Every title is a literal substring of the point the presenter published.
 // A picture is an illustration, never a claim or an input to grouping.
@@ -28,10 +30,7 @@ const plates = [
     'sound',
     /声音|音乐|乐器|音量|唱片|录音|音频|语音|播客|听一遍|听到|听懂|旁白|讲解|口语|转录|听写|配音|演唱|歌声|旋律|广播|歌词|录制|声线|唱歌|麦克风|原声/gu,
   ],
-  [
-    'clock',
-    /时间线|时钟|时间|日程|历程|历史|时代|小时|分钟|秒钟|截止|期限|进度|安排|计划|速度|周期|倒计时|倒数|闹钟|手表|怀表|指南针|方向|节奏|路线|行程|未来|年代|过去几年/gu,
-  ],
+  ['clock', new RegExp(clockTerms.source, 'gu')],
   [
     'ledger',
     /信用卡|账单|帐单|对账|查账|记账|账本|账目|支出|开支|收支|消费|花销|经济|成本|费用|定价|价格|预算|收入|工资|存款|储蓄|零钱|零花钱|交易|明细|转账|付款|支付|续费|退款|报销|发票|小票|会员费|套餐|订阅|省钱|节省|赚了|冤枉钱|花钱|现金|利息|钱包/gu,
@@ -46,7 +45,7 @@ const plates = [
   ],
   [
     'mail',
-    /邮件|邮箱|来信|书信|信纸|邮票|明信片|信封|寄信|寄出|快递|包裹|纸飞机|短信|消息|留言|聊天|私信|交流|沟通|团队|同事|开会|发言|会议纪要|通讯录|群聊|群里|微信|飞书|回复|反馈|朋友们/gu,
+    /邮件|邮箱|来信|书信|信纸|邮票|明信片|信封|寄信|寄出|快递|包裹|纸飞机|短信|消息|留言|聊天|私信|通讯录|群聊|微信|飞书|回信/gu,
   ],
   [
     'book',
@@ -96,9 +95,33 @@ const excluded = (row) =>
   row.final === false
 const hero = /^(?:智能体|智能助手|小助手|机器人|机器助手|人工智能|agents?)$/iu
 
+// A relative cost or a change in rate does not establish a transaction.
+// Look for an actual amount in the same clause. Concrete objects such as
+// a bill or a ledger can still supply an independent match.
+const financialMeasure = /^(?:成本|费用|定价|价格|预算|收入|支出|开支|工资|利息)$/u
+const priced = /[¥￥$€£]\s*\d|(?:\d|[零〇一二两三四五六七八九十百千万亿])\s*(?:(?:美|欧|港|日|台|澳|新台|加)?元(?!素|件|音|数据|旦|宇宙)|块钱|人民币|美元|英镑)/u
+// Ongoing household expenses can themselves be the subject of a talk.
+// Require an actual change or record, not a projection, price or ratio.
+// This is a generic drawing; it never creates an amount or a receipt row.
+function actualSpending(clause, text, word) {
+  if (word !== '支出' && word !== '开支') return false
+  if (/如果|要是|假[设如定]|听说|据[说传]|有人|预计|预测|可能|或许|也许|计划|预期|估计|希望|尚未|待核|不属实|未证实|往后|应当|不认为|[“”「」]/u.test(text))
+    return false
+  const expense = /(?:日常|家庭|生活|家[里中]|(?:每个?|本|这|上个?)(?:天|日|周|星期|月|季度|年))的?(?:开支|支出)/u
+  const match = expense.exec(clause)
+  if (!match || !match[0].endsWith(word)) return false
+  const rest = clause.slice(match.index + match[0].length).replace(/^(?:也|都|又|已(?:经)?|确实)+/u, '')
+  return /^(?:(?:变[少多]|增加|减少|上升|下降|涨|降)了|(?:记下|记清|记录|结清|结算)(?:来)?了?)$/u.test(rest)
+}
+
 function relevant(text, picture, { index, 0: word }) {
+  if (picture === 'clock' && !clockSubject(text, word, index)) return false
   const before = text.slice(0, index).replace(/\s+/gu, '')
   const after = text.slice(index + word.length).trimStart()
+  if (picture === 'ledger' && financialMeasure.test(word)) {
+    const clause = before.split(/[，,。；;！？!?]/u).at(-1) + word + after.split(/[，,。；;！？!?]/u, 1)[0]
+    if (!priced.test(clause.normalize('NFKC')) && !actualSpending(clause, text, word)) return false
+  }
   if (
     denied.test(before.split(/而是|但是|其实是/u).at(-1)) ||
     /^(?:这(?:个词|几个字|两个字|三个字)|一词|的拼写|怎么写|不在这里|并不存在|不存在)/u.test(after)
@@ -173,6 +196,7 @@ function candidates(text, limit = 95) {
     typeof text !== 'string' ||
     !text ||
     text.length > limit ||
+    reserveText(text) ||
     withheld(text) ||
     /[?？]/u.test(text) ||
     spokenQuestion(text) ||
@@ -271,15 +295,14 @@ function motif(picture, text) {
   return picture
 }
 
+const abstractNoun =
+  /^(?:方案|功能|时间|方向|计划|进度|安排|周期|时代|未来|报告|故事|同事|消息|观点|交流|规则|原理|概念|定义|口碑|看完|想看|技能)$/u
 function choose(hits, text, context = '', recent = [], skip = new Set()) {
   const choices = []
   const topic = domain(hits) || context
   for (const hit of hits) {
     const { word } = hit
-    const weak =
-      /^(?:方案|功能|时间|方向|计划|进度|安排|周期|时代|未来|报告|故事|同事|消息|观点|交流|规则|原理|概念|定义|口碑|看完|想看|技能)$/.test(
-        word,
-      )
+    const weak = abstractNoun.test(word)
     const strong =
       /^(?:深蹲|杠铃|哑铃|增肌|补剂|插件|字幕|剪辑|影库|影视库|收藏|体检报告|相机|照片|拍照|拍张照|拍了张照|安全等级|安全性|账单|服务器|会员费|片单|营养品|网盘)$/.test(
         word,
@@ -308,22 +331,46 @@ function choose(hits, text, context = '', recent = [], skip = new Set()) {
   return choices[0]?.hit
 }
 
-// Check the intact hypothesis before captionTail discards any words. Only
-// a boolean travels with the caption, never a noun from the missing prefix.
-export function liveSourceSafe(text) {
-  if (typeof text !== 'string' || !text.trim()) return false
-  const compact = text.replace(/\s+/gu, '')
-  return !(
+// Questions, corrections and withheld information always apply to the
+// entire source, even if the caption has scrolled past a sentence break.
+function blockedSource(text, compact) {
+  return (
     withheld(text) ||
     withheld(compact) ||
     /隐私|私密|内部|密[码钥]|口令|银行卡号|卡号|账号|帐号|身份证|手机号|电话号|住址|[0-9]{10,}|@|https?:|[<>?？]|收回|纠正|作废/iu.test(
       compact,
     ) ||
     contestedPicture(compact) ||
-    unreliable.test(compact) ||
     spokenQuestion(text) ||
     compact.split(/[。！!，,；;]/u).some(spokenQuestion)
   )
+}
+
+// Only a boolean travels with the caption, never a noun from the prefix.
+export function liveSourceSafe(text) {
+  if (typeof text !== 'string' || !text.trim()) return false
+  const compact = text.replace(/\s+/gu, '')
+  return !blockedSource(text, compact) && !unreliable.test(compact) && !conditionalClause(text)
+}
+
+// A complete conditional can stop governing the next independent sentence.
+// The caller either dropped the entire sentence or checks the mark's start.
+// This never authorizes a picture or a camera move.
+export function captionAfterCondition(text, cut) {
+  if (typeof text !== 'string' || !Number.isInteger(cut) || cut <= 0 || cut >= text.length) return false
+  const compact = text.replace(/\s+/gu, '')
+  if (blockedSource(text, compact)) return false
+  const earlier = text.slice(0, cut).replace(/\s+/gu, '').split(/[。!！]/u)
+  const tail = earlier.pop() + text.slice(cut).replace(/\s+/gu, '')
+  if (!earlier.length || unreliable.test(tail) || conditionalClause(tail)) return false
+  let closed = false
+  for (const part of earlier) {
+    if (!part || (!unreliable.test(part) && !conditionalClause(part))) continue
+    if (!/^(?:如果|假如|假设)[^，,；;]{2,40}[，,](?:就|则|便|那么)[^，,；;]{2,40}$/u.test(part) ||
+        unreliable.test(part.slice(2)) || conditionalClause(part.slice(2))) return false
+    closed = true
+  }
+  return closed
 }
 
 function liveHits(p) {
@@ -444,6 +491,7 @@ function eligible(entry, row) {
         .at(-1) + row.text.slice(index).match(/^[^。！？!?]*[。！？!?]?/u)[0]
     return (
       !spokenQuestion(sentence) &&
+      !reserveText(sentence) &&
       !contestedPicture(sentence) &&
       !unreliable.test(sentence) &&
       relevant(row.text, hit.picture, { 0: hit.word, index })
@@ -478,6 +526,14 @@ function directionFor(cue, entry, row, hits, topic) {
   if (picture === 'none' || layout === 'quote') return { picture: 'verse', word, index }
   const literal = hits.filter((h) => h.index < index + word.length && h.index + h.word.length > index)
   if (literal.length && !literal.some((h) => subjectChoices(h, topic, entry.text).includes(picture))) return
+  // An unlisted name is often a better suggestion than the local drawing.
+  // Only prefer a concrete local alternative when the proposed emphasis
+  // occupies a modifier slot between an actor and a predicate.
+  if (!literal.length && picture !== 'clock' &&
+      /(?:我|你|他|她|它)们?$|大家$|双方$/u.test(entry.text.slice(0, index)) &&
+      /^(?:地|就|便|才|又|再|也|都|还|将|会|能)\p{L}/u.test(entry.text.slice(index + word.length)) &&
+      hits.some(h => !abstractNoun.test(h.word) && !/^(?:数据|AI)$/iu.test(h.word) &&
+        subjectChoices(h, topic, entry.text).length)) return
   if (picture === 'scroll' && !literal.some((h) => h.picture === 'scroll')) return
   return { picture, word, index }
 }

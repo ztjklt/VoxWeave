@@ -5,6 +5,8 @@ import { drawWorkbench } from './workbench.js'
 import { drawArrival } from './kinetics.js'
 import { drawReceipt } from './receipt.js'
 import { drawPrint } from './print.js'
+import { isSubject, receiptDisclosure } from './partScore.js'
+import { drawSubjectBoard } from './subjectBoard.js'
 
 // Units here are map units. The live painter, still exporter and film sampler
 // share this one drawing routine. No wall clock, random source or network.
@@ -370,8 +372,7 @@ export function paintPerformance(g, shot, frame = {}) {
   const first = action === 'introduce'
   const enter = first ? ease(age / 0.85) : 1
   const turning = print && (shot.priorFlip || 0) !== (shot.flip || 0)
-  const inspectAgain=receipt && !frame.still && time>0 && !preview && age>3.2 && frame.landscape
-  const scanTime = preview === 'inspect' ? previewAge : inspectAgain ? (age-3.2)%6.7 : action === 'inspect' && !turning ? age : 10
+  const scanTime = preview === 'inspect' ? previewAge : action === 'inspect' && !turning ? age : 10
   const lens = ease(scanTime / 0.35) * (1 - smooth((scanTime - 1.85) / 0.48))
   const scan = lens > 0 ? clamp(scanTime / 2.3) : 0
   const pulse = level * 1.6 + Math.sin(time * 1.3) * 0.65
@@ -397,6 +398,12 @@ export function paintPerformance(g, shot, frame = {}) {
   else if (frame.dark) halo(g, time, level)
   else paper(g)
   const pose = { age, time, level, still: frame.still || (!time && age >= 5) }
+  if (isSubject(shot) && frame.landscape) {
+    drawSubjectBoard(g, shot, frame, { colors, magnifier, link })
+    if (shot.feeling) reaction(g, shot.feeling, pose, false, colors)
+    g.restore()
+    return
+  }
   if (kind === 'aside' && shot.feeling) {
     reaction(g, shot.feeling, pose, true, colors)
     const s = phrase.trim()
@@ -411,13 +418,14 @@ export function paintPerformance(g, shot, frame = {}) {
     print && items.length && flip === 0 && action === 'expand'
       ? 0.78 * Math.sin(Math.PI * smooth(age / 2))
       : 0
+  const disclosure = receipt && receiptDisclosure(shot)
   function drawSubject(g) {
     g.save()
     g.translate(cx, cy + (1 - enter) * 24)
     g.rotate(receipt ? -0.048 - 0.08 * (1 - enter) : 0)
     if (receipt)
       drawReceipt(g, {
-        label,
+        label: disclosure.label,
         open: enter,
         main,
         unit,
@@ -450,7 +458,7 @@ export function paintPerformance(g, shot, frame = {}) {
   const heading = desk
     ? label
     : receipt
-      ? label || '账单'
+      ? (items.length ? disclosure.title : label) || '账单'
       : print
         ? label || '卡面'
         : items.length
@@ -459,7 +467,7 @@ export function paintPerformance(g, shot, frame = {}) {
             : '举例'
           : '观点'
   const title =
-    receipt && action === 'inspect'
+    receipt && action === 'inspect' && !items.length
       ? phrase.match(/搜不到|查不到|找不到|核对|查账|查询|查找|搜索/u)?.[0] || heading
       : heading
   g.save()
@@ -475,7 +483,7 @@ export function paintPerformance(g, shot, frame = {}) {
     accent,
     4,
   )
-  write(g, title, x + 46, 71, 27, shot.feeling ? 128 : 242, ink, 600)
+  write(g, title, x + 46, 71, 27, shot.feeling ? 128 : 242, disclosure.warning ? accent : ink, 600)
   g.restore()
   const count = items.length
   if (!count) {

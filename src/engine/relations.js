@@ -1,5 +1,5 @@
 import { localSignal } from '../meetingGraph.js'
-import { refFor } from './evidence.js'
+import { adjacentScope, evidenceScope, refFor } from './evidence.js'
 
 const disputed =
   /[？?]|[吗呢吧][。！!]*$|没(?:有|能|法)|不(?:一定|可能|再|是|会|会再|能|要|可|会|太|应|成立|导致|支持|反对|属于|包含|包括|代表|足以|表示|意味着|说明|相关|赞同|赞成|认同|同意)|并非|未必|无关|否认|也许|可能|大概|尚未|是否|能否|假设|假如|据说|听说|有人说|他说|她说|建议|希望|预计|待定|“|”|「|」|『|』|["‘’]/u
@@ -18,6 +18,16 @@ const exactCue = (s, cue) => cue.test(s) && qualifier.test(s.replace(cue, ''))
 const groupCue = /(?:归入|归到|归在|归为|纳入|并入|合并到|放到|划入|分到)$/u
 const clean = (s) => s.replace(/[，,：:\s]/gu, '')
 
+// A conditional can support the specifically stated prerequisite, but
+// cannot turn its premise into an assertion. An error, a report or a
+// hypothetical example cannot assert a literal relationship at all.
+const unconfirmed = /无法(?:确认|证实|确定)|尚无证据|未经证实|尚待确认|待核|不确定|未能(?:确认|证实)|不能证明|没有证据|未确认|一个假设|不表示|不说明|猜测|猜想|不清楚|并无|不意味着|暂定/u
+function framed(text) {
+  if (unconfirmed.test(text)) return true
+  const scope = evidenceScope(text)
+  return scope && !(scope === 'conditional' && /如果/u.test(text) && !evidenceScope(text.replace(/如果/gu,'')))
+}
+
 // Labels are a lookup aid only. Equal labels on distinct topics remain
 // ambiguous. A nested mention cannot override a longer literal match.
 export function nameIndex(nodes) {
@@ -26,7 +36,7 @@ export function nameIndex(nodes) {
     // Short symbols and mathematical labels are explicit equation operands.
     // They should not also manufacture an unrelated natural-language edge.
     if (node.mathematical) continue
-    if (node.status !== 'confirmed' || node.role === 'example') continue
+    if (node.status !== 'confirmed' || ['example','counterexample','tentative','reported'].includes(node.role)) continue
     for (const label of new Set([node.label, ...(node.names || [])])) {
       if (!label || label.length > 48 || /[。；;！!？?\n]/u.test(label)) continue
       // A verbatim excerpt may contain the entire assertion, including the
@@ -85,7 +95,7 @@ export function nameIndex(nodes) {
 // Reuse the existing meeting vocabulary for explicit new concepts. The
 // caller allocates identities from the source id, never from the new name.
 export function concept(row, mentions) {
-  if (disputed.test(row.text) || /如果|撤回|收回/u.test(row.text) || mentions.some((h) => !h.id)) return
+  if (disputed.test(row.text) || framed(row.text) || /如果|撤回|收回/u.test(row.text) || mentions.some((h) => !h.id)) return
   const signal = localSignal(row, mentions)
   if (signal?.intent === 'emphasize') return { label: signal.concept, emphasis: true }
   if (signal?.intent === 'associate') return { label: signal.concept }
@@ -95,7 +105,7 @@ function symmetric(text) {
   if (/并列|并行|并重|同等重要|同时推进|齐头并进/u.test(text)) return 'parallel'
   if (/差异|比较|对比|相比|不同于|高于|低于|相差|不如|比.{1,18}(?:更|多|少|高|低|快|慢)/u.test(text))
     return 'compare'
-  if (/相关|有关|关联|相连|相互影响/u.test(text)) return 'related'
+  if (/相关|有关|关联|相连|相互影响|有(?:直接|密切|一定|紧密)?联系/u.test(text)) return 'related'
 }
 
 function connective(before, bridge, after) {
@@ -103,6 +113,17 @@ function connective(before, bridge, after) {
   if (/(?:如果|只有|只要|若)$/u.test(before) && /^(?:就|那么|才|才能|才会|则|就会)$/u.test(middle))
     return ['condition']
   if (/(?:如果|若|只有|只要)/u.test(before)) return
+  if (/^(?:是|就是|正是)$/u.test(middle) && /^的(?:一部分|组成部分)(?:[。！!，,；;]|$)/u.test(after))
+    return ['contains', true]
+  if (/^(?:为|给)$/u.test(middle) && /^提供(?:了)?(?:直接|有力)?支持(?:[。！!，,；;]|$)/u.test(after))
+    return ['support']
+  if (middle === '对' && /^提出(?:了)?(?:质疑|异议|反驳)(?:[。！!，,；;]|$)/u.test(after)) return ['rebut']
+  if (/^(?:是)?由$/u.test(middle) && /^(?:所)?(?:引起|导致|造成|引发)(?:的)?(?:[。！!，,；;]|$)/u.test(after))
+    return ['cause',true]
+  if (/^(?:是)?在$/u.test(middle)) {
+    if (/^之?后(?:[。！!，,；;]|$)/u.test(after)) return ['progress', true]
+    if (/^之?前(?:[。！!，,；;]|$)/u.test(after)) return ['progress']
+  }
   if (exactCue(middle, goalCue)) return ['purpose']
   if (exactCue(middle, groupCue)) return ['grouping', true]
   if (/^(?:属于|隶属于|是其中的)$/u.test(middle)) return ['contains', true]
@@ -124,7 +145,7 @@ function connective(before, bridge, after) {
     return ['example']
   if (/^(?:比如|例如|举例来说)$/u.test(middle)) return ['example', true]
   if (/^(?:是|就是|正是)$/u.test(middle) && /^的(?:必要)?(?:条件|前提)/u.test(after)) return ['condition']
-  if (/^(?:以|需要|取决于|依赖于?)$/u.test(middle) && (middle !== '以' || /^为(?:前提|条件)/u.test(after)))
+  if (/^(?:(?:需要|必须)?以|需要|取决于|依赖于?)$/u.test(middle) && (!middle.endsWith('以') || /^为(?:前提|条件)/u.test(after)))
     return ['condition', true]
   if (
     /^(?:也|都|共同|直接|间接|会|进一步)*(?:导致|造成|引发|引起)(?:了|的是)?$/u.test(middle) ||
@@ -134,7 +155,7 @@ function connective(before, bridge, after) {
   if (/^(?:是)?(?:由于|源于|因为|是因为)$/u.test(middle)) return ['cause', true]
   if (
     /^(?:之后|然后|接着|进而|过渡到|升级为|发展到|早于|之后再|之后是)$/u.test(middle) ||
-    (/先|第一步|然后|接着|再/u.test(before) && /^(?:再|然后|最后|再做|再看|再到|接着是)$/u.test(middle))
+    (/先|第一步|然后|接着|再/u.test(before) && /^(?:再|然后|最后|再做|再看|再到|接着是|接下来(?:是)?)$/u.test(middle))
   )
     return ['progress']
   if (/^(?:晚于|在此之前是)$/u.test(middle)) return ['progress', true]
@@ -156,7 +177,10 @@ export function statements(row, hits, previous) {
     const start = match.index,
       end = start + text.length
     const ref = refFor(row, start, end)
-    if (disputed.test(text)) continue
+    // An explicit first-person retraction can start with an admission of
+    // error. Inspect the actual command without treating its lead as a quote.
+    const command = text.replace(/^(?:刚才|先前)?我?说错了[，,\s]+(?=(?:我|我们)?(?:收回|撤回))/u, '')
+    if (disputed.test(text) || framed(command) || adjacentScope(row.text,start,end)) continue
     const here = hits.filter((h) => h.start >= start && h.end <= end)
     if (here.some((h) => !h.id)) continue
     if (correction.test(text)) {
@@ -222,11 +246,11 @@ export function statements(row, hits, previous) {
       }
     }
     if (here.length === 2 && !facts.some((f) => f.ref === ref)) {
-      const kind = symmetric(text)
+      const kind = !/如果|只有|只要|若/u.test(text) && symmetric(text)
       if (kind) add(kind, here[0].id, here[1].id)
     }
   }
-  if (!disputed.test(row.text) && !correction.test(row.text) && !/如果|若|假如/u.test(row.text))
+  if (!disputed.test(row.text) && !framed(row.text) && !correction.test(row.text) && !/如果|若|假如/u.test(row.text))
     result.ref = refFor(row)
   return result
 }

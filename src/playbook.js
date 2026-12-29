@@ -3,6 +3,7 @@ import { relationCards } from './relations.js'
 import { focusCards, recentFocus, focusActivity } from './emphasis.js'
 import { interviewRows, possibleQuestion } from './interview.js'
 import { isBackchannel, isHesitation } from './speechRhythm.js'
+import { isImageProvider } from './artProvider.js'
 
 // A hesitation often lands in its own final ASR row. Only bridge short,
 // neutral sounds, never a verbal answer, a third voice or unverified text.
@@ -34,7 +35,7 @@ function manualFor(live) {
     const ids = sourcesFor({ label }, live)
     const photo = live.photos[label]
     const requested =
-      Object.hasOwn(live.photos, label) && (!photo?.automatic || photo.generatedBy === 'openai')
+      Object.hasOwn(live.photos, label) && (!photo?.automatic || isImageProvider(photo.generatedBy))
     for (const id of ids) {
       if (linked.has(id) && (choices.has(id) || requested)) choices.set(id, null)
       else if (requested) choices.set(id, ids.length === 1 ? live.photos[label] : null)

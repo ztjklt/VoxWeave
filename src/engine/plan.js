@@ -199,7 +199,10 @@ const readTime = (node) =>
   )
 const resolve = (graph, nodes, id) => nodes.get(id) || nodes.get(graph.aliases?.[id])
 const sameIds = (a, b) => a?.length === b.length && b.every((id, i) => id === a[i])
-const frozen = (s) => s.blackout || s.held || s.manual || s.paused
+// Use the same stop signal for the scheduled camera and the short-lived
+// voice follower on both displays. A manual view carries its own position.
+export const fieldPaused = (s) => !!(s.blackout || s.held || s.paused)
+const frozen = (s) => s.manual || fieldPaused(s)
 const freezeReason = (s) =>
   s.blackout
     ? '黑屏期间暂停自动跟随'
@@ -238,7 +241,10 @@ export function planField(graph, previous = null, viewport = null, interaction =
   const { sessionId } = interaction
   if (graph?.engineVersion !== 2)
     return { graph, action: 'hold', sessionId, nextAt: null, pending: null, effects: { art: undefined } }
-  if (previous?.sessionId !== sessionId || previous?.graph?.engineVersion !== 2) previous = null
+  // A cross-section reference may appear in either viewport. Its old reading
+  // timer is local to the previous section, unlike the session's art grants.
+  if (previous?.sessionId !== sessionId || previous?.graph?.engineVersion !== 2 ||
+      (previous.graph.sessionSection ?? 0) !== (graph.sessionSection ?? 0)) previous = null
   const { nodes, branches, companionsFor } = inspect(graph)
   const current = resolve(graph, nodes, previous?.targetId)
   let incoming = resolve(graph, nodes, graph.activeId)
@@ -285,6 +291,7 @@ export function planField(graph, previous = null, viewport = null, interaction =
   }
   const readUntil = (settledAt ?? since) + readTime(current)
   if (locked) {
+    if (!previous && interaction.manual && graph.sessionSection != null) target = requested
     reason = freezeReason(interaction)
   } else if (requested && (!current || previous.locked)) {
     // A retraction may remove the current target. Do not leave its old
@@ -339,10 +346,13 @@ export function planField(graph, previous = null, viewport = null, interaction =
   const companions = pair
     ? [graph.bridge.from, graph.bridge.to].filter((id) => id !== targetId)
     : companionsFor(targetId, viewport?.width)
+  // A manual view owns the camera, not a new copy of the public graph.
+  // Only a real change to the displayed bridge requires a new shape here.
+  // The lock, pending turn and art permissions are still evaluated below.
   const unchanged =
     graph === previous?.input &&
     targetId === previous.targetId &&
-    previous.locked === locked &&
+    !!previous.graph.bridge === !!pair &&
     sameIds(previous.companions, companions)
   const output = unchanged
     ? previous.graph

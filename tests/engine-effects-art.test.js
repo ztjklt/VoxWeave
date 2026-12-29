@@ -6,6 +6,10 @@ import { retainUsage } from '../src/assetMemory.js'
 import { planField } from '../src/engine/plan.js'
 import { fieldArtView, fieldArtStage } from '../src/engine/fieldArt.js'
 import { requestArtwork, ART_SETTLE_MS } from '../src/engine/artRequest.js'
+import { drawingAllowed, drawingOffer, grantedProvider } from '../src/artProvider.js'
+import { initialArtLimit, launchArt } from '../src/presentation.js'
+import { createShadow } from '../src/engine/adapters.js'
+import { projectStage } from '../src/engine/project.js'
 
 const src = 'data:image/webp;base64,UklGRg=='
 const label = '海上风电'
@@ -269,6 +273,82 @@ test('T16 · late replies cannot revive withdrawn, edited, moved or newly protec
     assert.equal(h.read().session.artJobs[0].src, undefined)
     assert.equal(h.calls.length, 1)
   }
+})
+
+const route = (art) => () => ({ art })
+const offer = (id) => drawingOffer(['openai', 'gemini'], route(id))
+
+test('automatic drawing stays with the provider that the presenter authorized for this launch', () => {
+  assert.equal(drawingOffer(['gemini'], route('gemini')).provider, 'gemini')
+  assert.equal(drawingOffer(['openai'], route('gemini')), null)
+  assert.equal(drawingOffer(['gemini'], route('openai')), null)
+  assert.equal(offer('local'), null)
+  assert.equal(offer('deepseek').provider, 'openai')
+  assert.equal(drawingAllowed(session(), route('gemini')), false, 'legacy GPT permission cannot cross providers')
+  for (const id of ['gemini', 'openai']) {
+    const artGrant = offer(id)
+    const choice = { library: [], autoArt: true, artLimit: 2, artGrant }
+    const { startArtLimit, ...data } = launchArt(choice, true)
+    const live = session({ ...data, artLimit: initialArtLimit(data, {}, startArtLimit) })
+    assert.equal(grantedProvider(live), id)
+    assert.equal(drawingAllowed(live, route(id)), true)
+    assert.equal(drawingAllowed(live, route('local')), false)
+    assert.equal(drawingAllowed(live, route(id === 'gemini' ? 'openai' : 'gemini')), false)
+    assert.equal(launchArt(choice, false).artGrant, undefined)
+    assert.equal(initialArtLimit(live, {}, startArtLimit), 0)
+    assert.equal(canvasData(live).artGrant, undefined)
+    assert.equal(drawingAllowed(canvasData(live), route(id)), false)
+  }
+})
+
+test('Gemini receives the approved brief once and retains its credit on restore and projection', async () => {
+  const h = harness()
+  h.update({ artGrant: offer('gemini') })
+  const pending = h.request()
+  assert.deepEqual(h.calls[0].input, {
+    provider: 'gemini', automatic: true, theme: 'ink', placement: 'point', title: label + '，' + text,
+  })
+  h.calls[0].resolve(src)
+  assert.equal(await pending, 'accepted')
+  const saved = canvasData(h.read().session)
+  assert.equal(saved.artJobs[0].provider, 'gemini')
+  assert.equal(saved.artGrant, undefined)
+  const restored = stageView(saved)
+  assert.equal(restored.photos[label].generatedBy, 'gemini')
+  const journal = createShadow(saved.id)
+  journal.sync(saved.records)
+  const output = projectStage(restored, journal).graph
+  const image = output.branches.flatMap((b) => b.groups.flatMap((g) => g.items)).find((p) => p.image === src)
+  assert.equal(image?.generated, true)
+  assert.equal(image?.generatedBy, 'gemini')
+  assert.doesNotMatch(JSON.stringify(output), /artGrant|artJobs|artLimit|artPlan/)
+  h.update({ artLimit: 3, artGrant: offer('openai') })
+  assert.equal(await h.request(), 'blocked')
+  assert.equal(h.calls.length, 1)
+})
+
+test('switching provider cannot apply a late picture or quietly consume a new grant', async () => {
+  for (const fails of [true, false]) {
+    const h = harness()
+    h.update({ artGrant: offer('openai') })
+    const pending = h.request()
+    h.update({ artGrant: offer('gemini'), artLimit: 2 })
+    if (fails) h.calls[0].reject(new Error('offline'))
+    else h.calls[0].resolve(src)
+    assert.equal(await pending, 'stale')
+    assert.equal(h.read().session.artLimit, 2)
+    assert.equal(h.read().session.artJobs[0].src, undefined)
+    assert.equal(await h.request(), 'blocked')
+    assert.equal(h.calls.length, 1)
+  }
+  const h = harness()
+  for (const artGrant of [null, {}, { provider: 'gemini', status: { openai: true } }, { provider: 'local' }]) {
+    h.update({ artGrant })
+    assert.equal(await h.request(), 'blocked')
+  }
+  h.update({ artGrant: offer('gemini') })
+  assert.equal(await h.request({ read: () => ({ ...h.read(), authorized: false }) }), 'blocked')
+  assert.equal(h.calls.length, 0)
 })
 
 test('T16 · timeout or failure consumes one reservation, pauses authorization, and ignores a late return', async () => {

@@ -8,6 +8,8 @@ export const usageFile = join(
   'Forma Canvas',
   'usage-v1.json',
 )
+// Beijing workspace only. https://help.aliyun.com/zh/model-studio/model-pricing
+export const funAsrSecondCny = 0.00033
 const blank = () => ({
   calls: 0,
   failed: 0,
@@ -88,14 +90,19 @@ function quote(model, provider, input, output, cached, usage, seconds, at) {
 // Only counters reach disk. Never pass prompts, images, speech, credentials or raw responses here.
 export function makeMeter(path = usageFile) {
   let durable = true
+  const blankAsr = () => ({ ...blank(), sentSeconds: 0, since: new Date().toISOString() })
   let state = {
     started: new Date().toISOString(),
-    providers: { deepseek: blank(), openai: blank(), gemini: blank() },
+    providers: { deepseek: blank(), openai: blank(), gemini: blank(), aliyun: blankAsr() },
   }
   function refresh() {
     if (!path || !durable) return
     try {
       const saved = JSON.parse(readFileSync(path, 'utf8'))
+      // Existing v1 ledgers did not track speech at all. Preserve historical
+      // counters without charging past recordings or assuming free use.
+      if (saved?.providers && !Object.hasOwn(saved.providers, 'aliyun'))
+        saved.providers.aliyun = blankAsr()
       if (
         !saved.started ||
         !Object.keys(state.providers).every((k) =>
@@ -103,6 +110,7 @@ export function makeMeter(path = usageFile) {
         )
       )
         throw Error('invalid')
+      if (!known(saved.providers.aliyun.sentSeconds)) throw Error('invalid')
       state = saved
     } catch (e) {
       if (e.code !== 'ENOENT') durable = false
@@ -157,11 +165,22 @@ export function makeMeter(path = usageFile) {
     }
   }
   update()
-  function countEntry({ provider, model, usage, failed = false, images, seconds, at = Date.now() }) {
+  function countEntry({ provider, model, usage, failed = false, uncertain = false, images, seconds, sentSeconds, at = Date.now() }) {
     if (!Object.hasOwn(state.providers, provider)) return
     const row = state.providers[provider]
     row.calls++
     if (failed) row.failed++
+    if (provider === 'aliyun') {
+      row.sentSeconds += count(sentSeconds)
+      const receipt = usage?.seconds
+      if (known(receipt)) row.seconds += receipt
+      else row.missing++
+      if (known(receipt) && model === 'fun-asr-realtime') row.cost += receipt * funAsrSecondCny
+      // Aborted tasks may include a final unacknowledged stretch of audio.
+      if (!known(receipt) || failed || model !== 'fun-asr-realtime') row.unpriced++
+      state.updated = new Date(at).toISOString()
+      return
+    }
     row.images += count(images)
     const duration = count(usage?.seconds) || count(seconds)
     row.seconds += duration
@@ -178,7 +197,7 @@ export function makeMeter(path = usageFile) {
     const both = known(input) && known(output)
     if (known(all)) row.tokens += all
     else if (both) row.tokens += input + output
-    else if (!failed && !duration) row.missing++
+    else if ((!failed || uncertain) && !duration) row.missing++
     const cached = Math.min(
       count(input),
       count(
@@ -192,7 +211,7 @@ export function makeMeter(path = usageFile) {
         ? quote(model, provider, input, output, cached, usage, duration, at)
         : null
     if (known(price)) row.cost += price
-    else if (!failed || usage) row.unpriced++
+    else if (!failed || usage || uncertain) row.unpriced++
     state.updated = new Date(at).toISOString()
   }
   return {
@@ -209,7 +228,7 @@ export function makeMeter(path = usageFile) {
 export function pricingTable() {
   return {
     asOf: '2026-12-15',
-    currencyNote: 'DeepSeek 以人民币计价，OpenAI 与 Gemini 以美元计价；本机模型无调用费。',
+    currencyNote: '百炼与 DeepSeek 以人民币计价，OpenAI 与 Gemini 以美元计价；本机模型无调用费。',
     caveat: '公开按量付费估算，只用于预估，不代表账户余额或最终账单；高峰与节假日以服务商页面为准。',
     peakNote: 'DeepSeek 工作日 9–12 点、14–18 点（北京时间）按 2 倍计价。',
     animationNote:
@@ -224,7 +243,7 @@ export function pricingTable() {
       { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', input: 2, cached: 0.1, output: 10, unit: '美元 / 百万 tokens' },
       { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', input: 0.75, cached: 0.075, output: 3.75, unit: '美元 / 百万 tokens', note: '2027 年起按 2 倍计价' },
       { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', input: 0.3, cached: 0.03, output: 2.5, unit: '美元 / 百万 tokens' },
-      { id: 'fun-asr', label: '阿里百炼 Fun-ASR', price: '按量', unit: '元 / 音频分钟，见服务商页面' },
+      { id: 'fun-asr', label: '阿里百炼 Fun-ASR 实时', price: funAsrSecondCny, unit: '元 / 输入音频秒（北京）' },
     ],
   }
 }

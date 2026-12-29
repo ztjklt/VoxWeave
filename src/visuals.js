@@ -6,13 +6,18 @@ export const styles = [defaultTheme, ...Object.keys(directions).filter((id) => i
   (id) => ({ id, name: directions[id].name }),
 )
 export const visualKey = 'forma-visuals-v1'
+export const canvasMotionModes = { simple: '简洁演讲', lines: '只长线', classic: '详细动画' }
 export function visualSettings() {
   let stored
   try {
     stored = JSON.parse(localStorage.getItem(visualKey))
   } catch {}
-  const theme = new URLSearchParams(location.search).get('style') || stored?.theme
+  const query = new URLSearchParams(location.search)
+  const theme = query.get('style') || stored?.theme
+  const preview = query.get('canvasMotion')
+  const mode = Object.hasOwn(canvasMotionModes, preview) ? preview : stored?.canvasMotion
   return {
+    canvasMotion: typeof mode === 'string' && Object.hasOwn(canvasMotionModes, mode) ? mode : 'simple',
     theme: styles.some((s) => s.id === theme) || systemFor(theme) ? theme : defaultTheme,
     emphasis: stored?.emphasis !== false,
     reactions: stored?.reactions !== false,

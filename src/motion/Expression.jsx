@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef } from 'react'
 import { art } from './spread.js'
 import { drawFace } from './face.js'
+import { economyMode } from '../fieldPower.js'
 
 // Keep a live expression as transient as its caption. The drawing receives
 // only a pose and the local audio envelope, never the utterance itself.
@@ -26,6 +27,10 @@ export function Expression({ mood, picture, channel, motion }) {
       const now = performance.now()
       const age = (now - start) / 1000
       const still = !motion || reduce.matches
+      if (!still && economyMode() && now - painted < 49) {
+        raf = requestAnimationFrame(render)
+        return
+      }
       level += ((now - last < 155 ? value : 0) - level) * 0.36
       if (picture) {
         if (still || now - painted > 45) {
@@ -39,6 +44,7 @@ export function Expression({ mood, picture, channel, motion }) {
       } else {
         g.clearRect(0, 0, 160, 160)
         drawFace(g, { mood, age, time: age, level, still })
+        painted = now
       }
       if (!still) raf = requestAnimationFrame(render)
     }

@@ -1,4 +1,5 @@
 import { jsonResponse, supportedNumbers } from './providers.js'
+import { reportPending, reportText } from '../src/reportPolicy.js'
 const object = (properties) => ({
   type: 'object',
   additionalProperties: false,
@@ -72,6 +73,11 @@ export function verifyReport(raw, rows) {
 export async function minutes(env, { provider, model, title, records }) {
   if (!Array.isArray(records) || !records.length || records.length > 3500)
     throw Error('请提供有效的发言记录，每次最多整理 3500 段')
+  // Reject the whole batch. Silently dropping just one row here would shift
+  // every subsequent citation relative to the preview the speaker approved.
+  if ((title && !reportText(title)) || records.some(r => reportPending(r) || !reportText(r.text) ||
+      (r.speaker && !reportText(r.speaker))))
+    throw Error('纪要包含未公开或待核内容，请重新确认发送范围')
   const rows = records.map((r, i) => ({
     id: i + 1,
     speaker: clean(r?.speaker, 36),

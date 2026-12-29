@@ -1,8 +1,28 @@
 import { createJournal } from './events.js'
+import { reportPending } from '../reportPolicy.js'
 
 const ms = (seconds) => (Number.isFinite(seconds) ? Math.round(seconds * 1000) : undefined)
 const key = (n) => 'r' + n
 export const shadowEnabled = (search) => new URLSearchParams(search).get('engine') === 'shadow'
+
+// A desk can rebuild its current projection over the exact same live
+// array. A copied queue, a restore and a second sync are not that case.
+const initialBatches = new WeakMap()
+export function sameInitialBatch(live, before, after) {
+  if (!before || !after || !live.id || live.engineV2 || live.restoredFrom) return false
+  return [before, after].every(rows => {
+    const batch = initialBatches.get(rows)
+    return batch?.sessionId === live.id && batch.records.deref() === live.records &&
+      rows.length === live.records.length && rows.every((item, i) => {
+        const record = live.records[i]
+        return record?.recorded && !record.imported && !reportPending(record) &&
+          batch.identities.get(record) === key(i + 1) && item.sourceId === key(i + 1) &&
+          batch.current(item.sourceId) === item && item.revision === 1 &&
+          item.text === record.text && item.speaker === (record.speaker || '')
+      })
+  })
+}
+const held = row => reportPending(row) || !!row.imported
 
 // The recorder and Studio both call this adapter. It owns neither a provider
 // nor a publisher. Only whitelisted metadata can leave it via report().
@@ -60,6 +80,7 @@ export function createShadow(sessionId, now = () => performance.now()) {
     return result
   }
   function record(row, topics = [], at = ms(row.at)) {
+    initialBatches.delete(journal.rows)
     if (!Number.isSafeInteger(row.id) || row.id < 1) return 'invalid'
     const id = key(row.id)
     if (row.event === 'draft' || row.partial || row.final === false) {
@@ -73,21 +94,26 @@ export function createShadow(sessionId, now = () => performance.now()) {
     // Keep append identity lookup constant-time. Record object identity also tracks
     // unchanged rows through a split and their original slots on undo.
     const count = records.length
+    if (count && !serial && !order.length && !restoring && !snapshot && split < 0 &&
+        !journal.rows.length && typeof WeakRef === 'function') {
+      initialBatches.set(journal.rows, { sessionId, records: new WeakRef(records), identities, current: journal.read })
+    } else initialBatches.delete(journal.rows)
     if (restoring && snapshot?.sources?.length === count && !serial && !order.length) {
       serial = snapshot.serial
       for (const [i, row] of records.entries()) {
         const [id, rev, context] = snapshot.sources[i]
+        const allowed = new Set(context)
         order.push(id)
         identities.set(row, id)
         receive(
           id,
           row,
-          topics.filter((t) => context.includes(t.id)),
+          topics.filter((t) => allowed.has(t.id)),
           at,
           order[i - 1],
           rev,
         )
-        seenVersions.set(row, rev)
+        seenVersions.set(row, { revision: rev, held: held(row) })
       }
       return
     }
@@ -101,7 +127,7 @@ export function createShadow(sessionId, now = () => performance.now()) {
       order.push(id)
       identities.set(row, id)
       receive(id, { ...row, begin: begin ?? row.begin, end: end ?? row.end }, topics, at)
-      seenVersions.set(row, journal.version(id))
+      seenVersions.set(row, { revision: journal.version(id), held: held(row) })
       return
     }
     const next = records.map(
@@ -115,10 +141,14 @@ export function createShadow(sessionId, now = () => performance.now()) {
     for (const [i, row] of records.entries()) {
       const id = next[i],
         old = journal.read(id)
-      if (old && identities.get(row) === id && seenVersions.get(row) === old.revision) continue
+      const seen = seenVersions.get(row)
+      // A caller can edit a row in place and later restore the original
+      // words. Both writes must advance the version and retire old picks.
+      if (old && identities.get(row) === id && seen?.revision === old.revision && seen.held === held(row) &&
+          (!old.text || (old.text === row.text && old.speaker === (row.speaker || '')))) continue
       identities.set(row, id)
       receive(id, row, old?.topics || topics, at, next[i - 1])
-      seenVersions.set(row, journal.version(id))
+      seenVersions.set(row, { revision: journal.version(id), held: held(row) })
     }
     order = next
   }

@@ -4,6 +4,7 @@ import { brushArrival } from './brushArt.js'
 import { portraits, localPrints } from './inkArt.js'
 import { nativeTheme } from './visualIdentity.js'
 import { printFor } from './themeArt.js'
+import { bundledArtwork } from './publicMap.js'
 import './brushArt.css'
 
 export const imageTypes = 'image/png,image/jpeg,image/webp,image/avif,image/gif'
@@ -33,7 +34,12 @@ export async function stillFrame(src) {
   if (!isGif(src)) return src
   const img = new Image()
   img.src = src
-  await img.decode()
+  try {
+    await img.decode()
+  } catch (error) {
+    if (bundledArtwork(src)) return
+    throw error
+  }
   const canvas = document.createElement('canvas')
   const scale = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight))
   canvas.width = Math.ceil(img.naturalWidth * scale)
@@ -70,6 +76,16 @@ function GifArtwork(props) {
 export function Artwork(props) {
   return isGif(props.src) ? <GifArtwork {...props} /> : <Print {...props} />
 }
+// Some older releases shipped a different set of built-in pictures. Keep
+// the published text if a local resource is missing. Never retry online.
+export async function decodeForExport(img) {
+  try {
+    await img.decode()
+  } catch (error) {
+    if (!bundledArtwork(img.getAttribute('src'))) throw error
+    img.remove()
+  }
+}
 function Print({ src, alt, visuals, fieldClass }) {
   const ref = useRef(null)
   // InfiniteStage already selected the approved source for this theme.
@@ -85,6 +101,7 @@ function Print({ src, alt, visuals, fieldClass }) {
       data-brush-print=""
       className={fieldClass || (localPrints.has(image) ? 'ink-print' : undefined)}
       src={image}
+      onError={bundledArtwork(image) ? e => { e.currentTarget.style.display = 'none' } : undefined}
       alt={alt}
       draggable="false"
     />

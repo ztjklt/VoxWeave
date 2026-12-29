@@ -1,3 +1,5 @@
+import { evidenceScope, introducedScope } from '../src/engine/evidence.js'
+
 // Topic IDs are supplied by the active canvas. References are the original,
 // zero-based turn numbers, not positions in a truncated or filtered window.
 const withheld =
@@ -55,6 +57,10 @@ export function topicContext({ topicIndex, turns, title }, latest) {
     size += row.text.length
     if (size > 12000) return null
     if (
+      row.private ||
+      row.withdrawn ||
+      row.draft ||
+      row.provisional ||
       row.partial ||
       row.final === false ||
       row.speakerReview ||
@@ -103,6 +109,7 @@ const decision =
 export function verifyTopicEvents(raw, context, limit = 3) {
   if (!context || !Array.isArray(raw)) return []
   const rows = new Map(context.turns.map(({ ref, text }) => [ref, text]))
+  const positions = new Map(context.turns.map(({ ref }, i) => [ref, i]))
   const labels = new Map(context.topicIndex.map(({ id, label }) => [id, label]))
   const result = []
   const seen = new Set()
@@ -113,10 +120,12 @@ export function verifyTopicEvents(raw, context, limit = 3) {
     const text = rows.get(ref)
     if (
       !text ||
+      !Number.isSafeInteger(ref) ||
       typeof quote !== 'string' ||
       quote.trim().length < 4 ||
       quote.length > 180 ||
       !text.includes(quote) ||
+      text.indexOf(quote) !== text.lastIndexOf(quote) ||
       typeof concept !== 'string' ||
       !/^[\p{L}\p{N}· -]{2,12}$/u.test(concept) ||
       !quote.includes(concept) ||
@@ -124,18 +133,22 @@ export function verifyTopicEvents(raw, context, limit = 3) {
       !Array.isArray(topicIds) ||
       topicIds.length > 12 ||
       new Set(topicIds).size !== topicIds.length ||
-      !topicIds.every((id) => labels.has(id))
+      !topicIds.every((id) => labels.has(id) && quote.includes(labels.get(id)))
     )
       continue
+    const frame = evidenceScope(text)
+    const pos = positions.get(ref)
+    if (pos && context.turns[pos - 1].ref === ref - 1 && introducedScope(context.turns, pos)) continue
     if (intent === 'correct') {
       if (
         !correction.test(quote) ||
+        (frame && !(frame === 'example' && /^(?:我|刚才|上面)?说错了/u.test(text))) ||
         /[?？]|是否|如果|建议|可能|(?:不要|别|并未|没有|不必|不用|不能|不)(?:更正|纠正|撤回|撤销|改成|改为|说错|写错|收回)/u.test(
           text,
         )
       )
         continue
-    } else if (uncertain.test(text) || correction.test(text)) continue
+    } else if (frame || uncertain.test(text) || correction.test(text)) continue
     const topics = topicIds.map((id) => labels.get(id))
     if (intent === 'group' && purpose.test(quote)) intent = 'associate'
     if (['group', 'associate', 'compare'].includes(intent) && topics.length < 2) continue

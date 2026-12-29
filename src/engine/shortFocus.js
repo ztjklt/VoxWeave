@@ -1,6 +1,50 @@
 import { projectionPolicy } from '../stageRelations.js'
 import { hiddenSpeech } from '../speechRelations.js'
 import { publicTerms } from './publicTerms.js'
+import { liveSourceSafe } from '../motion/album.js'
+
+const withheldDraft = (row) =>
+  !row?.partial || row.final || row.review || row.private || row.speakerReview || row.checked ||
+  row.checking || row.captionCheck || row.replayed || row.withdrawn || row.draft ||
+  row.imported || row.clipped || !liveSourceSafe(row.partial)
+
+// Fun-ASR replaces its entire unfinished turn. Only a complete clause
+// repeated in successive revisions may point to an already-public node.
+// Nothing is promoted to the evidence journal, written to disk or sent out.
+export function stableDraftFocus(graph, stage, previous, item) {
+  if (
+    !item?.replace ||
+    !item.id ||
+    item.id !== previous?.id ||
+    withheldDraft(previous) ||
+    withheldDraft(item) ||
+    item.partial.length < 16 ||
+    item.partial === previous.partial ||
+    /(?:保密|不公开|不要|请勿|别记|撤回|更正|纠正|说错|口误|不是|假设|没有|据说|假如|如果|引用|转述|[“「])/u.test(
+      item.partial,
+    )
+  )
+    return null
+  const sentences = item.partial.match(/[^，。！？!?；;\n]+[，。！!；;]/gu)
+  const clause = sentences?.findLast(
+    (s) =>
+      s.length > 5 &&
+      previous.partial.startsWith(item.partial.slice(0, item.partial.lastIndexOf(s) + s.length)),
+  )
+  if (!clause) return null
+  const at = item.partial.lastIndexOf(clause) + clause.length
+  if (item.partial.length - at > 30) return null
+  const key = 'draft-' + item.id + '-' + at
+  const prepared = prepareFocus(graph, stage, { text: clause, key })
+  // A provisional reference cannot displace the current subject. An
+  // explicit return travels through the confirmed caption path instead.
+  // A legacy single-heading fixture has no activeId field. Live Studio
+  // additionally requires an explicit activeId before calling this helper.
+  const activeId = !Object.hasOwn(graph, 'activeId') && graph.branches.length === 1 &&
+    !graph.branches[0].groups.length ? graph.branches[0].id : graph.activeId
+  if (!prepared || !activeId || prepared.nodeId !== activeId) return null
+  return { ...prepared, id: item.id, draft: true }
+}
 
 // This early path can only point to an existing public concept. No ASR word,
 // minute, model or media request can be created by it.

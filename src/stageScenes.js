@@ -13,7 +13,10 @@ export const sceneModes = {
 export const stageMode = (value) =>
   typeof value === 'string' && Object.hasOwn(sceneModes, value) ? value : 'auto'
 
-const captions = { goal: '目标', action: '行动', decision: '决定', example: '案例', observation: '数据' }
+const captions = {
+  goal: '目标', action: '行动', decision: '决定', example: '案例', observation: '数据',
+  evidence: '依据', counterexample: '反例', tentative: '待确认',
+}
 function caption(point, mode, row) {
   const { text, role } = point
   if (!text || point.variable || point.formula) return
@@ -22,13 +25,14 @@ function caption(point, mode, row) {
     const side = relationRows([row || point])[0]?.side
     if (side) return side
   }
+  if (role === 'reported') return '转述'
   if (role === 'question' || isQuestion(text)) return '提问'
   if (mode === 'interview') return /^(?:答|回答|回应)[：:]/u.test(text) ? '回应' : undefined
   if (mode === 'debate') return
-  if (Object.hasOwn(captions, role)) return captions[role]
-  if (/^(?:比如|举个例子|例如|案例[：:])/u.test(text)) return '案例'
   if (mode === 'brainstorm' && /^(?:想法|创意|建议|提议|可以|不妨|试试|我想|我们可以)/u.test(text))
     return '想法'
+  if (Object.hasOwn(captions, role)) return captions[role]
+  if (/^(?:比如|举个例子|例如|案例[：:])/u.test(text)) return '案例'
   if (mode === 'talk' && /^(?:首先|其次|然后|接下来|最后|第[一二三四五六七八九十\d]+步)/u.test(text))
     return '步骤'
 }

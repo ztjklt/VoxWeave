@@ -121,6 +121,7 @@ test('Windows and Mac bundles include every module on the desktop startup import
   for (const path of [
     'desktop/preload.cjs',
     'server/local_asr.py',
+    'server/photo_verify.py',
     'server/mapViewer.js',
     'src/fieldWires.js',
   ]) {
@@ -141,6 +142,10 @@ test('Windows and Mac bundles include every module on the desktop startup import
   assert.ok(seen.has('server/asrContext.js'))
   assert.ok(seen.has('desktop/edition.js'))
   assert.ok(seen.has('server/animationDirector.js'))
+  assert.ok(seen.has('server/photoVerifier.js'))
+  assert.ok(seen.has('server/accountLease.js'))
+  assert.ok(seen.has('src/outlineText.js'))
+  assert.ok(!seen.has('src/engine/project.js'), 'the local service should not load the renderer')
 })
 
 test('Windows installer and desktop agree on the per-user Speech home; overrides remain explicit', (t) => {

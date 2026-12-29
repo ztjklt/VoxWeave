@@ -1,6 +1,7 @@
 // Interpret control phrases before any summarizer can drop them. Offsets are
 // UTF-16 indices in the *original* final, never in a normalized string.
 import { sharedTerm } from '../speechRelations.js'
+import { returnCue } from './returnCue.js'
 
 const resume = /回到|回过头看|回过头来谈|接着说|继续说|再谈谈|再说说/gu
 const boundary = /[，,。；;：:！!？?\n]/u
@@ -45,6 +46,7 @@ function turn(text) {
       .at(-1)
     if (
       quoted(text, start) ||
+      /(?:说错|不对|口误|改口|说反|更正|作废|撤回|收回|先别切换|先不切换|暂不切换|暂缓切换)/u.test(text.slice(end)) ||
       !/^(?:好的?|那么|现在|接下来|我们|大家|让我们|再|先|还是|重新|请|好吧|然后|下面|一起来|\s)*$/u.test(
         prefix,
       ) ||
@@ -57,7 +59,10 @@ function turn(text) {
     }
     return { start, end, subject }
   }
-  return ignored
+  // Preserve evidence references and offsets on supported historical
+  // instructions. Additional bare directions require a named heading.
+  const direction = returnCue(text)
+  return direction ? { ...direction, explicitHeading: true } : ignored
 }
 
 // A weak mention in the new model answer cannot confer identity. Only earlier
@@ -115,7 +120,7 @@ export function interpret(row, history, episode) {
     const { start, end, subject } = signal
     const ref = range(row, start, end)
     if (signal.ignored) return plain('ignore', 'non_assertion', ref)
-    const target = resolve(subject, row, history)
+    const target = resolve(subject, row, signal.explicitHeading ? [] : history)
     if (!target)
       return {
         episode: { unresolved: true, ref },

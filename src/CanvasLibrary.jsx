@@ -5,6 +5,8 @@ import {
   ChevronDown,
   ChevronRight,
   Clock3,
+  Download,
+  FolderInput,
   FolderOpen,
   History,
   Layers,
@@ -28,6 +30,7 @@ import {
   restoreVersion,
 } from './sessions.js'
 import { ListeningArchive } from './ListeningArchive.jsx'
+import { CanvasBackup } from './CanvasBackup.jsx'
 import './canvasLibrary.css'
 
 function when(value, seconds = false) {
@@ -134,6 +137,7 @@ export function Library({ close, enter, archive, showArchive }) {
   const [query, search] = useState('')
   const [expanded, expand] = useState(null)
   const [action, select] = useState(null)
+  const [notice, notify] = useState('')
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
   const request = useRef(0)
@@ -169,10 +173,31 @@ export function Library({ close, enter, archive, showArchive }) {
       if (open) return enter(result)
       select(null)
       await reload()
+      if (action?.type === 'backup') {
+        if (!action.canvas || result?.editingCopy) {
+          search('')
+          expand(result?.editingCopy || result)
+        }
+        if (result?.editingCopy) {
+          notify(result.retry
+            ? { retry: result.retry, text: '已创建旧版编辑副本，备份下载未启动。' }
+            : '已在本机创建旧版编辑副本。请确认加密备份已保存，在旧版只编辑副本。')
+        } else {
+          notify(action.canvas ? '已请求下载，请确认备份文件已保存。' : '已恢复为新副本，原画布未更改。')
+        }
+      }
     } catch (e) {
       fail(archiveMessage(e))
     } finally {
       wait(false)
+    }
+  }
+  function retryBackup() {
+    try {
+      notice.retry()
+      notify('已重新请求下载，请确认备份文件已保存。')
+    } catch {
+      notify({ ...notice, text: '下载仍未启动。请检查下载权限后重试。' })
     }
   }
   const needle = query.trim().toLowerCase()
@@ -181,6 +206,7 @@ export function Library({ close, enter, archive, showArchive }) {
   const filtered = (rows || []).filter((row) => matches(row) || row.versions.some(matches))
   function ask(type, canvas, version) {
     fail('')
+    notify('')
     select({ type, canvas, version })
   }
   const total = rows?.reduce((n, k) => n + k.versions.length, 0)
@@ -205,7 +231,9 @@ export function Library({ close, enter, archive, showArchive }) {
           <X size={18} />
         </button>
       </header>
-      {action ? (
+      {action?.type === 'backup' ? (
+        <CanvasBackup canvas={action.canvas} {...{ back, run, busy, error }} />
+      ) : action ? (
         <Confirm {...{ action, back, run, busy, error }} />
       ) : (
         <>
@@ -220,10 +248,18 @@ export function Library({ close, enter, archive, showArchive }) {
           <div className="ca-row ca-heading">
             <b>本机画布 {rows && '· ' + rows.length}</b>
             <small>{!!total && total + ' 个存档'}</small>
+            <button disabled={busy} onClick={() => ask('backup')} className="ca-backup-link">
+              <FolderInput size={14} />恢复备份
+            </button>
             <button disabled={busy} aria-label="刷新画布库" title="刷新画布库" onClick={reload}>
               <RefreshCw size={14} />
             </button>
           </div>
+          {notice && (notice.retry
+            ? <p role="alert" className="ca-backup-notice ca-error">
+                {notice.text} <button type="button" onClick={retryBackup}>只重试下载</button>
+              </p>
+            : <p role="status" className="ca-backup-notice">{notice}</p>)}
           {(!!rows?.length || query) && (
             <label className="ca-search">
               <Search size={15} />
@@ -273,7 +309,7 @@ export function Library({ close, enter, archive, showArchive }) {
                       <span>
                         <strong title={row.restoredFrom ? '恢复自「' + row.restoredFrom + '」' : row.title}>
                           {row.title}
-                          {row.restoredFrom && '·副本'}
+                          {row.restoredFrom && (row.restoredFrom === '旧版编辑副本' ? ' · 旧版编辑副本' : '·副本')}
                         </strong>
                         <small>
                           {when(row.updated)} · {row.topics} 个话题{row.prepared && ' · 备用文档'}
@@ -310,6 +346,9 @@ export function Library({ close, enter, archive, showArchive }) {
                   </button>
                   {show && (
                     <section aria-label="存档历史" className="ca-history">
+                      <button className="ca-backup-link" disabled={busy} onClick={() => ask('backup', row)}>
+                        <Download size={14} />加密备份当前画布
+                      </button>
                       {!row.versions.length && (
                         <p>还没有命名存档。打开画布，点击底部「存档」保存当前版本。</p>
                       )}
@@ -375,7 +414,7 @@ export function SaveDialog({ close, save, session, recording }) {
   }, [])
   useEffect(() => {
     let valid = true
-    listVersions(session.id)
+    listVersions(session.localArchiveId || session.id)
       .then((rows) => {
         if (valid) set(rows)
       })
@@ -385,7 +424,7 @@ export function SaveDialog({ close, save, session, recording }) {
     return () => {
       valid = false
     }
-  }, [session.id])
+  }, [session.id, session.localArchiveId])
   async function submit(e) {
     e.preventDefault()
     if (!name.trim() || busy) return

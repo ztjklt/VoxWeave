@@ -1,0 +1,440 @@
+.ai-window.config:has(.key-hub) {
+  width: min(636px, 94vw);
+  max-height: min(92dvh, 50dvh + 252px);
+}
+.key-hub {
+  --key-muted: var(--muted, #666e80);
+  --key-line: color-mix(in srgb, var(--line) 76%, transparent);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.key-heading,
+.key-options,
+.key-help,
+.key-identity,
+.key-privacy,
+.key-controls,
+.key-state > span:first-child,
+.key-help a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.key-hub .key-heading {
+  justify-content: space-between;
+  margin-bottom: 9px;
+  color: var(--key-muted);
+  font-size: 12px;
+}
+.key-heading h3 {
+  color: var(--pen, #20263b);
+  font-size: 14px;
+  font-weight: 600;
+}
+.key-hub .key-more {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: 42px;
+  color: var(--accent);
+  font-weight: 550;
+  margin-top: 4px;
+}
+.key-more span {
+  color: var(--key-muted);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: normal;
+  text-align: left;
+}
+.key-more[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.key-more:hover span {
+  color: inherit;
+}
+.key-more + .key-privacy {
+  border-top: 1px solid var(--key-line);
+  padding-top: 13px;
+  margin-top: 0;
+}
+.key-list {
+  background: #ffffff5e;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+.key-row {
+  padding: 14px 15px;
+  scroll-margin-block: 8px;
+}
+.key-row + .key-row {
+  border-top: 1px solid var(--key-line);
+}
+.key-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 105px 156px;
+  gap: 8px;
+  align-items: center;
+}
+.key-identity {
+  gap: 12px;
+}
+.key-mark {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: #e8ece9;
+  color: #455c55;
+}
+[data-provider='aliyun'] .key-mark {
+  background: #ffebd9;
+  color: #bb531a;
+}
+[data-provider='deepseek'] .key-mark {
+  background: #e5edff;
+  color: #335fc0;
+}
+[data-provider='gemini'] .key-mark {
+  background: #efe8fb;
+  color: #7850b0;
+}
+.key-identity strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 630;
+}
+.key-identity div > span,
+.key-state,
+.key-help,
+.key-privacy,
+.key-hub .key-options,
+.key-hub .persist {
+  color: var(--key-muted);
+  font-size: 12px;
+}
+.key-state > span:first-child {
+  gap: 6px;
+  font-weight: 550;
+}
+.key-state > span:first-child::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.key-state[data-ok='true'] > span:first-child {
+  color: #1e7650;
+}
+.key-state code {
+  letter-spacing: 0.04em;
+  font:
+    12px/1.6 ui-monospace,
+    Menlo,
+    monospace;
+}
+.key-controls {
+  justify-content: flex-end;
+  gap: 5px;
+}
+.key-controls button {
+  min-height: 34px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--accent);
+  font-weight: 520;
+}
+.key-controls .key-outline,
+.key-controls .key-save {
+  padding-inline: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-paper, white);
+}
+.key-controls .key-save {
+  background: var(--accent);
+  color: white;
+  border-color: transparent;
+}
+.key-controls button:enabled:hover {
+  background: var(--soft);
+}
+.key-controls .key-save:enabled:hover {
+  background: color-mix(in srgb, var(--accent), black 24%);
+}
+.key-privacy {
+  margin-top: 16px;
+}
+.key-privacy svg {
+  flex: none;
+  color: var(--accent);
+}
+.key-build {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin: 5px 0 0 22px;
+  color: var(--key-muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.key-row:has(.key-form) {
+  background: color-mix(in srgb, var(--soft) 47%, transparent);
+  border-radius: 12px;
+}
+.key-row:has(.key-form) .key-summary {
+  grid-template-columns: 1fr auto;
+}
+.key-form {
+  margin-top: 12px;
+  border-top: 1px solid var(--key-line);
+  padding-top: 12px;
+}
+.key-help,
+.key-options {
+  justify-content: space-between;
+}
+.key-help a {
+  flex: none;
+  color: var(--accent);
+  text-decoration: none;
+  gap: 4px;
+}
+.key-help a:hover {
+  text-decoration: underline;
+}
+.key-fields {
+  display: flex;
+  gap: 12px;
+  margin-top: 13px;
+}
+.key-fields label {
+  min-width: 0;
+  flex: 1;
+  font-weight: 550;
+}
+.key-form .key-fields .key-input {
+  display: block;
+  margin-top: 6px;
+  height: 39px;
+  font-size: 13px;
+  font-weight: 400;
+  border-radius: 8px;
+}
+.key-options {
+  flex-wrap: wrap;
+  gap: 0 6px;
+  margin: 6px 0 12px;
+}
+.key-hub .key-options .persist {
+  margin: 0;
+}
+.key-options .remove {
+  min-height: 32px;
+}
+.key-hub .ai-ok,
+.key-hub .ai-error {
+  margin-top: 10px;
+  font-size: 12px;
+}
+@media (max-width: 630px) {
+  .key-hub .key-summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 9px;
+  }
+  .key-summary .key-controls {
+    grid-column: 1 / -1;
+  }
+  .key-hub .key-row {
+    padding: 12px;
+  }
+  .key-identity {
+    gap: 8px;
+  }
+  .key-identity div > span {
+    text-wrap: balance;
+  }
+  .key-identity strong {
+    font-size: 14px;
+  }
+  .key-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+  .key-fields {
+    flex-direction: column;
+  }
+  .key-help {
+    align-items: flex-start;
+  }
+  .key-controls button,
+  .key-controls .key-outline,
+  .key-controls .key-save {
+    padding-inline: 8px;
+  }
+}
+
+.stage-access {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  margin: 0 0 12px;
+  border-radius: 12px;
+  color: #244d40;
+  background: #e7efe7;
+  border: 1px solid #cddfd2;
+  line-height: 1.5;
+  text-align: left;
+  font-size: 13px;
+}
+.stage-access > svg { flex: none; }
+.stage-access > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.stage-access strong { color: inherit; font-weight: 600; font-size: 13px; }
+.stage-access small { display: block; font-size: 12px; color: #465e50; margin-top: 2px; }
+.stage-access[data-ready='true'][data-compact='true'] {
+  padding: 2px 0 0;
+  background: transparent;
+  border: 0;
+}
+.stage-access button[type='button'] {
+  background: #225540;
+  color: white;
+  margin: 0;
+  padding: 8px 14px;
+  flex: none;
+  min-height: 36px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.stage-access button[type='button']:hover:not(:disabled) { background: #153e2e; }
+.stage-access button[type='button']:focus-visible { outline: 3px solid #b37838; outline-offset: 3px; }
+@media (max-width: 530px) {
+  .stage-access { flex-wrap: wrap; gap: 6px; }
+  .stage-access > div { flex: 1 1 80%; }
+  .stage-access button[type='button'] { width: 100%; justify-content: center; }
+}
+
+.stage-access > [role='status']:focus-visible {
+  outline: 2px solid #397257;
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* Keep preparation and the active routing in view when a presenter zooms in.
+   The costs, service names and macOS prompt guidance still wrap in full. */
+@media (max-height: 560px) {
+  .loom-center:has(.stage-access) {
+    padding-block: 5px 16px;
+  }
+  .loom-center:has(.stage-access) .loom-signature {
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 6px;
+  }
+  .loom-center:has(.stage-access) .loom-knot {
+    width: 38px;
+    flex: none;
+  }
+  .loom-center:has(.stage-access) .loom-signature h1 {
+    font-size: 20px;
+    margin: 0;
+  }
+  .loom-center:has(.stage-access) .loom-silk {
+    top: 50%;
+    height: 74px;
+    opacity: 0.55;
+  }
+  .loom-compose:has(.stage-access) {
+    padding-block: 9px;
+  }
+  .loom-compose:has(.stage-access) .loom-body {
+    min-height: 0;
+    padding-block: 7px 10px;
+  }
+  .loom-compose:has(.stage-access) .loom-title {
+    font-size: 19px;
+  }
+  .loom-compose:has(.stage-access) .loom-tip {
+    margin-top: 3px;
+  }
+  .loom-compose:has(.stage-access) .art-modes {
+    padding-block: 6px 2px;
+    margin-bottom: 5px;
+  }
+  .loom-compose .stage-access[data-compact='true'] {
+    margin-bottom: 7px;
+    gap: 7px;
+  }
+  .loom-compose .stage-access[data-ready='false'] {
+    padding: 7px 10px;
+  }
+  .loom-compose:has(.stage-access) .loom-submit {
+    padding-top: 7px;
+    gap: 6px;
+  }
+}
+@media (min-width: 610px) and (max-width: 700px) and (max-height: 560px) {
+  .loom-compose:has(.stage-access) .loom-submit {
+    flex-wrap: nowrap;
+  }
+  .loom-compose:has(.stage-access) .loom-routes {
+    flex: 1;
+    min-width: 0;
+  }
+  .loom-compose:has(.stage-access) .loom-go {
+    flex: none;
+    width: auto;
+    padding-inline: 16px;
+  }
+}
+@media (max-height: 400px) {
+  .loom-home:has(.loom-compose .stage-access) .loom-top {
+    height: 44px;
+  }
+  .loom-center:has(.stage-access) .loom-knot {
+    width: 33px;
+  }
+  .loom-compose:has(.stage-access) .loom-body {
+    padding-block: 4px 6px;
+  }
+  .loom-compose:has(.stage-access) .art-modes small {
+    margin-block: 0;
+  }
+}
+@media (min-width: 460px) and (max-width: 530px) and (max-height: 560px) {
+  .loom-compose .stage-access[data-compact='true'] {
+    flex-wrap: nowrap;
+  }
+  .loom-compose .stage-access[data-compact='true'] > div {
+    flex: 1 1 auto;
+  }
+  .loom-compose .stage-access button[type='button'] {
+    width: auto;
+    padding-inline: 12px;
+  }
+}
+
+@media (min-width: 490px) and (max-height: 400px) {
+  .loom-compose:has(.stage-access) .loom-body:has(> .loom-title):not(:has(.loom-extra)) {
+    display: grid;
+    grid-template-columns: minmax(160px, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+  }
+  .loom-compose:has(.stage-access) .loom-tip {
+    margin-top: 0;
+    text-align: right;
+    font-size: 12px;
+  }
+  .loom-compose:has(.stage-access) .art-modes {
+    padding-block: 3px;
+    margin-bottom: 4px;
+  }
+}

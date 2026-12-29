@@ -1,4 +1,6 @@
 import React from 'react'
+import { pointEvidence } from './evidence.js'
+import { ClosingPanel } from './ClosingReview.jsx'
 import './review.css'
 
 export function EnginePanel({
@@ -12,8 +14,14 @@ export function EnginePanel({
   decision,
   art,
   tools,
+  closing,
 }) {
   const graph = projection?.knowledge
+  const [checking, setChecking] = React.useState(false)
+  const points = React.useMemo(
+    () => checking ? pointEvidence(projection, rows) : [],
+    [checking, projection, rows],
+  )
   const names = new Map(graph?.nodes.map((n) => [n.id, n.label]))
   const edges = [
     ...(graph?.pending || []),
@@ -42,9 +50,9 @@ export function EnginePanel({
       {projection?.failed && <p role="alert">整理中断，已暂停发布。请核对原文或回到原版。</p>}
       {graph && tools}
       {graph && (
-        <details>
+        <details onToggle={(event) => setChecking(event.currentTarget.open)}>
           <summary>
-            查看依据 · {graph.edges.length} 条关系
+            查看依据 · 要点原话和 {graph.edges.length} 条关系
             {projection.references?.length ? ' · ' + projection.references.length + ' 处同词回访' : ''}
             {graph.pending.length ? ' · ' + graph.pending.length + ' 待核' : ''}
             {graph.formulas?.length ? ' · ' + graph.formulas.length + ' 条公式' : ''}
@@ -78,7 +86,7 @@ export function EnginePanel({
             ))}
           {art?.reason && (
             <p>
-              {art.reason} · 剩余 {art.remaining ?? 0} 次
+              {art.reason} · {art.usage || (art.remaining === Infinity ? '不限次数' : '剩余 ' + (art.remaining ?? 0) + ' 次')}
             </p>
           )}
           {primary && (
@@ -119,10 +127,21 @@ export function EnginePanel({
               </div>
             )
           })}
+          {points.map(({ id, label, links }) => (
+            <div key={id}>
+              <strong>{label}</strong>
+              {links.length ? links.map(({ index, role }) => (
+                <button key={index} type="button" onClick={() => showRecord(index)}>
+                  {role} {index + 1}
+                </button>
+              )) : <span>没有可核对的公开原话</span>}
+            </div>
+          ))}
           {!!graph.rejected.length && <p>未采用 {graph.rejected.length} 条判断，原话仍保留在现场记录。</p>}
           {!!actions.length && <button onClick={() => decide(actions.slice(0, -1))}>撤销上次判断</button>}
         </details>
       )}
+      {graph && closing?.pages && <ClosingPanel review={closing} showRecord={showRecord} mode={mode} />}
     </section>
   )
 }

@@ -8,7 +8,9 @@ const unsafe =
   /[?？±+−—~～-]|负|不|并非|没|未|估算|接近|超过|不足|差不多|大约|至少|约|几|至多|至多为|多块|多元|余元|半价|近\d|上下|不到|少于|以上|以下|左右|预计|最多|\d[,，]\d|(?:[\d一二三四五六七八九十百千万]|元|块钱?)\s*(?:到|至|或是?|和?介于|–|－|—)\s*[\d一二三四五六七八九十百千万]/u
 const named = /^(?:原文)?片段\s*\d+$|·\d+$/u
 const size = (text) => Array.from(text).reduce((n, ch) => n + (/[\x00-\x7f]/.test(ch) ? 0.58 : 1), 0)
-const unit = /[0-9]+(?:\.\d+)?(?:小时|分钟|秒|公里|次|个|人|天|年|毫秒|%|％|元|块钱?)?|[a-zA-Z]+[a-zA-Z\d]*/gu
+// Keep signed values, clocks and mixed-script names together when making
+// individual animated spans. All text and punctuation stay verbatim.
+const unit = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[:：]\d{2}(?:[:：]\d{2})?|\d+点\d+分(?:\d+秒)?|负?[零〇一二两三四五六七八九十百千万亿]+(?:点[零〇一二三四五六七八九]+)?(?:摄氏度|小时|分钟|毫秒|秒|公里|千米|厘米|米|次|个|人|天|年|元|块钱?)|[负+＋±−－-]?[\d０-９]+(?:[,，.．][\d０-９]+)*(?:摄氏度|小时|分钟|毫秒|秒|公里|千米|厘米|米|次|个|人|天|年|%|％|元|块钱?|[a-zA-Z]+)?|[a-zA-Z][a-zA-Z\d]*(?:[-_.][a-zA-Z\d]+)*/gu
 const wordBreak = typeof Intl.Segmenter === 'function' && new Intl.Segmenter('zh-CN', { granularity: 'word' })
 
 export function motionFocus(world) {
@@ -36,32 +38,58 @@ export function motionPanel(node) {
   )
 }
 
-export function motionPoint(node, parent) {
-  if (node.opening && !node.image) return { node, opening: true }
-  if (!parent) return null
-  // A named branch already prints the name. A single child may carry
-  // the exact, public lead-in from the same sentence instead of repeating
-  // both the name and the complete sentence in three places.
+export function literalNameLead(label, detail, title) {
   const intro =
-    node.composition === 'single' &&
-    !!parent.label &&
-    !node.image &&
-    !node.sceneLabel &&
-    /^(?:就?叫做?|称作|称为|命名为)[“「]?$/u.test(node.label?.slice(0, -parent.label.length)) &&
-    node.label.endsWith(parent.label) &&
-    node.detail?.endsWith(node.label + '。') &&
-    node.detail.slice(0, -node.label.length - 1).replace(/[，,：:\s]+$/u, '')
+    typeof label === 'string' &&
+    !!title &&
+    /^(?:就?叫[作做]?|称作|称为|命名为|名为|名称是|全称是|简称为)[，,：:\s]*$/u.test(label?.slice(0, -title.length)) &&
+    label.endsWith(title) &&
+    detail?.endsWith(label + '。') &&
+    detail.slice(0, -label.length - 1).replace(/[，,：:\s]+$/u, '')
   const useIntro =
     intro &&
     size(intro) >= 4 &&
     size(intro) <= 22 &&
-    /(?:名称|名字|词|术语|说法|概念)$/u.test(intro) &&
+    /(?:名称|名字|个名|词|术语|说法|概念)$/u.test(intro) &&
+    !/(?:暂定|暂时|据说|听说|提议|曾经?|假设|如果|改口|引用|建议|可能|或许)/u.test(intro) &&
+    !named.test(title) && size(title) <= 15 &&
     !unsafe.test(intro) &&
     !disputed.test(intro) &&
     !unreliable.test(intro) &&
     !isQuestion(intro)
+  return useIntro ? intro : ''
+}
+
+// The first named statement can stand alone when the only other mark
+// would be an exact repeat of its heading. Never suppress a relationship,
+// image, caption, annotation or a second point.
+export function soloName(world) {
+  if (!world?.simpleMotion || !world.narration || world.nodes?.length !== 2 ||
+      world.wires?.length !== 1 || world.connections?.length || world.previewFocus || world.bridge)
+    return false
+  const point = world.byId.get(world.activeId)
+  const parent = point && world.byId.get(point.owner)
+  const [wire] = world.wires
+  if (!parent || parent.kind !== 'core' || parent.count !== 1 ||
+      wire.kind !== 'local' || wire.from !== parent.id || wire.to !== point.id ||
+      wire.label || wire.caption || parent.detail || parent.performance || parent.collection ||
+      [point, parent].some(n => n.image || n.artSlot || n.annotation || n.hasNotes ||
+        n.poster || n.mark || n.folio || n.formula || n.listPart || n.actorId || n.sceneLabel)) return false
+  const shot = motionFocus(world)
+  return !!shot?.naming?.intro && shot.parent === parent && shot.naming.label === parent.label
+}
+
+export function motionPoint(node, parent) {
+  if (node.opening && !node.image) return { node, opening: true }
+  if (!parent) return null
+  // Keep the literal lead-in for the subtitle. A close-up may put its
+  // parent outside the viewport, so the child must carry the name too.
+  const intro = node.composition === 'single' && !node.image && !node.sceneLabel
+    ? literalNameLead(node.label, node.detail, parent.label) : ''
+  const useIntro = !!intro
   if (!motionPanel(useIntro ? { ...node, composition: null } : node)) return null
   const chapter = named.test(parent.label) ? '' : parent.label
+  const title = useIntro ? chapter : ''
   const detail = node.detail?.includes(node.label) ? node.detail : ''
   const long = !useIntro && (detail.match(price) || []).length > 1 && size(detail) <= 37
   const text = useIntro ? intro : long ? detail : node.label
@@ -135,5 +163,20 @@ export function motionPoint(node, parent) {
     },
     { score: 1.5, i: -1 },
   ).i
-  return { node, parent, chapter, parts, anchor, turn, text, featured, amounts, width: size(text) }
+  return { node, parent, chapter, parts, anchor, turn, text, featured, amounts, width: size(text),
+    ...(title && { naming: namePlate(title, text, node.w, node.h) }) }
+}
+
+// Measure conservatively before selecting a one- or two-line heading.
+// The context line is optional. The name is always present in full.
+function namePlate(label, intro, width = 400, height = 150) {
+  const room = Math.max(1, width - 60)
+  const units = Array.from(label).reduce((n, c) => n + (/[a-z0-9]/u.test(c) ? 0.7 : 1.05), 0)
+  const single = Math.floor(room / units)
+  const lines = single >= 29 || height < 118 ? 1 : 2
+  const font = Math.min(46, Math.floor((height - 30) / (1.27 * lines)),
+    lines === 1 ? single : Math.floor(room / Math.ceil(units / 2)))
+  const lead = Math.min(23, Math.floor(room / (Array.from(intro).length * 1.04)))
+  const show = lead >= 18 && 38 + 1.27 * lines * font + 1.35 * lead <= height
+  return { label, font, ...(show && { intro, lead }) }
 }

@@ -1,0 +1,210 @@
+.engine-review .closing-review {
+  margin-block: 12px 4px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, #419883 4%, transparent);
+}
+.engine-review .closing-review summary {
+  padding: 10px 0;
+  margin: 0;
+  opacity: 1;
+  font-weight: 600;
+}
+.engine-review .closing-review p {
+  margin: 0 0 10px;
+  font-size: 12px;
+}
+.engine-review .closing-info {
+  opacity: 0.76;
+}
+.closing-review ol,
+.closing-display ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.engine-review .closing-review li {
+  padding: 9px 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+.engine-review .closing-review li > span {
+  font-size: 12px;
+  color: color-mix(in srgb, #009979 60%, currentColor);
+}
+.engine-review
+  .closing-review
+  li:is([data-kind='pending'], [data-kind='debate'], [data-kind='counterexample'])
+  > span {
+  color: color-mix(in srgb, #cd7829 72%, currentColor);
+}
+.engine-review .closing-review li > strong {
+  margin-block: 3px;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: normal;
+}
+.engine-review .closing-review button {
+  white-space: normal;
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+.engine-review .closing-review button:disabled {
+  cursor: default;
+  opacity: 0.46;
+}
+.engine-review .closing-review .closing-controls {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 12px;
+  margin: 4px 0 12px;
+}
+.engine-review .closing-controls .closing-present {
+  flex: 1;
+  color: white;
+  background: #156555;
+  font-size: 13px;
+  padding: 8px;
+}
+.engine-review .closing-controls .closing-present:hover {
+  background: #10493d;
+}
+.field-root[data-closing] {
+  visibility: hidden;
+}
+.closing-display {
+  position: absolute;
+  z-index: 8;
+  inset: 0;
+  container-type: size;
+  --closing-bg: #faf8f0;
+  --closing-fg: #1e3734;
+  --closing-key: #136855;
+  --closing-question: #97511d;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--closing-bg);
+  color: var(--closing-fg);
+  text-align: left;
+}
+.field-dark + .closing-display {
+  --closing-bg: #1b2d2e;
+  --closing-fg: #f6f4e9;
+  --closing-key: #91ddbf;
+  --closing-question: #f6bf84;
+}
+.closing-display .closing-sheet {
+  width: 84cqw;
+  max-height: 88cqh;
+  overflow: hidden;
+}
+.closing-display header {
+  display: flex;
+  position: static;
+  align-items: center;
+  width: auto;
+  height: auto;
+  gap: 1cqw;
+  padding: 0 0 3cqh;
+  margin: 0;
+  border: 0;
+  border-bottom: 2px solid var(--closing-fg);
+  background: transparent;
+  color: inherit;
+}
+.closing-display .closing-mark {
+  color: var(--closing-key);
+}
+.closing-display .closing-mark svg {
+  display: block;
+  width: min(3.4cqw, 6cqh);
+  height: auto;
+}
+.closing-display h2 {
+  margin: 0;
+  color: inherit;
+  font:
+    600 min(3.25cqw, 5.6cqh)/1.25 'Songti SC',
+    'Noto Serif CJK SC',
+    serif;
+  letter-spacing: 0.04em;
+}
+.closing-display .closing-counter {
+  margin-left: auto;
+  font-size: min(1.8cqw, 3cqh);
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+.closing-display li {
+  color: inherit;
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: 11cqw 1fr;
+  gap: 2cqw;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 21%, transparent);
+  padding-block: min(2.1cqw, 3.9cqh);
+}
+.closing-display li span {
+  font-size: min(1.68cqw, 3cqh);
+  font-weight: 600;
+  letter-spacing: 0.045em;
+  color: var(--closing-key);
+}
+.closing-display li:is([data-kind='pending'], [data-kind='counterexample'], [data-kind='debate']) span {
+  color: var(--closing-question);
+}
+.closing-display li strong {
+  display: block;
+  color: inherit;
+  font-size: min(2.52cqw, 4.3cqh);
+  line-height: 1.38;
+  letter-spacing: 0.015em;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.closing-display li:first-child strong {
+  font-weight: 650;
+}
+.closing-display[data-compact] li {
+  padding-block: min(1.2cqw, 2.4cqh);
+}
+.closing-display[data-compact] li strong {
+  font-size: min(2.1cqw, 3.7cqh);
+}
+.closing-display footer {
+  position: static;
+  text-align: left;
+  margin: 2.5cqh 0 0;
+  font-size: min(1.35cqw, 2.5cqh);
+  opacity: 0.72;
+}
+@container (aspect-ratio < 1 / 1) {
+  .closing-display .closing-sheet {
+    width: 86cqw;
+  }
+  .closing-display li {
+    display: block;
+    padding-block: 2cqh;
+  }
+  .closing-display li strong,
+  .closing-display[data-compact] li strong {
+    font-size: 3.6cqw;
+  }
+  .closing-display li span,
+  .closing-display .closing-counter {
+    display: block;
+    font-size: 3cqw;
+    margin-bottom: 0.55cqh;
+  }
+  .closing-display h2 {
+    font-size: 5.4cqw;
+  }
+  .closing-display footer {
+    font-size: 2.8cqw;
+  }
+}

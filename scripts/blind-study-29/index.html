@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:; img-src blob: data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>织语 · 现场观察</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script src="../blind-study/core.js" defer></script>
+    <script src="rules.js" defer></script>
+    <script src="condition.js" defer></script>
+    <script src="report.js" defer></script>
+    <script src="panel.js" defer></script>
+    <script src="sessions.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><i></i>织语 <span>现场观察</span></div>
+      <span class="state">仅在本机处理</span>
+    </header>
+    <div id="message" role="alert" hidden></div>
+    <main id="page" aria-live="polite"></main>
+    <aside id="stop"></aside>
+    <noscript>请在本机支持脚本与视频的离线环境打开。</noscript>
+  </body>
+</html>

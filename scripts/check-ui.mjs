@@ -284,8 +284,14 @@ async function inspect(browser, server, size) {
     await p.getByText(status.setup.dataFlow.summary, { exact: true }).waitFor()
     await screen('routes', '.ai-window')
     await click('API 密钥')
-    for (const provider of ['OpenAI', 'Gemini', '阿里百炼', 'DeepSeek']) await click(provider)
-    await click('替换密钥')
+    await see('.key-hub')
+    const otherServices = p.getByRole('button', { name: '其他服务', exact: true })
+    if ((await otherServices.count()) && (await otherServices.getAttribute('aria-expanded')) === 'false')
+      await otherServices.click()
+    for (const id of ['openai', 'gemini', 'aliyun', 'deepseek']) {
+      await see('.key-hub [data-provider="' + id + '"]')
+    }
+    await el('.key-hub [data-provider="deepseek"]').getByRole('button', { name: '替换密钥' }).click()
     await screen('keys', '.ai-window')
     await click('关闭')
     await click('模型设置')

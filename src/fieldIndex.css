@@ -1,0 +1,255 @@
+/* The field owns coordinates. The reading strip and its number tags stay
+   outside the scaled layer and outside full-map exports. */
+.field-reading-index {
+  --directory-paper: #f9f8f0;
+  --directory-caption: #50655d;
+  --directory-rule: #cbd5ca;
+  --directory-active: #196150;
+  --directory-old: #a04324;
+  position: absolute;
+  left: 0;
+  z-index: 1;
+  color: #183c33;
+  font: 500 var(--index-type)/1.26 system-ui, "PingFang SC", sans-serif;
+  pointer-events: none;
+  user-select: none;
+}
+.field-reading-index[data-night] {
+  --directory-paper: #152725;
+  --directory-caption: #c4d4c8;
+  --directory-rule: #4d655e;
+  --directory-active: #87dfbb;
+  --directory-old: #ffb68e;
+  color: #faf9ee;
+}
+.field-reading-index *, .field-reading-index *::before {box-sizing: border-box}
+.field-reading-index button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  min-width: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: normal;
+}
+.field-reading-index button:disabled {cursor: default; opacity: 1}
+.field-index-box button:enabled:is(:hover,:focus-visible) {
+  background: color-mix(in srgb, var(--directory-active) 10%, transparent);
+}
+.field-reading-index button:focus-visible {
+  outline: 2px solid var(--directory-active);
+  outline-offset: -2px;
+}
+.field-index-box {
+  position: absolute;
+  overflow: hidden;
+  inset: 0 0 0 auto;
+  padding: 0 .48em;
+  border-left: 1px solid var(--directory-rule);
+  background: var(--directory-paper);
+  pointer-events: auto;
+}
+.field-index-box header, .field-index-pages {
+  margin: 0;
+  display: flex;
+  gap: .72em;
+  align-items: center;
+}
+.field-index-box header {
+  font-weight: 650;
+  padding: 0 .4em;
+  border-bottom: 1px solid var(--directory-rule);
+}
+.field-index-box header small, .field-index-pages {
+  color: var(--directory-caption);
+  font-size: max(12px,.74em);
+  font-variant-numeric: tabular-nums;
+}
+.field-index-pages {margin-left: auto}
+.field-index-pages button {
+  text-align: center;
+  min-width: max(24px, 1.6em);
+  min-height: 24px;
+  line-height: 1.2;
+  font-size: 1.4em;
+}
+.field-index-pages button:disabled {opacity: .45}
+.field-index-entries {
+  display: grid;
+  grid-auto-flow: column;
+}
+.field-index-entry {
+  display: flex;
+  min-width: 0;
+  border-bottom: 1px solid var(--directory-rule);
+}
+.field-index-entry > [data-index-item] {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: .32em;
+  padding: 0 .26em;
+  min-width: 0;
+}
+.field-index-entry [data-index-item] > span {
+  flex: 0 0 1.7em;
+  color: var(--directory-caption);
+  font: 620 max(12px,.72em)/1 system-ui, sans-serif;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.field-index-entry[data-place] {
+  color: var(--directory-active);
+  box-shadow: inset .15em 0 currentColor;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.field-index-entry[data-place="previous"] {
+  color: var(--directory-old);
+  box-shadow: none;
+  outline: 1px dashed currentColor;
+  outline-offset: -2px;
+}
+.field-index-entry strong {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-block: .08em;
+  font: 650 var(--index-type)/1.36 "Songti SC", "Microsoft YaHei", serif;
+}
+.field-index-entry strong.two-lines {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+.field-index-entry i {
+  margin-left: auto;
+  font: 550 max(12px,.74em)/1 system-ui;
+}
+.field-index-entry button[data-open] {
+  color: var(--directory-caption);
+  padding: 0 .25em;
+  margin-right: .15em;
+  white-space: nowrap;
+  text-align: center;
+  font-size: max(12px,.72em);
+  min-width: max(24px, 1.72em);
+  min-height: 24px;
+}
+.field-index-points {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--directory-paper);
+}
+.field-index-points > button {
+  flex: none;
+  font-weight: 600;
+  color: var(--directory-active);
+  border-bottom: 1px solid var(--directory-rule);
+  padding: .46em .82em;
+}
+.field-index-points ol {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 0 .6em 0 2.5em;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.field-index-points li::marker {color: var(--directory-caption)}
+.field-index-points li button {
+  display: block;
+  width: 100%;
+  padding: .72em .5em;
+  border-bottom: 1px solid var(--directory-rule);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.field-index-pins {
+  position: absolute;
+  left: 0;
+  inset-block: 0;
+  isolation: isolate;
+  overflow: hidden;
+}
+.field-index-pins svg {display: block; position: absolute; inset: 0}
+.field-index-pins line {stroke: var(--directory-caption); stroke-width: 1.25; stroke-opacity: .78}
+.field-index-pins button {
+  position: absolute;
+  transform: translate(-50%,-50%);
+  font: 660 max(12px, .7em)/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--directory-caption);
+  border-radius: .5em;
+  background: var(--directory-paper);
+  text-align: center;
+  pointer-events: auto;
+}
+.field-index-pins [data-place="current"] {
+  border: 2px solid var(--directory-active);
+  color: var(--directory-paper);
+  background: var(--directory-active);
+}
+.field-index-pins [data-place="previous"] {
+  border: 2px dashed var(--directory-old);
+  color: var(--directory-old);
+  border-radius: 0;
+}
+.field-index-pins button:enabled:hover {box-shadow: 0 0 0 3px var(--directory-active)}
+.field-root:not([data-index-rest]) ~ .field-reading-index {visibility: hidden}
+
+/* In dense maps a two-pixel line of text cannot be read. Draw the footprint
+   and links of each real card, keep approved images and location marks. The
+   same, untouched words reappear on zoom or focus. */
+.field-root[data-map-directory][data-index-rest] .field-layer .field-node:not(.is-cover):not(:has(img)) {
+  background: color-mix(in srgb, var(--f-color) 23%, var(--f-surface));
+  box-shadow: inset 0 0 0 calc(.78px * var(--read-scale)) color-mix(in srgb, var(--f-ink) 42%, transparent);
+  border-radius: calc(1.8px * var(--read-scale));
+}
+.field-root[data-map-directory][data-index-rest] .field-layer .field-node.field-core:not(.is-cover):not(:has(img)) {
+  background: color-mix(in srgb, var(--f-color) 68%, var(--f-surface));
+}
+.field-root[data-map-directory][data-index-rest] .field-layer .field-node:not(.is-cover):not(:has(img)) > *,
+.field-root[data-map-directory][data-index-rest] .field-layer [data-caption] {
+  visibility: hidden !important;
+}
+.field-root[data-map-directory][data-index-rest] .field-layer .field-node[data-locator] {
+  background-color: color-mix(in srgb, var(--locator-color) 48%, var(--f-surface));
+}
+
+
+.field-root[data-map-directory][data-index-rest] .field-layer .field-node[data-locator]::after { content: none }
+.field-index-pins [data-index-location] {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: var(--directory-active);
+  background: currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--directory-paper), 0 0 0 3px currentColor;
+}
+.field-index-pins [data-index-location="previous"] {
+  color: var(--directory-old);
+  border-radius: 1px;
+  transform: translate(-50%, -50%) rotate(45deg) scale(.87);
+}
+.field-index-pins line[data-place] { stroke: var(--directory-active); stroke-width: 2 }
+.field-index-pins line[data-place="previous"] { stroke: var(--directory-old) }
+
+.field-index-box .index-token {white-space: nowrap; word-break: keep-all}
+.field-root[data-map-directory][data-index-rest] .field-layer
+.field-node:has(img):not(.is-cover) .field-piece :not(img):not(:has(img)) {visibility: hidden !important}
+
+/* Current and previous exchange opposite colours. A generic colour tween
+   would turn a digit into the same shade as its paper mid-exchange. */
+.field-reading-index button, .field-reading-index .field-index-entry {
+  transition: none;
+}
+.field-reading-index .field-index-entry > [data-index-item] {justify-content: flex-start}

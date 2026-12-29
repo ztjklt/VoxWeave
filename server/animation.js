@@ -7,7 +7,7 @@ import { examples, portraits } from '../src/inkArt.js'
 import { animationCatalogue, portraitCueList, portraitCues } from '../src/animationSynonyms.js'
 import { memeCatalogue, memeFrames } from '../src/memeArt.js'
 import { allowDecoration } from '../src/visuals.js'
-import { denied } from '../src/artPlan.js'
+import { denied } from '../src/artSafety.js'
 
 const MAX_FINAL = 600
 const TIMEOUT_MS = 3000

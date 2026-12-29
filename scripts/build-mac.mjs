@@ -1,9 +1,11 @@
 import { desktopFiles } from './desktop-files.mjs'
+import { desktopBuildId } from './desktop-build-id.mjs'
 import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { signApp, signingIdentity } from './mac-app.mjs'
+import { buildKeychainAddon } from './mac-keychain.mjs'
 import { macBuildEdition, packageRelease, publishTrial } from './mac-distribution.mjs'
 import {
   existsSync,
@@ -75,23 +77,26 @@ try {
     'NSBluetoothPeripheralUsageDescription',
   ])
     run('/usr/bin/plutil', '-remove', key, plist)
+  // Use the packaged renderer and local service, not a working-tree revision.
+  const include = (path) => cpSync(path, join(root, path), { recursive: true })
+  for (const file of desktopFiles) include(file)
+  buildKeychainAddon(join(root, 'desktop/keychain.node'), product.trial)
+  cpSync('release/site', join(root, 'site'), { recursive: true })
   writeFileSync(
     join(root, 'package.json'),
     JSON.stringify({
       name: product.trial ? 'zhiyu-trial' : 'zhiyu',
       productName: product.name,
       ...(product.trial && { zhiyuTrial: true }),
+      zhiyuBuild: desktopBuildId(root),
       version: appVersion,
       type: 'module',
       main: 'desktop/main.js',
     }),
   )
   // Only runtime dependencies and production assets can enter the app bundle.
-  const include = (path) => cpSync(path, join(root, path), { recursive: true })
-  for (const file of desktopFiles) include(file)
   for (const name of ['ws', '@napi-rs/keyring', '@napi-rs/keyring-darwin-arm64'])
     include('node_modules/' + name)
-  cpSync('release/site', join(root, 'site'), { recursive: true })
   if (examples) {
     const { embedTrialClips } = await import('./lecture-replay/trial-examples.mjs')
     embedTrialClips(join(root, 'site'))
@@ -108,12 +113,18 @@ try {
     'scheduler',
     'katex',
     'decimal.js',
+    '@xmldom/xmldom',
+    'fflate',
+    'opencc-js', 'pdfjs-dist',
+    'tesseract.js-core',
   ]) {
     const license = ['LICENSE', 'LICENSE.txt', 'LICENSE.md', 'LICENCE.md']
       .map((file) => 'node_modules/' + name + '/' + file)
       .find(existsSync)
-    if (license) cpSync(license, join(root, 'notices', name + '.txt'))
+    if (license) cpSync(license, join(root, 'notices', name.replaceAll('/', '-') + '.txt'))
   }
+  cpSync('node_modules/opencc-js/THIRD_PARTY_LICENSES.md', join(root, 'notices/opencc-data.md'))
+  cpSync('node_modules/@tesseract.js-data/chi_sim/package.json', join(root, 'notices/chi_sim.json'))
   cpSync('src/fonts/OFL.txt', join(root, 'notices/handwriting-OFL.txt'))
   signApp(bundle, identity, product.trial)
   const target = product.trial ? publishTrial(bundle) : packageRelease(bundle, staging)

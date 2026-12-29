@@ -4,6 +4,7 @@ import { interviewRows } from './interview.js'
 import { literalTurn } from './topicFlow.js'
 import { explicitRemoval } from './withdrawal.js'
 import { outlineCorrection, correctedOutline } from './outlineCorrection.js'
+import { unframedAdvice } from './engine/evidence.js'
 
 // Convert explicit pasted speaker prefixes once. Don't reinterpret a hand-written
 // heading as a person's name, or strip whitespace from a previous split.
@@ -12,6 +13,18 @@ export function transcriptRows(records) {
     if (r.at || r.speaker) return r
     const [{ at, speaker, text }] = interviewRows([r])
     return speaker ? { ...r, at, speaker, text } : r
+  })
+}
+
+// Replaying a sample appends rows, so unchanged objects can retain their
+// evidence. The same words can have a new review, scope or end time.
+export function rehearsalRows(previous, records) {
+  return transcriptRows(records).map((row, index) => {
+    const old = previous[index]
+    if (!old || old === row) return row
+    const keys = Object.keys(row)
+    return keys.length === Object.keys(old).length &&
+      keys.every((key) => Object.hasOwn(old, key) && Object.is(old[key], row[key])) ? old : row
   })
 }
 
@@ -27,15 +40,17 @@ export function splitAt(text, offset) {
 // A manual rearrangement must not erase the links of untouched points,
 // or pass a moved/deleted point's evidence to a newly written one.
 export function retainPointSources(list, outline) {
+  const unique = new Map()
+  for (const item of outline) unique.set(item.label, unique.has(item.label) ? null : item)
   return list.map((b) => {
-    const candidates = outline.filter((old) => old.label === b.label)
-    if (candidates.length !== 1 || !Array.isArray(candidates[0].pointSources)) return b
-    const old = candidates[0]
+    const old = unique.get(b.label)
+    if (!Array.isArray(old?.pointSources)) return b
+    if (b.points.length === old.points.length && b.points.every((p, i) => p === old.points[i])) return old
     const pointSources = b.points.map((point) => {
       const i = old.points.indexOf(point)
       return i >= 0 && old.points.lastIndexOf(point) === i ? (old.pointSources[i] ?? null) : null
     })
-    return { ...b, pointSources }
+    return { ...b, pointSources, ...(old.from && { from: old.from }) }
   })
 }
 
@@ -46,7 +61,7 @@ function shift(ids, index, split) {
 
 // Rebuild a recording with the same grouping as live capture. Keep the source
 // row for each excerpt even if the same phrase occurs in another turn.
-export function appendExcerpt(outline, sources, record, index) {
+export function appendExcerpt(outline, sources, record, index, records) {
   if (
     record.recorded &&
     !record.partial &&
@@ -66,7 +81,7 @@ export function appendExcerpt(outline, sources, record, index) {
         : outline
     return { outline: closed, sources, active: -1 }
   }
-  const next = collect(outline, record)
+  const next = collect(outline, record, records, index)
   const last = next.at(-1)
   if (!last || (next.length === outline.length && last.points.length === outline.at(-1).points.length))
     return { outline, sources, active: -1 }
@@ -94,9 +109,23 @@ function excerpts(session, records, changedText) {
     const next = literalTurn({ ...result, records, writer: 'excerpt' }, record, i)
     result = next
       ? { outline: next.outline, sources: next.sources }
-      : appendExcerpt(result.outline, result.sources, record, i)
+      : appendExcerpt(result.outline, result.sources, record, i, records)
   })
   return result
+}
+
+// A change in who is speaking or quoting can also change the decision for
+// a following final. Only rebuild automatic excerpts, never a checked edit.
+function framingChanged(session, records, draft) {
+  if (session.writer !== 'excerpt' || session.speech === 'local' || session.corrected ||
+      draft.checked || Object.keys(draft.overrides || {}).length) return false
+  for (let i = draft.index; i <= draft.index + 3 && i < records.length; i++) {
+    const old = session.records[i], next = records[i]
+    if (!old?.recorded || !next?.recorded) continue
+    if (unframedAdvice(old, old.text, session.records, i) !==
+        unframedAdvice(next, next.text, records, i)) return true
+  }
+  return false
 }
 
 export function correctionPatch(session, draft) {
@@ -129,7 +158,7 @@ export function correctionPatch(session, draft) {
   }
   const plan = outlineCorrection(session, draft)
   const linked = correctedOutline(session, draft, plan)
-  if (linked) {
+  if (linked && !framingChanged(session, records, draft)) {
     // Record, summary and provenance advance in one version. An earlier,
     // unrelated review must not be approved by this edit.
     return { ...patch, ...linked, needsReview: !!session.needsReview }

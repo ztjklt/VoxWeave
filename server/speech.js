@@ -8,8 +8,10 @@ import { connectFun } from './funAsr.js'
 import { recognize } from './providers.js'
 import { privateTurn } from './topicEvents.js'
 import { explicitRemoval } from '../src/withdrawal.js'
+import { sessionSpellings } from '../src/phonetics.js'
+import { privateTerm, termBudget } from '../src/terms.js'
 
-import { buildAsrContext, parseContextFrame } from './asrContext.js'
+import { buildAsrContext, parseContextFrame, publicRow, reviewContext } from './asrContext.js'
 import { disambiguate, findAmbiguity } from './disambiguate.js'
 import { detectRepair } from './asrRepair.js'
 import { animationPlan } from './animation.js'
@@ -211,19 +213,16 @@ export function segmenter(push, commit, pause = 6, maxFrames = 125, liveLocal = 
 }
 
 export function transcriptionSettings(hints, context) {
-  const keywords = String(hints || '')
-    .replace(/[<>]/g, ' ')
-    .split(/[,，、；;\r\n]/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(0, 20)
-  const guided = (context?.keywords || []).filter((k) => !/[<>\r\n]/.test(k)).slice(0, 20)
+  const keywords = termBudget(String(hints || '').replace(/[<>]/g, ' ')).terms.slice(0, 20)
+  const guided = (context?.keywords || []).filter(k => !privateTerm(k) && !/[<>\r\n]/.test(k)).slice(0, 20)
   return {
     model: 'gpt-live-transcribe',
     languages: ['zh-cn', 'en'],
     delay: 'low',
     prompt: context?.prompt || '以普通话为主的中文访谈、辩论或演讲，偶尔出现英文专有名词。使用简体中文。',
-    ...(guided.length ? { keywords: guided } : keywords.length ? { keywords } : {}),
+    // A valid empty update revokes the original keywords as well. Do not
+    // repopulate them from the first handshake.
+    ...(Array.isArray(context?.keywords) ? { keywords: guided } : keywords.length ? { keywords } : {}),
   }
 }
 
@@ -241,6 +240,8 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   // may fan this stream out to local segmentation, buffering or Whisper.
   const allowReview = provider === 'aliyun' ? options.review === true : options.review
   const directFun = provider === 'aliyun' && !allowReview
+  let spellingHints = hints
+  let spellings = provider === 'aliyun' && hints ? sessionSpellings(hints) : null
   // Captions already hide a turn after a privacy cue. Preserve that
   // decision for the authoritative local record too, even if a later
   // partial or a spelling correction dropped the cue. No text is cached.
@@ -248,7 +249,10 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   const partialEnds = new Map()
   const noRecord = /(?:别|不要|请勿)记录/u
   const hiddenIntervals = []
-  let context = buildAsrContext({ hints })
+  const openedWith = buildAsrContext({ hints })
+  let context = openedWith
+  let previewHints = hints || '', previewCustom = ''
+  let lastHintsSent = hints
   let upstream,
     frames = [],
     pending = 0,
@@ -271,15 +275,18 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
       ...(!msg.speaker && (!directFun || options.title !== undefined || options.speakers) ? { speakerNote } : {}),
     }
   }
+  function restrictDraft(id, partial) {
+    if (!privateTurn(partial)) return
+    withheld.set(id, withheld.get(id) || noRecord.test(partial))
+    clearAnimation()
+  }
   const send = (data) => {
+    if (options.accountActive && !options.accountActive()) return
     if (data.id && data.partial) {
       // Streaming deltas can split a privacy cue across adjacent frames.
       const partial = data.replace ? data.partial : (partialEnds.get(data.id) || '') + data.partial
       if (!data.replace) partialEnds.set(data.id, partial.slice(-24))
-      if (privateTurn(partial)) {
-        withheld.set(data.id, withheld.get(data.id) || noRecord.test(partial))
-        clearAnimation()
-      }
+      restrictDraft(data.id, partial)
     }
     if (data.id && data.partial && withheld.has(data.id)) data = { ...data, private: true }
     if (data.review && (noRecord.test(data.review) ||
@@ -312,7 +319,9 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
     sessionReady = true
     clearTimeout(timeout)
     if (!directFun || options.title !== undefined || options.speakers) send({
-      meta: { title: sessionTitle, startedAt, speakerMode, speakers: metaSpeakers, speakerNote },
+      meta: { title: sessionTitle, startedAt, speakerMode, speakers: metaSpeakers, speakerNote,
+        ...(provider === 'aliyun' && { decoding: { connected: true, terms: openedWith.terms, hotwords: Object.keys(openedWith.hotwords) } }),
+      },
     })
     send({ ready: true })
   }
@@ -336,7 +345,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   // Optional beats do not block finals. Stop drains them up to the session deadline.
   // One beat per finalized sentence, in order, driven by a session director so
   // the first sentence creates the stage and every later sentence evolves it.
-  let animationOn = options.animation ?? env.ZHIYU_ANIMATION === '1'
+  let animationOn = !options.rehearsal && (options.animation ?? env.ZHIYU_ANIMATION === '1')
   let animationTheme = options.theme
   const plan = options.planAnimation || animationPlan
   const newDirector = () => createDirector({ plan, allowFallback: !options.planAnimation })
@@ -419,14 +428,21 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   let finalQueue
   let fileTurn = 0
   let animationEpoch = 0
+  let reviewEpoch = 0
+  let reviewClosed = false
   const capture = () => ({ snapshot: context, epoch: animationOn ? animationEpoch : null })
   function emitFinal(item, { snapshot, epoch }, counted = false) {
+    const issued = reviewEpoch
     const owner = director
     // File imports run without partials, so there is no draft ID to inherit.
     // Attach an immutable turn ID before any asynchronous disambiguation.
     if (!item.id) item = { ...item, id: 'final-' + fileTurn++ }
     const hidden = withheld.has(item.id) || privateTurn(item.final) || privateTurn(item.heard || '') || item.private
     const restricted = hidden || explicitRemoval.test(item.final.trim()) || item.speakerReview != null || item.captionCheck
+    // Preserve a local transcript even when the sentence or the earlier
+    // reading cannot be passed to an optional semantic service.
+    const shareable = !restricted && publicRow({ ...item, text: item.final }) &&
+      (!item.heard || publicRow({ text: item.heard }))
     if (hidden) {
       item = { ...item, private: true }
       if (withheld.get(item.id) || noRecord.test(item.final) || noRecord.test(item.heard || '')) {
@@ -437,16 +453,25 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
     withheld.delete(item.id)
     partialEnds.delete(item.id)
     if (restricted) {
+      reviewEpoch++
       clearAnimation()
       recentFinals.length = 0
     }
     const emit = (fixed) => {
       if (done) return
-      const msg = restricted ? item : annotateFinal(fixed
+      let accepted = fixed
         ? { ...item, final: fixed.text, heard: item.heard || fixed.audit.heard, audit: fixed.audit }
-        : item)
+        : item
+      if (spellings) {
+        const normalized = spellings(restricted ? '' : accepted.final)
+        if (!restricted && normalized.changes?.length && !privateTurn(normalized.text) &&
+            !explicitRemoval.test(normalized.text.trim()))
+          accepted = { ...accepted, final: normalized.text, heard: accepted.heard || item.final, spellings: normalized.changes }
+      }
+      const msg = restricted ? item : annotateFinal(accepted)
       send(msg)
-      if (!restricted && owner === director && epoch === animationEpoch && !msg.repair) scheduleAnimation(msg.final, msg.id, msg.at, msg, snapshot)
+      if (shareable && owner === director && epoch === animationEpoch && !msg.repair)
+        scheduleAnimation(msg.final, msg.id, msg.at, msg, snapshot)
       if (counted) {
         pending--
         if (offline && backpressure && pending <= 2) {
@@ -456,7 +481,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
       }
       end()
     }
-    const ambiguity = !restricted && findAmbiguity(item.final)
+    const ambiguity = !options.rehearsal && shareable && findAmbiguity(item.final)
     if (!finalQueue && !ambiguity) return emit()
     jobs++
     const task = (finalQueue || Promise.resolve()).then(async () => {
@@ -464,8 +489,15 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
       let fixed
       if (ambiguity) {
         try {
-          const modelEnv = env.ZHIYU_ASR_AI === '1' ? await plannerEnvironment() : localOnly
-          if (!done) fixed = await disambig(modelEnv, item.final, snapshot)
+          const cloud = env.ZHIYU_ASR_AI === '1'
+          const current = () => !done && !reviewClosed && issued === reviewEpoch &&
+            (!options.accountActive || options.accountActive()) &&
+            (!cloud || snapshot === context)
+          if (current()) {
+            const modelEnv = cloud ? await plannerEnvironment() : localOnly
+            if (current()) fixed = await disambig(modelEnv, item.final, cloud ? reviewContext(snapshot) : snapshot)
+            if (!current()) fixed = undefined
+          }
         } catch { /* A failed optional correction must never drop the original. */ }
       }
       emit(fixed)
@@ -660,10 +692,28 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
   // session.update mid-session; Fun-ASR accepts continue-task; local workers
   // read the new prompt on their next JSON-line request.
   function applyContext(frame) {
+    // Withdrawing a deck also withdraws its confirmed names, including those
+    // learned in a previous sentence. A recent/outline refresh is not a reset.
+    if (provider === 'aliyun' && frame.hints !== spellingHints) {
+      spellingHints = frame.hints
+      spellings = spellingHints ? sessionSpellings(spellingHints) : null
+    }
+    // Only explicit user vocabulary changes invalidate local drafts. A
+    // regular recent-turn, outline or theme refresh may occur mid-word.
+    if (offline && options.preview && (frame.hints !== previewHints || frame.custom !== previewCustom)) {
+      previewHints = frame.hints
+      previewCustom = frame.custom
+      extra.resetAliases()
+    }
     context = buildAsrContext(frame, { local: offline })
     local?.setContext?.(context)
     second?.setContext?.(offline ? context : buildAsrContext(frame, { local: true }))
-    dash?.setContext?.(context)
+    // run-task fixes the initial hotwords. continue-task only updates the
+    // textual prompt. Acknowledge a send, never claim accuracy or acceptance.
+    if (dash?.setContext?.(context) && lastHintsSent !== frame.hints) {
+      lastHintsSent = frame.hints
+      send({ hintsSent: context.terms })
+    }
     if (upstream?.readyState === WebSocket.OPEN) {
       tell({
         type: 'session.update',
@@ -753,6 +803,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
     deferReview: () => offline && options.preview && (!separateReview || usePrimary),
     holdReviewOnPause: () => !!separateReview && !second && !usePrimary,
     finalPending: () => pending > 0 && !finishing,
+    restrictDraft,
     enqueue: (fn, mode, item) => {
       if (done || disabled) return
       const review = separateReview && mode === 'review'
@@ -906,7 +957,14 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
     offline && options.preview,
   )
   client.on('message', (buf, binary) => {
-    if (done || finishing) return
+    if (options.accountActive && !options.accountActive()) return client.close()
+    if (done) return
+    if (finishing) {
+      // No more audio is accepted, but a permission change can still
+      // invalidate a correction waiting for the previous final to drain.
+      if (!binary && buf.toString().startsWith('context:')) reviewClosed = true
+      return
+    }
     if (binary && buf.length === 4800) {
       audio?.push(buf)
       dash?.frame(buf)
@@ -925,7 +983,7 @@ export function connectSpeech(client, env, provider, hints, Remote = WebSocket, 
         if (parsed.theme) animationTheme = parsed.theme
       }
     } else if (!binary && (buf.toString() === 'animation:1' || buf.toString() === 'animation:0')) {
-      animationOn = buf.toString() === 'animation:1'
+      animationOn = !options.rehearsal && buf.toString() === 'animation:1'
       if (!animationOn) {
         animationEpoch++
         clearAnimation()

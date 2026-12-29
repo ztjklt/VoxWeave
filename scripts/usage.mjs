@@ -7,8 +7,9 @@ const path = product.trial ? join(dirname(dirname(usageFile)), product.name, 'us
 try {
   const r = JSON.parse(readFileSync(path, 'utf8'))
   console.log(product.name + ' 本机累计，自 ' + r.started + ' 起。金额为估算，未计价部分以服务商账单为准。')
-  for (const [key, name] of Object.entries({ deepseek: 'DeepSeek', openai: 'GPT', gemini: 'Gemini' })) {
+  for (const [key, name] of Object.entries({ deepseek: 'DeepSeek', openai: 'GPT', gemini: 'Gemini', aliyun: '百炼' })) {
     const s = r.providers[key]
+    if (!s && key === 'aliyun') continue
     console.log(
       name,
       s.calls +
@@ -21,11 +22,11 @@ try {
         ' 张位图，' +
         s.seconds.toFixed(1) +
         ' 秒音频，估算 ' +
-        (key === 'deepseek' ? '¥' : '$') +
+        (['deepseek', 'aliyun'].includes(key) ? '¥' : '$') +
         s.cost.toFixed(6) +
         '，另有 ' +
         s.unpriced +
-        ' 次未计价',
+        (key === 'aliyun' ? ' 次待核，已发送 ' + s.sentSeconds.toFixed(1) + ' 秒，自 ' + s.since + ' 计' : ' 次未计价'),
     )
   }
 } catch {

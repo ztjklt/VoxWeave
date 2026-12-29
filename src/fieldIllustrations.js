@@ -1,3 +1,5 @@
+import { illustrationForLabel, reserveText } from './illustrationLexicon.js'
+import { hiddenSpeech } from './speechRelations.js'
 import { disputed, isQuestion, unreliable } from './statementChecks.js'
 
 // Work only from the public labels at this revision. A seat count and a
@@ -24,7 +26,7 @@ const date = /(?:周|星期|礼拜)[一二三四五六日天]|\d{1,2}月\d{1,2}[
 // A receipt is an object, not a computed total. Keep every sign, quantifier
 // and unit in the original sentence. Bare 块 can also count physical pieces.
 const receipt =
-  /账单|查账|对账|转账|报销|扣款|发票|流水单|收据|付款|收款|交易|支付|到账|消费记录|花费|售价|成本|第[一二三四五六七八九十\d]+笔|块钱/u
+  /账单|查账|对账|转账|报销|扣款|发票|流水单|收据|付款|收款|交易|支付|到账|消费记录|花费|售价|第[一二三四五六七八九十\d]+笔|块钱/u
 const currency =
   /(?:\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+)\s*(?:万?元(?!素|件|音|数据|旦|宇宙)|块钱?)/gu
 // Prefer the thing being handled over a passing mention of a platform.
@@ -70,9 +72,12 @@ function deferred(text) {
 }
 export function objectArt(n) {
   if (
+    n.artSlot ||
     (!n.panel && n.kind !== 'core') ||
     n.listPart ||
     !n.label ||
+    reserveText(n.label) ||
+    (n.detail && reserveText(n.detail)) ||
     n.label.length > 42 ||
     n.label.includes('…')
   )
@@ -88,7 +93,8 @@ export function objectArt(n) {
   }
   if (payment.test(s) && !/账单|发票|收据|查账|对账|第.{1,3}笔/u.test(s) && !s.match(currency))
     return { kind: 'wallet' }
-  if (receipt.test(s) && !/元件|交易所|知识付费|交易规则/u.test(s)) {
+  if ((receipt.test(s) || (s.includes('成本') && s.match(currency))) &&
+      !/元件|交易所|知识付费|交易规则/u.test(s)) {
     const matches = [...s.matchAll(currency)]
     const money =
       !uncertain(s) && !uncertain(n.detail || '') && !/负|[±+−-]|大约|差不多|接近|多块|左右/u.test(s)
@@ -124,6 +130,15 @@ export function objectArt(n) {
   if (/不是|并非|没有|不再|取消|据说|不使用|不用|并未|未曾|从未|待核/u.test(s)) return
   const kind = tools.find(([pattern]) => pattern.test(s))?.[1]
   if (kind) return { kind }
+  // A local sketch is the final fallback. Preserve measured scenes and their
+  // quantity/colour logic. Never extract a subject from notes or future text.
+  // In “收到建议”, the suggestion is the object of an observed action.
+  // A recommendation *to* do something is still deferred. A specific
+  // object takes precedence over the generic scenery of a place.
+  const received = (text) => text.replace(/(收到|征集|收集|汇总|整理|采纳)(了|过)?建议/gu, '$1$2意见')
+  if (n.mood || deferred(received(s)) || deferred(received(n.detail || '')) || motif(s)) return
+  const miniature = illustrationForLabel(s)
+  if (miniature) return { kind: miniature }
 }
 function motif(label) {
   if (date.test(label) || /(?:试展|会议|活动|演出|讲座|发布会|展会|书展)(?:已(?:经)?)?取消/u.test(label))
@@ -153,12 +168,13 @@ export function bookOpening(node) {
 
 // Illustrate a concrete subject mentioned in a published point. Never put
 // an invented map, head count or chart in the slot for a measurement.
+const publicDiscussion = /座谈会|听证会|公众参与|居民讨论|社区协商/u
 const landscapes = [
   [/红树林|滨海|湿地|海岸|河流|湖泊|水鸟|河涌|河冲/u, 'shore'],
   [/森林|林地|林木|树林|绿道|山林|自然保护区/u, 'green'],
   [/地铁|轻轨|列车|轨道交通|公交车/u, 'travel'],
   [/老城区|老建筑|历史街区|老街|古城|旧城|老城/u, 'city'],
-  [/座谈会|听证会|公众参与|居民讨论|社区协商/u, 'meeting'],
+  [publicDiscussion, 'meeting'],
   [/制造厂|工业园|工厂/u, 'work'],
   [/课堂|教室|教学|校园/u, 'study'],
   [/计算机|编程|电脑/u, 'desktop'],
@@ -177,7 +193,34 @@ function cancellationStatus(label) {
   return cancellation[0]
 }
 
-export function fieldIllustrations(nodes) {
+// Topic labels are navigation. Once a narrated topic has points, choose its
+// artwork from those points without consuming a subject on the heading first.
+// Explicit pictures, stand-alone covers and verified endpoints stay in place.
+export function plainHeadings(world) {
+  const labels = new Set()
+  if (!world.narration) return labels
+  for (const n of world.nodes) {
+    if (n.kind !== 'note') continue
+    if (n.owner) labels.add(n.owner)
+    if (n.inside) labels.add(n.inside)
+  }
+  for (const id of labels) {
+    const n = world.byId.get(id)
+    if (!n || n.kind === 'note' || n.opening || n.image || n.artSlot || n.performance) labels.delete(id)
+  }
+  for (const edge of world.connections || []) {
+    if (!edge?.verified || edge.kind === 'reference') continue
+    if (edge.fromTitle) labels.delete(edge.from)
+    if (edge.toTitle) labels.delete(edge.to)
+  }
+  if (world.bridge?.verified) {
+    labels.delete(world.bridge.from)
+    labels.delete(world.bridge.to)
+  }
+  return labels
+}
+
+export function fieldIllustrations(nodes, labels) {
   const art = new Map()
   const scales = new Map()
   const illustrated = new Set()
@@ -187,8 +230,20 @@ export function fieldIllustrations(nodes) {
     // A panel has a reserved illustration column. Old-style notes, formula
     // variables, confirmed charts, and supplied media keep their full slot.
     if (
+      labels?.has(n.id) ||
       !n.label ||
       n.image ||
+      n.artSlot ||
+      n.private ||
+      n.withdrawn ||
+      n.partial ||
+      n.provisional ||
+      n.draft ||
+      n.final === false ||
+      n.speakerReview ||
+      hiddenSpeech(n.label) ||
+      reserveText(n.label) ||
+      (n.detail && reserveText(n.detail)) ||
       n.opening ||
       (n.compact && !(n.panel && n.treeAxis)) ||
       n.formula ||
@@ -203,7 +258,12 @@ export function fieldIllustrations(nodes) {
     // Excerpts share a time slot, not necessarily a topic. Their measured
     // panels have room for artwork, but cannot establish a numeric comparison.
     const object = objectArt(n)
-    if (object) {
+    // A general discussion symbol and an explicit public forum are
+    // competing drawings of the same subject. Prefer the full scene when
+    // it fits. A concrete object (such as a route) still takes precedence.
+    const forum = object?.kind === 'circle' && publicDiscussion.test(n.label) &&
+      n.kind === 'note' && n.panel && n.label.length <= 32 && !/[\d０-９%％]/u.test(n.label)
+    if (object && !forum) {
       // Adjacent cards need not stamp out the same object repeatedly.
       // A distinct quoted amount always keeps its own receipt and emphasis.
       const section = n.inside || n.owner || n.id
@@ -227,7 +287,7 @@ export function fieldIllustrations(nodes) {
         uncertain(n.label)
       )
         continue
-      const landscape = landscapes.find(([re]) => re.test(n.label))?.[1]
+      const landscape = forum ? 'meeting' : landscapes.find(([re]) => re.test(n.label))?.[1]
       const section = n.inside || n.owner
       if (landscape && !illustrated.has(section)) {
         art.set(n.id, { landscape })

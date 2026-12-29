@@ -376,3 +376,49 @@ dialog.ca-drawer {
     gap: 3px;
   }
 }
+.ca-backup label {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  min-width: 0;
+}
+.ca-backup .ca-older {
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.ca-backup .ca-older summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.ca-backup .ca-older label {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 9px;
+  cursor: pointer;
+}
+.ca-backup .ca-older input[type=checkbox] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: #28704e;
+}
+.ca-backup .ca-older small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.ca-backup input[type=file] { overflow: hidden; text-overflow: ellipsis; }
+.ca-drawer button.ca-backup-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #315a93;
+  font: inherit;
+  min-height: 32px;
+}
+.ca-drawer button.ca-backup-link:hover { text-decoration: underline; }
+.ca-backup-notice { margin: 5px 0 12px; color: #27624a; }
+.ca-heading { flex-wrap: wrap; }

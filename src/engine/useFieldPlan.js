@@ -4,6 +4,7 @@ import { planField } from './plan.js'
 function equalViewport(a, b) {
   return (
     a?.sessionId === b.sessionId &&
+    a?.section === b.section &&
     a?.graphRevision === b.graphRevision &&
     a?.focusId === b.focusId &&
     a?.width === b.width &&
@@ -16,18 +17,19 @@ function equalViewport(a, b) {
 
 export function useFieldPlan(graph, interaction = {}) {
   const { manual, held, blackout, paused, preview, sessionId, setFieldArt } = interaction
+  const section = graph?.sessionSection ?? 0
   const previous = useRef(null)
   const [settled, setSettled] = useState(null)
   const [clock, tick] = useState(0)
   const onSettled = useCallback(
     (info) => {
       if (!info?.visibleIds) return
-      const next = { ...info, sessionId, settledAt: performance.now() }
+      const next = { ...info, sessionId, section, settledAt: performance.now() }
       setSettled((old) => (equalViewport(old, next) ? old : next))
     },
-    [sessionId],
+    [sessionId, section],
   )
-  const viewport = settled?.sessionId === sessionId ? settled : null
+  const viewport = settled?.sessionId === sessionId && settled?.section === section ? settled : null
   const plan = useMemo(
     () =>
       planField(

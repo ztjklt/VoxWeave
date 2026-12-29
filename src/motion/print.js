@@ -495,7 +495,46 @@ function verso(d) {
   }
 }
 
-function surface(g, cam, plane, layer, alpha, shade, time) {
+// Registered ink layers use the same stock coordinates. The source picture
+// is a local relief-print study, never a supposed layer extracted from a JPG.
+export function plateType(name) {
+  if (/底色|背景|底纹|底版|底图|底板|色块/u.test(name)) return 'base'
+  if (/线稿|线条|轮廓/u.test(name)) return 'line'
+  if (/烫金|印章|压纹/u.test(name)) return 'foil'
+  if (/插画|图案|剪影|前景/u.test(name)) return 'motif'
+  return 'guide'
+}
+
+function inkPass(d, name) {
+  if (name === 'line') return lineInk(d)
+  if (name === 'base') return baseInk(d)
+  const { fill, stroke, circle, rect, gradient } = d
+  if (name === 'foil') {
+    stroke('#bf8735', 3, ...rect(16, 16, 224, 284))
+    stroke('#f5c76c', 1.3, ...rect(19, 19, 221, 281))
+    emboss(d, 118, 145, 88, '#b17a29')
+  } else if (name === 'motif') {
+    // A separate woodcut block. The carved fan and ribs can replace the
+    // contour pass without repainting or changing the underlying block.
+    fill(gradient(35, 86, 199, 223, '#184a45', '#007e73', '#133837'),
+      [25, 118], [57, 61, 178, 47, 215, 115], [121, 220], [25, 118])
+    for (let n = 0; n <= 14; n++) {
+      const t = n / 14
+      stroke('#fff6df', 1.5, [121, 220], [27 + t * 186, 119 - 44 * Math.sin(Math.PI * t)])
+    }
+    fill(vermilion, ...circle(121, 220, 6))
+  } else {
+    // Unknown material has registration marks only. Its public label stays
+    // available outside the plate, with no invented text or inferred image.
+    stroke('#39796e', 1.6, ...rect(29, 35, 211, 265))
+    for (const x of [34, 206]) for (const y of [44, 256]) {
+      stroke(ink, 1.8, [x - 8, y], [x + 8, y])
+      stroke(ink, 1.8, [x, y - 8], [x, y + 8])
+    }
+  }
+}
+
+function surface(g, cam, plane, layer, alpha, shade, time, passes) {
   const front = cam.z[2] * cam.focal > plane
   const d = drawing(g, (x, y) => cam.point(front ? x : 240 - x, y, plane))
   const { trace, fill, stroke, gradient, rect } = d
@@ -514,10 +553,9 @@ function surface(g, cam, plane, layer, alpha, shade, time) {
     g.save()
     trace(rect(12, 12, 228, 288))
     g.clip()
-    if (layer !== 'line') baseInk(d)
-    if (layer !== 'base') lineInk(d)
+    for (const type of passes) inkPass(d, type)
     g.restore()
-    if (layer !== 'base') {
+    if (passes.includes('line')) {
       emboss(d, 201, 262, 20, '#f6c17b')
       if (layer === 'line') {
         g.globalAlpha *= alpha
@@ -552,7 +590,7 @@ function shadow(g, cam, z, lift, opacity) {
   }
 }
 
-function plate(g, cam, mid, thickness, layer, alpha, time) {
+function plate(g, cam, mid, thickness, layer, alpha, time, passes) {
   const near = mid + thickness / 2,
     far = mid - thickness / 2
   const side = (x, y, u, v, color) => {
@@ -576,45 +614,64 @@ function plate(g, cam, mid, thickness, layer, alpha, time) {
   g.restore()
   const sight = cam.z[2] * cam.focal
   if (sight > near || sight < far)
-    surface(g, cam, sight > near ? near : far, layer, alpha, g.globalAlpha, time)
+    surface(g, cam, sight > near ? near : far, layer, alpha, g.globalAlpha, time, passes)
 }
 
-/** Centred print. The caller owns canvas position, camera scale and clock. */
-export function drawPrint(ctx, state = {}) {
+// Reuse the actual camera and stock geometry for attachments and for the
+// painter. Back faces and edges are culled against the perspective eye.
+export function printScene(state = {}) {
   const open = clamp(state.open ?? 1)
-  if (!open) return
-  const layer = state.layer === 'base' || state.layer === 'line' ? state.layer : 'all'
-  const split = layer === 'all' ? clamp(state.split) : 0
+  const layer = ['base', 'line', 'motif', 'foil', 'guide'].includes(state.layer) ? state.layer : 'all'
+  const passes = layer !== 'all' ? [layer] : state.layers?.length
+    ? state.layers.slice(0, 3).map(plateType)
+    : ['base', 'line']
+  const split = passes.length > 1 ? clamp(state.split) : 0
   const flip = clamp(state.flip)
-  const time = Number.isFinite(state.time) ? state.time : 0
   const voice = clamp(state.level)
-  const gap = 77 * split
+  const gap = 92 * split
+  const stock = Math.min(13, Math.max(2, Number(state.thickness) || 5.8))
   const cam = camera(
     0.21 + Math.PI * flip + 0.68 * split - (1 - open) * 0.87 + 0.024 * voice,
     0.145 + 0.23 * split - 0.23 * (1 - open) + voice * 0.022,
     -0.089 + 0.11 * split + 0.11 * (1 - open) + 0.017 * voice,
-    gap + 2,
+    gap + stock / 2,
     0.76 + 0.24 * open,
   )
+  const pieces = split ? passes.map((pass, index) => ({
+    id: index,
+    mid: gap * (2 * index / (passes.length - 1) - 1),
+    thickness: index ? 1.6 : stock,
+    layer: index ? 'line' : 'base',
+    opacity: index ? smooth(split * 3) : 1,
+    passes: [pass],
+  })) : [{ id: 0, mid: 0, thickness: stock, layer, opacity: 1, passes }]
+  for (const piece of pieces) {
+    const eye = cam.z[2] * cam.focal - piece.mid
+    const sign = Math.sign(eye)
+    piece.face = Math.abs(eye) <= piece.thickness / 2 ? 'edge' : eye < 0 ? 'back' : 'front'
+    const corners = [[0, 0], [240, 0], [240, 300], [0, 300]]
+    piece.edges = [-1, 1].map(side =>
+      corners.map(([x, y]) => cam.point(x, y, piece.mid + side * piece.thickness / 2)))
+    const z = piece.mid + sign * piece.thickness / 2
+    piece.dock = cam.point(cam.x[0] > 0 ? 240 : 0, 150, z)
+  }
+  if (cam.z[2] < 0) pieces.reverse()
+  return { open, cam, pieces, passes }
+}
+
+/** Centred print. The caller owns canvas position, camera scale and clock. */
+export function drawPrint(ctx, state = {}) {
+  const { open, cam, pieces } = state.scene || printScene(state)
+  if (!open) return
+  const time = Number.isFinite(state.time) ? state.time : 0
   ctx.save()
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
   ctx.globalAlpha *= smooth(open * 2)
-  if (!split) {
-    shadow(ctx, cam, -2, 0, 0.93)
-    plate(ctx, cam, 0, 4, layer, 1, time)
-  } else {
-    const alpha = smooth(split * 3)
-    // As the transparent overprint lifts, its carrier becomes visible.
-    const pieces = [
-      [-gap, 3.6, 'base', 1],
-      [gap, 1.1, 'line', alpha],
-    ]
-    if (cam.z[2] < 0) pieces.reverse()
-    for (const [mid, thickness, name, opacity] of pieces) {
-      shadow(ctx, cam, mid, Math.max(0, mid / 77), opacity * 0.88)
-      plate(ctx, cam, mid, thickness, name, opacity, time)
-    }
+  for (const { mid, thickness, layer, opacity, passes } of pieces) {
+    if (!state.lightweight)
+      shadow(ctx, cam, mid - thickness / 2, Math.max(0, mid / 92), opacity * 0.88)
+    plate(ctx, cam, mid, thickness, layer, opacity, time, passes)
   }
   ctx.restore()
 }

@@ -1,8 +1,10 @@
+import { pausedBudget } from './liveBudget.js'
 import { safeReel } from './reel.js'
 import { topicRules } from './emphasis.js'
 import { safeHistory, sceneModes } from './playbook.js'
 import { pollFrame } from './polls.js'
 import { readSnapshot } from './engine/storage.js'
+import { readFieldBookmark, rebindFieldBookmark } from './fieldBookmark.js'
 import { safePresentation } from './presentation.js'
 // Upgrade in place. A version's small, searchable metadata lives separately
 // so listing versions never has to deserialize all the embedded artwork.
@@ -118,6 +120,8 @@ const fields = [
   'title',
   'subtitle',
   'hints',
+  'manualHints',
+  'spokenEdits',
   'theme',
   'speech',
   'writer',
@@ -150,8 +154,9 @@ const fields = [
   'motionSession',
   'autoArt',
   // Store existing pictures and consumed attempts. The live permission to
-  // send new subjects to GPT (artLimit) never survives closing a canvas.
+  // send new subjects (artLimit and artGrant) never survives closing a canvas.
   'artJobs',
+  'photoJobs',
   'photos',
   'cover',
   'coverSource',
@@ -190,6 +195,8 @@ export function canvasData(entry) {
   )
   data.saving = true
   data.desk = deskData(entry.desk)
+  if (data.writer === 'deepseek' && entry.writingBudget !== undefined)
+    data.writingBudget = pausedBudget(entry.writingBudget)
   data.page = Number.isInteger(entry.page)
     ? Math.max(0, Math.min(entry.page, Math.ceil(data.outline.length / 4) - 1))
     : 0
@@ -206,6 +213,17 @@ export function canvasData(entry) {
     data.artHistory = Array.isArray(data.artHistory)
       ? data.artHistory.filter((e) => validString(e?.id) && validString(e.topic)).slice(-256)
       : []
+  // A held request never survives a reload, but a paid attempt still counts.
+  if (data.photoJobs) {
+    data.photoJobs = Array.isArray(data.photoJobs) ? data.photoJobs.filter(j=>
+      validString(j?.key) && validString(j.slot) &&
+      (!j.src || (validString(j.src) && /^data:image\/(?:png|jpeg);base64,/.test(j.src) &&
+        /^https:\/\/commons\.wikimedia\.org\/wiki\/File:/u.test(j.source) &&
+        /^(?:CC0(?: 1\.0)?|Public domain)$/iu.test(j.license)))
+    ).map(j=>j.candidate
+      ? { key:j.key, slot:j.slot, theme:j.theme, pending:false }
+      : {...j,pending:false}) : []
+  }
   if (data.artJobs) {
     data.artJobs = Array.isArray(data.artJobs)
       ? data.artJobs.filter(
@@ -213,7 +231,7 @@ export function canvasData(entry) {
             validString(job?.key) &&
             validString(job.theme) &&
             (!job.src || (validString(job.src) && /^data:image\/(?:webp|png|jpeg);base64,/.test(job.src))),
-        )
+        ).map(j=>j.slot?{...j,pending:false}:j)
       : []
   }
   if (
@@ -227,6 +245,8 @@ export function canvasData(entry) {
     if (snapshot) data.engineV2 = snapshot
     else data.needsReview = true
   }
+  const bookmark = readFieldBookmark(data, entry.fieldBookmark)
+  if (bookmark) data.fieldBookmark = bookmark
   // This only requires filtering on restore. It cannot enable a new engine,
   // publish anything, or grant permission to call an external service.
   if (entry.guardSources === true || entry.engineV2 != null) data.guardSources = true
@@ -254,22 +274,59 @@ function summary({ id, title, updated, outline, records, desk, restoredFrom }) {
   }
 }
 const latestFirst = (a, b) => b.updated - a.updated
-export const saveSession = (entry) =>
-  transaction('readwrite', ['sessions'], ({ sessions }) =>
-    sessions.put({ ...canvasData(entry), updated: Date.now() }),
-  )
+// Each open window owns its own committed revision. Keep the live session id
+// stable for the mic, pending requests and their quotas even when the local
+// working copy has to fork. A failed transaction must not advance the cursor.
+export function startArchive(entry, existing = false) {
+  return {
+    source: entry.id,
+    id: entry.id,
+    updated: existing ? Number(entry.updated) || 0 : null,
+    tail: Promise.resolve(),
+  }
+}
 
-export const saveVersion = (entry, label) =>
-  transaction('readwrite', allStores, ({ sessions, versions, snapshots }, read, done) => {
-    const name = archiveName(label)
-    const data = { ...canvasData(entry), updated: Date.now() }
-    const id = crypto.randomUUID()
-    const info = { ...summary(data), id, canvas: data.id, name }
-    sessions.put(data)
-    versions.add(info)
-    snapshots.add(data, id)
-    done(info)
-  })
+function persist(entry, cursor, named, label) {
+  const write = async () => {
+    if (cursor && entry.id !== cursor.source) throw archiveError('画布已切换，请重新存档。')
+    const name = named ? archiveName(label) : null
+    const data = canvasData(entry)
+    const result = await transaction('readwrite', named ? allStores : ['sessions'], (stores, read, done) => {
+      const { sessions, versions, snapshots } = stores
+      const target = cursor?.id ?? data.id
+      read(sessions.get(target), (previous) => {
+        const last = previous ? Number(previous.updated) || 0 : null
+        const changed = !!cursor && last !== cursor.updated
+        if (changed && !previous && !named)
+          throw archiveError('原画布已被删除，自动保存已停止。可点「存档」另存副本。')
+        const id = changed ? crypto.randomUUID() : target
+        const updated = Math.max(Date.now(), (last || 0) + 1)
+        const fork = id !== entry.id
+        const row = { ...data, id, updated, ...(fork && { restoredFrom: '另一窗口的编辑' }) }
+        if (fork) rebindFieldBookmark(row, data)
+        if (changed) sessions.add(row)
+        else sessions.put(row)
+        const info = named ? { ...summary(row), id: crypto.randomUUID(), canvas: id, name } : null
+        if (info) {
+          versions.add(info)
+          snapshots.add(row, info.id)
+        }
+        done({ id, updated, info, fork })
+      })
+    })
+    if (cursor) {
+      cursor.id = result.id
+      cursor.updated = result.updated
+    }
+    return named ? result.info : result
+  }
+  if (!cursor) return write()
+  const request = cursor.tail.then(write)
+  cursor.tail = request.catch(() => {})
+  return request
+}
+export const saveSession = (entry, cursor) => persist(entry, cursor, false)
+export const saveVersion = (entry, label, cursor) => persist(entry, cursor, true, label)
 
 // Restrict large canvases to the duration of one cursor step. Only headings
 // and counts, never notes or full transcripts, are needed by the drawer.
@@ -325,6 +382,7 @@ export const restoreVersion = (canvas, id) =>
           restoredFrom: row.name,
           updated: Date.now(),
         }
+        rebindFieldBookmark(copy, data)
         sessions.add(copy)
         done(copy)
       })
@@ -335,7 +393,7 @@ export const renameSession = (id, label) =>
     read(sessions.get(id), (row) => {
       if (!row) throw archiveError('画布已不存在，请刷新画布库。')
       const { restoredFrom, ...item } = row
-      sessions.put({ ...item, title: archiveName(label, 11), updated: Date.now() })
+      sessions.put({ ...item, title: archiveName(label, 11), updated: Math.max(Date.now(), (Number(item.updated) || 0) + 1) })
     })
   })
 export const renameVersion = (canvas, id, label) =>

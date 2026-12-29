@@ -2,6 +2,7 @@ import React, { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef
 import { Scissors, Search, Pencil, ChevronUp, ChevronDown, ArrowRight, ListTree } from 'lucide-react'
 import { splitAt, reviewMatches } from './corrections.js'
 import { outlineCorrection } from './outlineCorrection.js'
+import { speakerCheckFrom, speakerReviewLabel } from './listen.js'
 import './corrections.css'
 
 function OutlinePreview({ plan, draft, update, priorReview }) {
@@ -245,9 +246,12 @@ export function TranscriptReview({
   open,
   related,
   checks,
+  openSpeakerCheck,
   notes,
   unpublished,
+  selectRevision,
   retryRecord,
+  canRetryLive = false,
 }) {
   const [query, search] = useState('')
   const [speaker, choose] = useState(null)
@@ -284,9 +288,13 @@ export function TranscriptReview({
   }, [draft, matches, names, speaker])
   useEffect(() => {
     if (draft || !continueChecks.current) return
+    const next = continueChecks.current
     continueChecks.current = false
-    if (!blocked && selected != null) open(selected)
-  }, [draft, selected, blocked, open])
+    if (blocked) return
+    if (next === true) {
+      if (selected != null) open(selected)
+    } else openSpeakerCheck(next)
+  }, [draft, selected, blocked, open, openSpeakerCheck])
   function reset() {
     search('')
     choose(null)
@@ -336,8 +344,9 @@ export function TranscriptReview({
     }
   }
   if (draft) {
-    const reason = checks.includes(draft.index) && notes[draft.original.speakerReview]
-    const another = pending && matches.length > 1
+    const reason = checks.includes(draft.index) && speakerReviewLabel(draft.original.speakerReview, notes)
+    const nextCheck = draft.speakerQueue ? speakerCheckFrom(session, draft.index + 1) : null
+    const another = draft.speakerQueue ? !!nextCheck : pending && matches.length > 1
     function closeEditor(next) {
       if (!next) {
         target.current = draft.index
@@ -361,7 +370,7 @@ export function TranscriptReview({
                   disabled={blocked}
                   onClick={() => {
                     save(true)
-                    continueChecks.current = another
+                    continueChecks.current = nextCheck || another
                   }}
                 >
                   {draft.speaker ? '署名无误' : '保留未署名'}
@@ -440,11 +449,13 @@ export function TranscriptReview({
                 restart()
               }}
             >
-              未提炼 {missing}
+              {rows.some(r => unpublished.get(r)?.choices || unpublished.get(r)?.reviewOnly)
+                ? '待处理' : '未提炼'} {missing}
             </button>
-            {missed && selected != null && retryRecord && (
+            {missed && selected != null && retryRecord &&
+              !unpublished.get(rows[selected])?.choices && !unpublished.get(rows[selected])?.reviewOnly && (
               <button
-                disabled={blocked}
+                disabled={blocked && !canRetryLive}
                 title="只重新提交当前段和话题索引，可能产生费用"
                 onClick={() => retryRecord(selected)}
               >
@@ -486,38 +497,57 @@ export function TranscriptReview({
       </div>
       {matches.map(({ index, ranges }) => {
         const r = rows[index]
+        const pending = unpublished?.get(r)
+        const notice = pending?.reason || pending
         return (
-          <button
-            ref={(el) => {
-              buttons.current[index] = el
-            }}
-            className={'record-item' + (related?.includes(index) ? ' related' : '')}
-            title={blocked ? '收音和整理完成后可校对' : '校对这段发言'}
-            aria-current={filtered && index === selected ? 'true' : undefined}
-            key={index}
-            disabled={blocked}
-            onClick={() => {
-              select(index)
-              open(index)
-            }}
-          >
-            <span>
-              <small>#{index + 1}</small>
-              {r.speaker || '未署名'}　{r.at}
-              {r.to && ' – ' + r.to}
-              <Pencil size={13} />
-            </span>
-            {checks.length > 0 && r.speakerReview && (
-              <span className="check-speaker">待核对 · {notes[r.speakerReview]}</span>
-            )}
-            {unpublished?.has(r) && (
-              <span className="check-speaker">
-                {unpublished.get(r).startsWith('部分已整理') ? '' : '未提炼 · '}
-                {unpublished.get(r)}
+          <React.Fragment key={index}>
+            <button
+              ref={(el) => {
+                buttons.current[index] = el
+              }}
+              className={'record-item' + (related?.includes(index) ? ' related' : '')}
+              title={blocked ? '收音和整理完成后可校对' : '校对这段发言'}
+              aria-current={filtered && index === selected ? 'true' : undefined}
+              disabled={blocked}
+              onClick={() => {
+                select(index)
+                open(index)
+              }}
+            >
+              <span>
+                <small>#{index + 1}</small>
+                {r.speaker || '未署名'}　{r.at}
+                {r.to && ' – ' + r.to}
+                <Pencil size={13} />
               </span>
+              {checks.length > 0 && r.speakerReview && (
+                <span className="check-speaker">待核对 · {speakerReviewLabel(r.speakerReview, notes)}</span>
+              )}
+              {notice && (
+                <span className="check-speaker">
+                  {pending.localChoice ? '本场已选 · ' : pending.reviewOnly ? '待核对 · ' : pending.choices ? '待确认 · ' :
+                    notice.startsWith('部分已整理') ? '' : '未提炼 · '}
+                  {notice}
+                </span>
+              )}
+              <HitText text={r.text} ranges={ranges} />
+            </button>
+            {pending?.choices && selectRevision && (
+              <div className="outline-recovery" role="group" aria-label={'第 ' + (index+1) + ' 段的更正对象'}>
+                {pending.choices.map(({ label, token }, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    disabled={blocked}
+                    title={blocked ? '收音和整理完成后可选择' : '只更正这一项，原话仍可查看'}
+                    onClick={() => selectRevision(index, token)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             )}
-            <HitText text={r.text} ranges={ranges} />
-          </button>
+          </React.Fragment>
         )
       })}
     </>

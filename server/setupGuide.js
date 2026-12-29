@@ -1,4 +1,4 @@
-import { group2, groupProviders } from '../src/modelGroup.js'
+import { recommendedWriter } from '../src/modelGroup.js'
 import { presetCatalog } from '../src/termPresets.js'
 import { pricingTable } from './usage.js'
 
@@ -7,16 +7,13 @@ import { pricingTable } from './usage.js'
 // The client can consume these fields to offer three presets, explain where data
 // goes, show the cost basis, and turn a disabled Whisper into an actionable hint.
 
-const hasGroup = (status) =>
-  !!status?.modelGroups?.includes(group2) && groupProviders.every((id) => status?.[id] === true)
-
 // Presets are ordered by how much they rely on the network. Each carries full
 // route values so the client can apply it with a single state update.
 export function presets(status = {}) {
   const recommended = {
-    speech: status.whisper ? (status.speakers ? 'whisper-speakers' : 'whisper') : 'local',
-    writer: hasGroup(status) ? group2 : status.deepseek ? 'deepseek' : status.qwen ? 'qwen' : 'excerpt',
-    art: status.openai ? 'openai' : status.deepseek ? 'deepseek' : status.gemini ? 'gemini' : 'local',
+    speech: status.aliyun ? 'aliyun' : status.whisper ? (status.speakers ? 'whisper-speakers' : 'whisper') : 'local',
+    writer: recommendedWriter(status),
+    art: status.gemini ? 'gemini' : status.openai ? 'openai' : status.deepseek ? 'deepseek' : 'local',
     minutes: status.deepseek ? 'deepseek-flash' : status.openai ? 'openai' : status.gemini ? 'gemini' : null,
   }
   const localOnly = {
@@ -29,7 +26,7 @@ export function presets(status = {}) {
     {
       id: 'recommended',
       label: '推荐默认',
-      description: '按本机已配置的能力自动选择，云端为本机兜底。',
+      description: '按已配置的服务推荐，使用前可逐项确认。',
       leavesDevice: true,
       routes: recommended,
     },
@@ -56,7 +53,7 @@ export function dataFlow(status = {}) {
   return {
     summary:
       '本机 Whisper 听写不上传音频。云端转写会发送音频和识别提示，云端导图会发送发言和相关上下文。' +
-      minutes + '云端配图会发送画面描述和相关文字。' +
+      minutes + '云端配图会发送画面描述和相关文字。搜实景会把公开名称交给 DeepSeek，再用英文词检索 Commons。' +
       (status.animationAI ? '云端动效规划会发送定稿和公开上下文，可能计费。' : '') +
       (status.asrAI ? '云端同音纠错会发送待核对语句和相关上下文，可能计费。' : ''),
     items: [

@@ -1,20 +1,16 @@
 import { printFor } from './themeArt.js'
 import { contrast, systemFor } from './visualSystem.js'
-import { publicMap } from './publicMap.js'
+import { publicImageSource, publicMap } from './publicMap.js'
 import { projectionPolicy, stageRelations } from './stageRelations.js'
 import { sceneBranches, stageMode } from './stageScenes.js'
 import { isGesture } from './visuals.js'
 import { hiddenSpeech } from './speechRelations.js'
+import { imageCredit } from './artProvider.js'
 
-// Only project the image itself. Never attach material metadata, prompt text
+// Only project the image and its provider. Never attach material metadata, prompt text
 // or a URL supplied by a transcript to the public graph.
 function artwork(src, theme) {
-  if (
-    typeof src === 'string' &&
-    (/^data:image\/(?:svg\+xml|png|jpeg|webp|gif|avif);base64,/i.test(src) ||
-      /^\/(art|relay)\/[\w-]+\.(?:png|jpe?g|webp|gif|avif)$/i.test(src))
-  )
-    return printFor(src, theme)
+  if (publicImageSource(src)) return printFor(src, theme)
 }
 
 function palette(theme) {
@@ -69,8 +65,11 @@ function pointItems(id, points, old, photo, theme) {
       : items.length === 1
         ? items[0]
         : null
-    if (anchor) anchor.image = image
-    else items.push({ id: id + '-photo', text: '', image })
+    const item = anchor || { id: id + '-photo', text: '' }
+    item.image = image
+    const credit = imageCredit(photo.generatedBy)
+    if (credit.generated) Object.assign(item, credit)
+    if (!anchor) items.push(item)
   }
   return items
 }

@@ -1,6 +1,8 @@
 import { headingTerms, publicTerms } from './publicTerms.js'
 import { validRef } from './evidence.js'
 import { subjectAliases, subjectEvidence } from './subjectRank.js'
+import { returnCue } from './returnCue.js'
+import { orderKey } from './collectionMemory.js'
 
 // A collection is a reading aid on the public plane. It grants no parent
 // edge or lookup permission. Only independent scoped claims below it, never
@@ -80,7 +82,7 @@ function proof(node, term, evidence) {
   }
 }
 
-export function collectSubjects({ branches, nodes, evidence, links, actions, protect, previous, key, safe }) {
+export function collectSubjects({ branches, nodes, evidence, links, actions, protect, previous, key, safe, restored }) {
   const result = { branches, weights: {}, subjects: [] }
   if (branches.length < 3) return result
   const forbidden = new Set(links.filter((e) => e.kind !== 'reference').flatMap((e) => [e.from, e.to]))
@@ -127,7 +129,7 @@ export function collectSubjects({ branches, nodes, evidence, links, actions, pro
     // index unchanged and remain independently addressable inside it.
     if (forbidden.has(branch.id)) continue
     const locked = [branch, ...body.items].some((n) => protect.has(n.id))
-    if (locked && !prior.has(branch.id)) continue
+    if (locked && !prior.has(branch.id) && !restored?.has(members[0].id)) continue
     const terms = headingTerms(branch.label.replace(/（\d+）$/u, ''))
     for (const token of branch.label.match(/[A-Za-z0-9_-]+/gu) || [])
       if (/^[A-Z][A-Z0-9-]{1,9}$/u.test(token)) terms.push(token)
@@ -148,6 +150,7 @@ export function collectSubjects({ branches, nodes, evidence, links, actions, pro
   for (const alias of canonical.keys()) candidates.delete(alias)
   const rank = subjectEvidence(eligible, evidence, links, canonical)
   for (const [term, hits] of candidates) {
+    const token = restored && orderKey(term)
     const variants = [
       term,
       ...Array.from(canonical)
@@ -156,7 +159,8 @@ export function collectSubjects({ branches, nodes, evidence, links, actions, pro
     ]
     for (const entry of eligible) {
       const { members, terms, locked, branch } = entry
-      const known = prior.get(branch.id) === term
+      const remembered = !!restored && restored.get(members[0].id) === token
+      const known = remembered || prior.get(branch.id) === term
       if (!known && locked) continue
       const heading = variants.map((s) => terms.has(s) && proof(members[0], s, evidence)).find(Boolean)
       // A two-character match in a paragraph alone is too weak.
@@ -167,7 +171,7 @@ export function collectSubjects({ branches, nodes, evidence, links, actions, pro
           .flatMap((s) => members.slice(1).map((p) => p.label.includes(s) && proof(p, s, evidence)))
           .find(Boolean)
       const source = heading || point
-      if (source) hits.push({ branch, members, source, known, heading: !!heading })
+      if (source) hits.push({ branch, members, source, known, remembered, heading: !!heading })
     }
     if (variants.length === 1) candidates.set(term, scopedHits(term, hits, evidence))
   }
@@ -180,10 +184,16 @@ export function collectSubjects({ branches, nodes, evidence, links, actions, pro
     Math.min(5, term.length) * 2 +
     Math.min(6, list.length) +
     list.filter((h) => h.heading).length
+  // A previously published, still-supported group gets first choice on a
+  // cold reopen. It must satisfy the same independent evidence rules below.
+  const priorRank = ([, list]) => restored && list.some(h => h.remembered) ? 1 : 0
   for (const [term, all] of [...candidates]
     .filter(([, list]) => list.length >= 3)
-    .sort((a, b) => score(b) - score(a))) {
-    const hits = all
+    .sort((a, b) => priorRank(b) - priorRank(a) || score(b) - score(a))) {
+    // On reopen an incomplete group must not grab another still-supported
+    // group's members just because the recovered groups are ranked anew.
+    const remembered = restored && all.filter(h => h.remembered)
+    const hits = (remembered?.length >= 3 ? remembered : all)
       .filter((h) => !claimed.has(h.branch.id))
       .sort((a, b) => Number(b.known) - Number(a.known) || Number(b.heading) - Number(a.heading))
       .slice(0, 6)
@@ -200,7 +210,10 @@ export function collectSubjects({ branches, nodes, evidence, links, actions, pro
     // Use a new identity if an old collection lost all its original members.
     const first = hits[0].branch
     const old = previous?.branches.find((b) => b.collection && b.label === term)
-    const id = old && hits.some((h) => h.known) ? old.id : key('\0subjects:' + term + ':' + first.id)
+    const owner = remembered?.length && Array.from(restored.keys()).find(id =>
+      hits.some(h => h.remembered && h.members[0].id === id))
+    const source = owner || hits[0].members[0].id
+    const id = old && hits.some((h) => h.known) ? old.id : key('\0subjects:' + term + ':' + source)
     diagnostic.id = id
     const collection = {
       id,
@@ -231,15 +244,15 @@ export function collectSubjects({ branches, nodes, evidence, links, actions, pro
 // A completed return cue can select an existing subject even if the
 // summariser correctly decides the line contains no new assertion.
 export function returnTarget(row, evidence, branches, visibleNodes) {
-  if (!row || row.provisional || row.verifiedShort || evidence.get(row.sourceId) !== row) return
-  const spoken = row.text.trim()
-  if (spoken.length > 40 || risk.test(spoken)) return
-  const cue =
-    /^(?:我们|接下来|现在|好[，,]?)?(?:再)?(?:回到|回头说说|接着谈|再看|再讲|再拿|拿)(?:刚才的|前面的)?([\p{Script=Han}A-Za-z]{2,12}?)(?:这个|这一|那个)?(?:个案|案例|案|话题|问题|例子|部分)?(?:继续说一下|继续讲|来说|再说一下)?[。.!！]?$/u.exec(
-      spoken,
-    )
-  if (!cue) return
-  const term = cue[1]
+  if (!row || row.provisional || row.verifiedShort || row.replayed || row.review || row.checking ||
+      row.captionCheck || evidence.get(row.sourceId) !== row || risk.test(row.text)) return
+  if (row.decision?.action === 'resume' &&
+      (row.decision.ref?.sourceId !== row.sourceId || !validRef(row.decision.ref, evidence))) return
+  const term = returnCue(row.text)?.subject
+  if (!term) return
+  // A delayed reference for one of two equally named subjects is not
+  // evidence that the lecturer meant the one whose reference arrived first.
+  if (branches.filter((b) => b.role === 'topic' && b.label === term).length > 1) return
   const matches = branches.filter((b) => b.collection && b.label === term)
   if (matches.length) return matches.length === 1 ? matches[0] : undefined
   if (term.length >= 3) {
@@ -254,12 +267,20 @@ export function returnTarget(row, evidence, branches, visibleNodes) {
   // Multiple contributions sometimes live under one heading. No collection
   // is needed to revisit it. Require an unambiguous, published heading and
   // two independent earlier mentions for a partial title match.
-  if (!visibleNodes || term.length < 3) return
+  if (!visibleNodes || term.length < 2) return
+  // Recomputing an earlier cue after a delayed publication must not
+  // retroactively anchor it to a subject first introduced afterwards.
+  const earlier = new Set()
+  for (const id of evidence.keys()) {
+    if (id === row.sourceId) break
+    earlier.add(id)
+  }
   const direct = branches.filter((b) => {
-    if (b.collection || b.role !== 'topic' || !headingTerms(b.label).includes(term)) return false
+    if (b.collection || b.role !== 'topic' ||
+        (b.label !== term && (term.length < 3 || !headingTerms(b.label).includes(term)))) return false
     const refs = new Set()
     for (const ref of visibleNodes.get(b.id)?.refs || []) {
-      if (ref.sourceId === row.sourceId || !validRef(ref, evidence)) continue
+      if (!earlier.has(ref.sourceId) || !validRef(ref, evidence)) continue
       const record = evidence.get(ref.sourceId)
       const source = record.text.slice(ref.start, ref.end)
       if (record.provisional || record.verifiedShort || risk.test(source) || !source.includes(term)) continue

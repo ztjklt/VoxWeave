@@ -30,14 +30,20 @@ test('explicit choice wins on normal loads, style links only override their own 
     globalThis.window = { matchMedia: () => ({ matches: true }) }
     globalThis.location = { search: '' }
     globalThis.localStorage = { getItem: () => null }
-    assert.deepEqual(visualSettings(), { theme: 'ink', motion: false, scenes: true, reactions: true, emphasis: true })
+    assert.deepEqual(visualSettings(), { theme: 'ink', motion: false, scenes: true, reactions: true, emphasis: true, canvasMotion: 'simple' })
     globalThis.localStorage = {
       getItem: (k) =>
         k === visualKey
           ? JSON.stringify({ theme: 'sketch', motion: true, scenes: false, reactions: false, emphasis: false })
           : null,
     }
-    assert.deepEqual(visualSettings(), { theme: 'sketch', motion: true, scenes: false, reactions: false, emphasis: false })
+    assert.deepEqual(visualSettings(), { theme: 'sketch', motion: true, scenes: false, reactions: false, emphasis: false, canvasMotion: 'simple' })
+    globalThis.location.search = '?canvasMotion=lines'
+    assert.equal(visualSettings().canvasMotion, 'lines')
+    globalThis.location.search = '?canvasMotion=classic'
+    assert.equal(visualSettings().canvasMotion, 'classic')
+    globalThis.location.search = '?canvasMotion=constructor'
+    assert.equal(visualSettings().canvasMotion, 'simple')
     globalThis.location.search = '?style=night'
     assert.equal(visualSettings().theme, 'night')
     assert.equal(visualSettings().emphasis, false)

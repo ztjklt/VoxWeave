@@ -1,4 +1,5 @@
-import { hiddenSpeech } from '../speechRelations.js'
+import { adjacentPublicFinals } from './evidence.js'
+export { adjacentPublicFinals }
 import { fieldTextLimits } from '../live.js'
 import { openSpokenQuestion } from './surveyNotes.js'
 
@@ -20,36 +21,6 @@ const notice = new RegExp(
   '(?:[，,]?((?:而且|并且|同时|并)?(?:[他它]|部门)?(?:也|还)?(?:一定会|必须|应当|须|会)(?:给予|作出)?(?:反馈|回馈|回应)))?[。！!]?$',
   'u',
 )
-
-function publicFinal(row) {
-  return row && !hiddenSpeech(row.text) && !row.private && !row.withdrawn && !row.imported && !row.replayed &&
-    !row.partial && !row.draft && !row.provisional && !row.verifiedShort && row.final !== false && row.recorded !== false &&
-    !row.speakerReview && !row.review && !row.captionCheck && !row.checking && row.kind !== 'withdraw'
-}
-
-function seconds(value) {
-  if (Number.isFinite(value)) return value
-  if (typeof value === 'string' && /^\d{1,3}:(?:[0-5]\d:)?[0-5]\d$/u.test(value))
-    return value.split(':').reduce((sum, part) => sum * 60 + Number(part), 0)
-  return NaN
-}
-
-// The caller supplies adjacent records in speech order, never a search hit.
-export function adjacentPublicFinals(row, previous) {
-  if (!publicFinal(row) || !publicFinal(previous) || !row.speaker || !String(row.speaker).trim() ||
-      row.speaker !== previous.speaker) return false
-  if (previous.order != null || row.order != null) {
-    if (!Number.isSafeInteger(previous.order) || row.order !== previous.order + 1) return false
-  }
-  const start = row.beginMs != null ? row.beginMs / 1000 : seconds(row.begin ?? row.at)
-  const end = previous.endMs != null ? previous.endMs / 1000 : seconds(previous.end ?? previous.to)
-  if (row.beginMs != null || row.begin != null || row.at != null ||
-      previous.endMs != null || previous.end != null || previous.to != null) {
-    const gap = start - end
-    if (!Number.isFinite(gap) || gap < -1 || gap > 3) return false
-  }
-  return true
-}
 
 // Only a forward-looking frame carries over both halves of an announcement.
 // A completed question or a report that a rumour was resolved can end there.

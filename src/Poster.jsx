@@ -7,11 +7,14 @@ import { toBlob } from 'html-to-image'
 import { Board } from './Board'
 import { frameFor } from './model'
 import { downloadFile } from './sessions'
-import { stillFrame } from './Media'
+import { stillFrame, decodeForExport } from './Media'
 
 // The exported scene uses the same nodes and paths as the live stage, without any controls.
-export async function savePoster(nodes, name, visuals) {
-  downloadFile(name + '.png', await posterBlob(nodes, visuals))
+export async function savePoster(nodes, name, visuals, permitted = () => true) {
+  const blob = await posterBlob(nodes, visuals)
+  if (!permitted()) return false
+  downloadFile(name + '.png', blob)
+  return true
 }
 export async function posterBlob(nodes, visuals) {
   const area = document.createElement('div')
@@ -40,7 +43,7 @@ export async function posterBlob(nodes, visuals) {
       ),
     )
     const scene = area.firstChild
-    await Promise.all([...scene.querySelectorAll('img')].map((img) => img.decode()))
+    await Promise.all([...scene.querySelectorAll('img')].map(decodeForExport))
     await document.fonts.ready
     const blob = await toBlob(scene, { pixelRatio: 2, skipFonts: !handStyle(visuals.theme) })
     if (!blob) throw Error('PNG')

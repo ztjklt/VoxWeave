@@ -18,6 +18,25 @@
   font-size: 12px;
   margin: 4px 7px 10px;
 }
+.canvas-motion-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 3px;
+  margin: 0 3px 8px;
+  background: #edf1f6;
+  border-radius: 10px;
+}
+.looks .canvas-motion-options button {
+  font-size: 13px;
+  justify-content: center;
+  padding: 7px 2px;
+  border-radius: 8px;
+}
+.looks .canvas-motion-options button[aria-pressed='true'] {
+  background: white;
+  color: #284fe4;
+  box-shadow: 0 1px 4px #2133441f;
+}
 .style-gallery {
   display: grid;
   gap: 7px;

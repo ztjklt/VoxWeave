@@ -1,7 +1,9 @@
 import { storyFrame, inStoryMap } from './storyFrame.js'
+import { soloName } from './motionScore.js'
 import { enclose, frameBox } from './fieldLayout.js'
 import { readingLevel, readingPlan } from './fieldReading.js'
 import { drawAtlas } from './fieldAtlas.js'
+import { economyMode } from './fieldPower.js'
 import {
   bindContinuousGestures,
   continuousScale,
@@ -9,6 +11,18 @@ import {
   zoomContinuous,
 } from './continuousCanvas.js'
 const unit = (w, h) => Math.min(w / 1920, h / 1080) || 1
+// Global presenter commands must never consume letters while editing.
+export function editingText(event) {
+  const target = event?.target
+  return !!(target?.isContentEditable ||
+    target?.closest?.('input,select,textarea,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="searchbox"]'))
+}
+export function followShortcut(event, view) {
+  if (!view || event?.key?.toLowerCase() !== 'g' || event.defaultPrevented ||
+    event.repeat || event.isComposing || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)
+    return false
+  return !!event.target && !editingText(event)
+}
 export function frameView(rect, w, h, margin = 0.91, limit = 6) {
   const k = Math.min(
     limit,
@@ -56,6 +70,43 @@ export function anchorForRegion(world, region, preferredId) {
   const ids = candidates.map((n) => n.id)
   return { primaryId: ids[0], ids, padding: 0.13, revision: world.revision }
 }
+// A fixed crop is still a coordinate view. Give the layout the existing
+// object under the pointer as a *placement* hint while its own branch
+// grows. Never convert the view to a follow request, and never send the
+// private crop, history or hit test to another display.
+export function layoutLocks(view, current) {
+  const world = current?.world
+  const ids = view?.anchor?.ids || [view?.focusId].filter(Boolean)
+  if (!view || !world?.byId) return { lockedIds: ids }
+  let primary = view.anchor?.primaryId || view.focusId
+  if (view.fit) primary = current.backFocus
+  else if (view.region) primary = anchorForRegion(world, view.region)?.primaryId
+  else if (!primary && view.k) {
+    primary = world.nodes.findLast((n) =>
+      Math.abs(n.x - view.x) <= n.w / 2 && Math.abs(n.y - view.y) <= n.h / 2,
+    )?.id
+  }
+  const node = world.byId.get(primary)
+  if (!node) return { lockedIds: ids }
+  return {
+    lockedIds: ids.length ? ids : [node.id],
+    fixedPoint: {
+      id: node.id, owner: node.owner, x: node.x, y: node.y,
+      simple: world.simpleMotion, hideScenes: world.hideScenes,
+    },
+  }
+}
+
+// A presenter can zoom around the gap between a heading and two notes.
+// Bind that saved crop to a visible item without pinning the item during
+// subsequent live layout. An empty part of the canvas has no such binding.
+export function bookmarkTarget(view, current) {
+  if (!view || view.fit) return
+  const hit = layoutLocks(view, current).fixedPoint?.id
+  if (hit || !(view.k > 0) || !(current?.width > 0 && current?.height > 0)) return hit
+  const box = fieldViewport(view, current.width, current.height)
+  return anchorForRegion(current.world, box)?.primaryId
+}
 // Follow explicit public migrations only. Never infer identity from text or
 // recover a missing selection by jumping to the latest speaker.
 function liveId(world, id) {
@@ -98,7 +149,10 @@ export function validateFieldView(world, view) {
     return { fit: true }
   return view
 }
-const minimumType = (w, h) => Math.min(32, Math.max(16, Math.min(w / 52, h / 30)))
+// A projector can address twice as many pixels without being physically
+// larger. Preserve the same angular size and framing above 1080p.
+const projectionScale = (w, h) => Math.max(1, unit(w, h))
+const minimumType = (w, h) => Math.min(32 * projectionScale(w, h), Math.max(16, Math.min(w / 52, h / 30)))
 const readable = (node, view, w, h) => (node.font || 30) * continuousScale(view, w, h) >= minimumType(w, h)
 function anchorView(world, anchor, w, h) {
   const focus = world.byId.get(anchor.primaryId)
@@ -492,8 +546,9 @@ export function fieldFocus(world, id, w, h, automatic = false) {
     score -= Math.hypot(((focus.x - v.x) * v.k) / 1920, ((focus.y - v.y) * v.k) / 1080) * 1.8
     // Measure readability at the projected resolution. A portrait phone
     // needs a different crop from a 16:9 projector.
-    const targetSize = Math.min(36, Math.max(19, w / 51))
-    const pixels = continuousScale(v, w, h) * (focus.font || 30)
+    const density = projectionScale(w, h)
+    const targetSize = Math.min(36, Math.max(19, w / density / 51))
+    const pixels = continuousScale(v, w, h) * (focus.font || 30) / density
     score -= Math.max(0, 1.1 - v.k) * 20 + Math.max(0, targetSize - pixels) * 0.51
     if (score > top) {
       top = score
@@ -525,6 +580,7 @@ const soloPage = (node) => node?.performance && node.performance.layout !== 'map
 // subtracted from h by the viewport, so this rectangle is all usable.
 export function narrationView(world, w, h, last, previousId) {
   const point = world.byId.get(world.activeId) || world.nodes.find((node) => node.opening)
+  if (soloName(world)) return frameView(point, w, h, 0.89, 2.66)
   if (soloPage(point)) return frameView(point, w, h, 0.91, 2.5)
   if (point?.poster) return fieldFocus(world, point.id, w, h, true)
   if (!point) return frameView(world.extent, w, h)
@@ -586,7 +642,8 @@ export function resolveFieldView(world, requested, w, h, last, readingLens = tru
   if (requested?.tour && world.byId.has(requested.focusId))
     return tourFrame(world, world.byId.get(requested.focusId), w, h)
   if (requested?.focusId && world.byId.has(requested.focusId))
-    return fieldFocus(world, requested.focusId, w, h)
+    return fieldFocus(world, requested.focusId, w, h,
+      requested.posterFit === true && !!world.byId.get(requested.focusId)?.poster)
   if (requested && [requested.x, requested.y, requested.k].every(Number.isFinite) && requested.k > 0)
     return requested
   if (!requested && soloPage(world.byId.get(world.activeId)))
@@ -685,6 +742,34 @@ export function branchRoute(world, previousId, end = world.activeId) {
   return null
 }
 
+// Only explicit containment can justify a detour to a common heading.
+// Nearby siblings already share the same reading lane. A semantic link
+// (or an identical title) alone does not make two branches siblings.
+export function sharedBranchView(world, previousId, w, h) {
+  const path = (id) => {
+    const nodes = []
+    let n = world.byId.get(liveId(world, id))
+    while (n && !nodes.includes(n)) {
+      nodes.push(n)
+      n = world.byId.get(n.linkTo)
+    }
+    return nodes
+  }
+  const from = path(previousId)
+  const to = path(world.activeId)
+  if (!from[1] || !to[1] || from[1] === to[1]) return null
+  const heading = from.slice(1).find((n) =>
+    (n.kind === 'core' || n.kind === 'group') && to.indexOf(n) > 0,
+  )
+  if (!heading) return null
+  const branches = [heading, from[1], to[1]]
+  for (const nodes of [[...branches, from[0], to[0]], branches, [heading]]) {
+    const view = frameView(enclose(nodes), w, h, 0.83, 1.7)
+    if (readable(heading, view, w, h)) return view
+  }
+  return null
+}
+
 // On a distant return pull back far enough to see where the two sections
 // live in relation to each other, then move into the destination paragraph.
 export function sceneFlight(from, to, t, w, h, route) {
@@ -763,6 +848,26 @@ function distantTransfer(from, to, w, h, fromReading, active) {
   }
 }
 
+// A narrow projector can trim both cards halfway through a short pan.
+// Test the path once, keeping the direct crop unless both ends and their
+// headings would be cut off. A shallow easing leaves endpoints untouched.
+function panMargin(world, from, to, w, h, simple, route) {
+  let margin = 0
+  for (let i = 1; i < 32; i++) {
+    const t = i / 32
+    const view = simple ? interpolateCamera(from, to, t, false) : sceneFlight(from, to, t, w, h, route)
+    const k = continuousScale(view, w, h)
+    let best = 0
+    for (const n of world.nodes) {
+      const scale = Math.min(w / (2 * Math.abs(n.x - view.x) + n.w), h / (2 * Math.abs(n.y - view.y) + n.h))
+      best = Math.max(best, scale / k)
+      if (best >= 1.025) break
+    }
+    if (best < 1.025) margin = Math.max(margin, (1 - best * 0.94) / Math.sin(Math.PI * t))
+  }
+  return Math.min(0.24, margin)
+}
+
 function directionCue(world, mode, cam, w, h) {
   const away = (mode?.anchor?.ids || [])
     .map((id) => world.byId.get(id))
@@ -790,12 +895,15 @@ export function fieldController(
     onDeparture,
     onDirection,
     overviewLayout,
+    overviewBounds,
   },
 ) {
   let world,
     cam,
     source,
     route,
+    fork,
+    margin,
     target,
     mode = null,
     motion = true,
@@ -831,12 +939,20 @@ export function fieldController(
     scene = selecting || narrating ? null : storyFrame(world, mode, w, h, prior, last, captionHeight)
     if (scene || prior) onStory?.(scene)
     if (narrating) return narrationView(world, w, h, last, previousId)
+    // Keep the real map underneath the gestures. A dense fit can reserve
+    // room beside it for a directory without reflowing any public object.
+    if (!scene && mode?.fit && mode.overview !== 'complete' && world.engineVersion === 2) {
+      const bounds = overviewBounds?.(world, w, h)
+      if (bounds) return frameView(bounds, w, h, 1, Infinity)
+    }
     return scene?.view || resolveFieldView(world, mode, w, h, prior ? null : last, false)
   }
   function renderDetails(k, settled, landing = false) {
     const focusId = selectedFieldId(world, mode)
+    // Reopen the surrounding map before a pan, an overview or a new flight.
+    if (!settled && layer.dataset.readingVisit != null) delete layer.dataset.readingVisit
     const page = settled && !mode && !selecting && world.narration && !world.bridge &&
-      !world.previewFocus && soloPage(world.byId.get(focusId))
+      !world.previewFocus && (soloPage(world.byId.get(focusId)) || soloName(world))
     if (page) layer.dataset.readingPage = ''
     else if (layer.dataset.readingPage != null) delete layer.dataset.readingPage
     reading = readingLevel(k, w, h, reading, mode?.fit)
@@ -857,11 +973,16 @@ export function fieldController(
         ? scene?.reading || (mode?.fit ? overviewLayout?.(world, w, h, mode) : null)
         : null
     applyBridge(layer, plan, lens, cam, k, w, h)
-    // De-emphasise cropped neighbours only during automatic following.
-    // Detail views, exports and manual interaction retain normal contrast.
+    // A settled visit to one claim can leave half the next line beside the
+    // caption lane. Keep complete neighbours and their connecting ink. An
+    // exact crop, a guided tour and part inspection retain their own framing.
     if (settled || landing) {
       const crop = landing ? target : cam
       const cropScale = landing ? continuousScale(target, w, h) : k
+      const visit = settled && !selecting && !scene && !lens && mode?.focusId && !mode.tour &&
+        !mode.partEvent && !mode.anchor && focus && !focus.poster
+      if (visit) layer.dataset.readingVisit = ''
+      else if (layer.dataset.readingVisit != null) delete layer.dataset.readingVisit
       if (!mode && !selecting) layer.dataset.following = ''
       else delete layer.dataset.following
       const cropped = new Set()
@@ -869,7 +990,7 @@ export function fieldController(
         const node = el.dataset.id ? world.byId.get(el.dataset.id) : world.wires[el.dataset.wire]?.caption
         const clipped = !!(
           !lens &&
-          (!mode || scene) &&
+          (!mode || scene || visit) &&
           node &&
           node.id !== focusId &&
           (scene
@@ -911,6 +1032,13 @@ export function fieldController(
     // recover at 10% above normal pace. Captions use their own clock.
     // User moves and a tab returning from suspension stay on wall time.
     const step = Math.max(0, now - lastPaint)
+    // Keep the first pose, landing and every manual input. Only the
+    // in-between automatic camera redraws share the 30 Hz budget.
+    if (duration && !mode && step > 0 && step < 32 &&
+        now - start - slip < duration && economyMode()) {
+      raf = requestAnimationFrame(paint)
+      return
+    }
     lastPaint = Math.max(now, lastPaint)
     if (duration && !mode && step <= 200)
       slip = Math.min(110, Math.max(0, slip - step * 0.1) + Math.max(0, step - 34))
@@ -922,27 +1050,35 @@ export function fieldController(
       if (transfer.picture) layer.dataset.transfer = 'landing'
     }
     if (transfer && f < 1) {
+      const floor = transfer.floor || 0
       if (f < 0.48) {
         const p = f / 0.48
         cam = interpolateCamera(source, transfer.exit, p, false)
-        setOpacity(initialOpacity * (1 - p * p * (3 - 2 * p)))
+        setOpacity(initialOpacity + (floor - initialOpacity) * p * p * (3 - 2 * p))
       } else if (f < 0.52) {
-        setOpacity(0)
+        setOpacity(floor)
         // A tap or a slice taken between visible frames still addresses a
         // real branch, never an unrelated point halfway across the board.
         cam = transfer.arrived ? transfer.entry : transfer.exit
       } else {
         const p = (f - 0.52) / 0.48
         cam = interpolateCamera(transfer.entry, target, p, false)
-        setOpacity(p * p * (3 - 2 * p))
+        setOpacity(floor + (1 - floor) * p * p * (3 - 2 * p))
       }
     } else {
       cam =
         f >= 1
           ? target
+          : fork
+            ? f <= 0.5
+              ? interpolateCamera(source, fork, Math.min(1, f / 0.41), false)
+              : interpolateCamera(fork, target, Math.max(0, (f - 0.59) / 0.41), false)
+          : !mode && root.dataset?.simpleMotion
+            ? interpolateCamera(source, target, f, false)
           : !mode || mode.tour
             ? sceneFlight(source, target, f, w, h, route)
             : interpolateCamera(source, target, f)
+      if (margin && f < 1) cam.k *= 1 - margin * Math.sin(Math.PI * f)
       setOpacity(f >= 1 ? 1 : initialOpacity + (1 - initialOpacity) * Math.min(1, f * duration / 160))
     }
     const k = continuousScale(cam, w, h)
@@ -988,9 +1124,13 @@ export function fieldController(
     const moved = d > 0.05 || Math.abs(source.k - to.k) > 0.0001
     const active = world?.byId.get(world.activeId)
     const explicitReturn = !mode && (active?.collection || active?.revisit)
+    // A removed object is no longer a departure point. Even a short pan
+    // from its old coordinates can begin over blank or unrelated content.
+    const removed = !mode && previousId && world.engineVersion === 2 && !liveId(world, previousId)
     duration =
       motion &&
       animated &&
+      !removed &&
       cam &&
       moved &&
       !scene?.reading &&
@@ -1003,19 +1143,35 @@ export function fieldController(
     initialOpacity = opacity
     if (transfer?.picture) onDeparture?.(null)
     const narrating = world.narration && !mode && !selecting
-    if (duration && narrating) {
+    const simple = !mode && !!root.dataset?.simpleMotion
+    if (duration && simple) {
+      // Direct tracking near the current point. Far jumps reuse the brief
+      // handoff below rather than zooming through unrelated topics.
+      duration = Math.min(620, 200 + 0.41 * d * continuousScale(to, w, h))
+    } else if (duration && narrating) {
       const distance = Math.hypot((source.x - to.x) / w, (source.y - to.y) / h) *
         Math.min(continuousScale(source, w, h), continuousScale(to, w, h))
       duration = Math.min(1280, 365 + 490 * Math.sqrt(distance) + 190 * Math.abs(Math.log(to.k / source.k)))
     }
+    fork = duration && !mode && !scene && !prior?.reading && world.engineVersion === 2 && previousId
+      ? sharedBranchView(world, previousId, w, h) : null
+    if (fork) duration = Math.max(duration, 760)
     transfer =
-      duration && !mode && !narrating && world.engineVersion === 2 && previousId && (transfer || previousId !== world.activeId)
+      duration && !fork && !mode && (!narrating || simple) && world.engineVersion === 2 && previousId && (transfer || previousId !== world.activeId)
         ? distantTransfer(source, to, w, h, layer.dataset.lens === 'story' && !scene?.reading, active)
         : null
     route = duration && previousId && !transfer ? branchRoute(world, previousId, mode?.focusId) : null
+    margin = duration && !mode && !scene && !prior?.reading && previousId && !fork && !transfer
+      ? panMargin(world, source, to, w, h, simple, route) : 0
     if (transfer) {
       layer.dataset.transfer = ''
-      duration = 420
+      // A live speaker can go straight from one public point to another.
+      // Keep the outgoing ink legible until the incoming crop is ready.
+      // Both views resolve against the current world, with no cloned text or
+      // imagery that could survive a revocation. Detailed scenes keep their
+      // short fade across unrelated artwork.
+      if (simple && active && liveId(world, previousId)) transfer.floor = 0.84
+      duration = transfer.floor ? 300 : 420
       // In a split view the illustration is outside the moving layer.
       // Keep just its slot while the two text layouts trade places. The
       // renderer must resolve its contents from the *current* public graph.
@@ -1027,7 +1183,7 @@ export function fieldController(
     } else {
       delete layer.dataset.transfer
     }
-    if (duration && !mode && !transfer) {
+    if (duration && !mode && !transfer && !simple) {
       const mid = sceneFlight(source, to, 0.5, w, h, route)
       const zoom = Math.log(Math.max(source.k, to.k) / mid.k)
       // A long return needs time to reveal the shared route. Do not make
@@ -1136,7 +1292,10 @@ export function fieldController(
     const hit =
       world.byId.get(hitId) ||
       world.nodes.findLast((n) => Math.abs(n.x - pt.x) <= n.w / 2 && Math.abs(n.y - pt.y) <= n.h / 2)
-    if (hit) focus(hit.id, lastTap === hit.id)
+    // A tap on empty paper cannot open a clipped, hidden neighbour via
+    // the world-coordinate fallback. A drag immediately restores it.
+    if (hit && (layer.dataset.readingVisit == null || hit.id === mode?.focusId || insideFrame(hit, cam, w, h, 1)))
+      focus(hit.id, lastTap === hit.id)
     lastTap = ''
     hitId = ''
   }
@@ -1175,7 +1334,8 @@ export function fieldController(
     if (world?.engineVersion === 2) cancelAnimationFrame(raf)
     root.classList.add('weaving-box')
     onSelect(true)
-    if (cam && layer.dataset.bridge != null) renderDetails(continuousScale(cam, w, h), true)
+    if (cam && (layer.dataset.bridge != null || layer.dataset.readingVisit != null))
+      renderDetails(continuousScale(cam, w, h), true)
   }
   function capture(e) {
     if (e.type === 'pointerdown' && !selecting) {
@@ -1237,8 +1397,19 @@ export function fieldController(
       const own = interactive && mode === view
       if (!changed && mode === view && raf && !motion) return go(target, false)
       if (!changed && own) return
-      const last = world,
+      // Different sections have independent coordinate systems. The first
+      // section is also the original unsplit map. Keep its manual history
+      // when the first extra section becomes available.
+      const crossed = !!world && (world.sessionSection ?? 0) !== (next.sessionSection ?? 0)
+      const last = crossed ? null : world,
         oldMode = mode
+      if (crossed) {
+        if (selecting) stopSelect(false)
+        gesture = false
+        lastTap = hitId = ''
+        if (scene) onStory?.(null)
+        scene = null
+      }
       world = next
       const modern = world.engineVersion === 2
       if (last?.engineVersion !== world.engineVersion || world.revision < last?.revision) {
@@ -1248,7 +1419,7 @@ export function fieldController(
         if (lastDirection) onDirection?.('')
         lastDirection = ''
       }
-      mode = validateFieldView(world, view)
+      mode = validateFieldView(world, crossed && oldMode === view ? null : view)
       if (modern) {
         // Clean every saved target now: an ID later reused in a different
         // context must not revive a withdrawn selection through Escape.
@@ -1307,9 +1478,19 @@ export function fieldController(
       // The preview already covers this move. Place the incoming cards
       // before it starts fading so a previously hidden scene stays hidden.
       const covered = following && root.querySelector?.('[data-covering-move]')
+      // A bare opening has no point to follow. Once the first real item
+      // replaces it, frame the new item immediately. Its own drawing still
+      // plays. A cover, preview, previous selection or manual view retains
+      // the normal handoff.
+      const firstItem =
+        following && modern && last.engineVersion === 2 && !last.activeId &&
+        !last.previewFocus && !world.previewFocus && world.revision >= last.revision &&
+        last.nodes.length === 1 && last.nodes[0].opening && !last.nodes[0].image &&
+        !last.nodes[0].performance && !world.byId.has('root') && world.byId.has(world.activeId)
       go(
         v,
         !!last &&
+          !firstItem &&
           !covered &&
           !withdrawn &&
           !sameMap &&
@@ -1324,6 +1505,12 @@ export function fieldController(
     select() {
       if (selecting) stopSelect()
       else begin()
+    },
+    // Both choices retain the exact same graph and the same return
+    // destination. Only the explicit fit preference crosses the channel.
+    switchOverview() {
+      if (!interactive || !mode?.fit || world?.engineVersion !== 2) return
+      commit(mode.overview === 'complete' ? { fit: true } : { fit: true, overview: 'complete' }, false)
     },
     fit() {
       if (world.engineVersion !== 2) stack.length = 0
@@ -1346,7 +1533,9 @@ export function fieldController(
     fixRegion,
     get current() {
       const canBack = !!stack.length || !!(mode && !mode.fit)
-      return { world, view: cam, mode, selecting, choice, reading, canBack }
+      const back = stack.at(-1)?.view
+      const backFocus = back?.anchor?.primaryId || back?.focusId
+      return { world, view: cam, mode, selecting, choice, reading, canBack, backFocus, width: w, height: h }
     },
     destroy() {
       setOpacity(1)

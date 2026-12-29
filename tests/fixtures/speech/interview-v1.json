@@ -1,0 +1,18 @@
+{
+  "id": "interview-zh-v1",
+  "kind": "synthetic",
+  "audio": {
+    "path": "public/art/interview.mp3",
+    "sha256": "2bc603cb26b9b4275f36f2a3a3425d0a552e4912282f25a123b48c1da768a8c0",
+    "durationSeconds": 92.042,
+    "sampleRate": 24000,
+    "channels": 1
+  },
+  "reference": {
+    "path": "src/interview.json",
+    "sha256": "50d1a504d1539d76e8a83ca50d1e5f005f6b602c6ad623e04137449f546accfa",
+    "speakers": 2,
+    "turns": 14,
+    "characters": 388
+  }
+}

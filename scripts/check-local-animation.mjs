@@ -7,29 +7,10 @@ import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 import { createBackend } from '../server/backend.js'
 
-import reference from '../src/interview.json' with { type: 'json' }
+import { audioFile as file, readAudio, readReference, recognition } from './speech-baseline.mjs'
 
-// Same normalization as check-asr, but measured on actual file-upload finals.
-function recognition(observed) {
-  const chars = (text) => Array.from(text.toLowerCase().replace(/[\p{P}\s]/gu, ''))
-  const expected = chars(reference.transcript.map((row) => row.text).join(''))
-  const actual = chars(observed)
-  let prev = Array.from({ length: actual.length + 1 }, (_, i) => i)
-  for (const [i, c] of expected.entries()) {
-    const row = [i + 1]
-    for (const [j, d] of actual.entries())
-      row.push(Math.min(row[j] + 1, prev[j + 1] + 1, prev[j] + Number(c !== d)))
-    prev = row
-  }
-  return {
-    chars: expected.length,
-    observed: actual.length,
-    errors: prev.at(-1),
-    CER: prev.at(-1) / expected.length,
-  }
-}
-
-const file = resolve('public/art/interview.mp3')
+readAudio()
+const reference = readReference()
 const shots = process.env.UI_SHOTS
 if (shots) await mkdir(shots, { recursive: true })
 assert.ok(process.env.CHROME_BIN)
@@ -112,7 +93,7 @@ try {
   await page.locator('.animation-replay').waitFor({ timeout: 180000 })
   await page.locator('.animation-source').waitFor()
   console.log({ complete, finals: finals.size, scenes: beats, errors, external })
-  console.log('File transcription', recognition([...finals.values()].join('')))
+  console.log('File transcription', recognition(reference, [...finals.values()].join('')))
   console.log(
     'Without a beat',
     [...finals.keys()].filter((id) => !ids.includes(id)),

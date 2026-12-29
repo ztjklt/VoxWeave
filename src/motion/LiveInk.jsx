@@ -5,6 +5,7 @@ import { disputed, unreliable, isQuestion } from '../statementChecks.js'
 import { drawPrint } from './print.js'
 import { drawReceipt } from './receipt.js'
 import './liveInk.css'
+import { economyMode } from '../fieldPower.js'
 
 const object = /[账帐]单|小票|收据|发票|明信片|卡片|邀请函|贺卡|版画|名片|海报/gu
 const sensitive =
@@ -94,6 +95,7 @@ export function LiveInk({ channel, motion }) {
       prior,
       showing,
       started = 0,
+      painted = -100,
       expires = 0,
       level = 0,
       raf = 0,
@@ -102,6 +104,7 @@ export function LiveInk({ channel, motion }) {
       clearTimeout(timer)
       cancelAnimationFrame(raf)
       raf = timer = expires = level = 0
+      painted = -100
       serial = prior = showing = undefined
       el.hidden = true
       delete el.dataset.kind
@@ -111,10 +114,16 @@ export function LiveInk({ channel, motion }) {
       raf = 0
       if (!showing || Date.now() >= expires) return reset()
       const move = motion !== false && !reduce.matches
-      const t = move ? (performance.now() - started) / 1000 : 1
+      const now = performance.now()
+      if (move && economyMode() && now - painted < 49) {
+        raf = requestAnimationFrame(paint)
+        return
+      }
+      const t = move ? (now - started) / 1000 : 1
       if (!move) level = 0
       trace(g, showing, t, level)
-      level *= 0.87
+      level *= 0.87 ** (economyMode() ? 3 : 1)
+      painted = now
       if (move && (t < 0.63 || level > 0.012)) raf = requestAnimationFrame(paint)
     }
     const refresh = () => {

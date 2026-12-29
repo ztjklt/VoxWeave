@@ -89,6 +89,8 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
     clearTimeout(expiration)
     page.removeEventListener('pagehide', pause)
     page.removeEventListener('pageshow', resume)
+    page.document?.removeEventListener('freeze', pause)
+    page.document?.removeEventListener('resume', resume)
     code = ''
     report('ended')
   }
@@ -178,6 +180,8 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
   }
   page.addEventListener('pagehide', pause)
   page.addEventListener('pageshow', resume)
+  page.document?.addEventListener('freeze', pause)
+  page.document?.addEventListener('resume', resume)
   open()
   return stop
 }

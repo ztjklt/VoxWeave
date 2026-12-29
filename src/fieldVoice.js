@@ -1,6 +1,9 @@
 import { hits } from './fieldWires.js'
 import { headingTerms } from './engine/publicTerms.js'
-import { liveSourceSafe } from './motion/album.js'
+import { liveSourceSafe, captionAfterCondition } from './motion/album.js'
+import { revisionSignal, conditionSignal } from './motion/cadence.js'
+import { captionTiming } from './captionTiming.js'
+import { permitsClippedPhrase } from './voicePhrase.js'
 
 // Allow a visibly growing, multi-line draft to survive one slow local
 // final. This is a ceiling from the last update, never a text queue.
@@ -11,7 +14,9 @@ const longLine = (text) => Array.from(text).length >= 28
 // destination can join at the next utterance, never halfway through a draft.
 export function captionChannel(send, now = Date.now) {
   const listeners = new Set()
+  const timing = captionTiming()
   const blocked = new WeakSet()
+  const followingTurn = new WeakMap()
   let current,
     session,
     enabled = false,
@@ -23,21 +28,24 @@ export function captionChannel(send, now = Date.now) {
     followingChinese = false,
     lastLevel = -Infinity,
     serial = 0
-  function emit(event) {
+  function emit(event, span) {
+    timing.incoming(event, span)
     for (const listener of listeners) listener(event)
   }
-  function publish(data) {
-    emit(data)
+  function publish(data, span) {
+    emit(data, span)
     if (connected && publicScreen && current !== remoteBlocked) send(data)
   }
-  function clear() {
+  function clear(reason) {
     followingChinese = false
     if (current) blocked.add(current)
-    if (visibleUntil) publish({ clear: true })
+    if (visibleUntil) publish({ clear: true }, { reason })
     visibleUntil = 0
     current = null
   }
   return {
+    timing,
+    observeTiming: timing.observe,
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -67,14 +75,15 @@ export function captionChannel(send, now = Date.now) {
             ? { clipped: true }
             : {}),
           ...(data.clipped && data.continued === true ? { continued: true } : {}),
-          ...(data.clipped === true && data.continued === true && data.final === false &&
-              data.pictureSafe === true && data.text.length <= 192 && Array.from(data.text).length <= 96
-            ? { pictureSafe: true }
+          ...(data.clipped === true && data.continued === true && data.phraseSafe === true && data.final === false &&
+              data.text.length <= 192 && Array.from(data.text).length <= 96
+            ? { phraseSafe: true, ...(data.pictureSafe === true ? { pictureSafe: true } : {}) }
             : {}),
         })
     },
     configure(id, allowed, project = true) {
-      if (id !== session || enabled !== allowed || publicScreen !== project) clear()
+      if (id !== session || enabled !== allowed || publicScreen !== project)
+        clear(id !== session ? 'session' : 'permission')
       publicScreen = project
       session = id
       enabled = allowed
@@ -84,6 +93,22 @@ export function captionChannel(send, now = Date.now) {
       remoteBlocked = current
     },
     clear,
+    // A semantic update of the preceding final can arrive during a new
+    // draft. Record only object identity, never the previous words or id.
+    follows(token, record) {
+      if (enabled && record?.recorded && token) followingTurn.set(record, token)
+    },
+    retirePrevious(record) {
+      if (!enabled || !current || blocked.has(current) || followingTurn.get(record) !== current)
+        return clear('revoked')
+      // The old carry must disappear on both screens. Keep the current
+      // token addressable so a subsequent permission change can still
+      // suppress the rest of the turn before its next fresh packet.
+      if (visibleUntil) publish({ clear: true }, { reason: 'priorEdit' })
+      visibleUntil = 0
+      growth = 0
+      followingChinese = false
+    },
     // Pausing a local rehearsal may keep a still-visible line in place.
     // It never retransmits text or revives an expired/blocked utterance.
     hold() {
@@ -92,7 +117,7 @@ export function captionChannel(send, now = Date.now) {
       publish({ hold: true, serial, expires: visibleUntil })
       return true
     },
-    text(text, final, token, previous) {
+    text(text, final, token, previous, span) {
       if (!text?.trim()) return clear()
       if (!enabled || blocked.has(token)) {
         blocked.add(token)
@@ -119,8 +144,12 @@ export function captionChannel(send, now = Date.now) {
       // A rolling window may still describe an *existing* highlight. Permit
       // continuation only when every omitted character is unchanged. Do not
       // send the omitted prefix or hold a transcript in the caption channel.
-      const cut = display.trim().length - tail.length
-      const continued = cut > 0 && previous?.trim().startsWith(display.trim().slice(0, cut))
+      const full = display.trim()
+      const cut = full.length - tail.length
+      const continued = cut > 0 && previous?.trim().startsWith(full.slice(0, cut))
+      const scopeSafe = continued && !final && permitsClippedPhrase(full, cut)
+      const pictureSafe = scopeSafe && liveSourceSafe(text)
+      const phraseSafe = pictureSafe || (scopeSafe && captionAfterCondition(text.trim(), cut))
       publish({
         text: tail,
         final,
@@ -129,8 +158,9 @@ export function captionChannel(send, now = Date.now) {
         ...(cut > 0 ? { clipped: true } : {}),
         ...(continued ? { continued: true } : {}),
         // Only pass the result of the full-source check. The prefix stays local.
-        ...(cut > 0 && continued && !final && liveSourceSafe(text) ? { pictureSafe: true } : {}),
-      })
+        ...(pictureSafe ? { pictureSafe: true } : {}),
+        ...(phraseSafe ? { phraseSafe: true } : {}),
+      }, span)
       if (final) blocked.add(token)
     },
     level(value) {
@@ -144,18 +174,21 @@ export function captionChannel(send, now = Date.now) {
   }
 }
 
-// Dictation may briefly emit mixed scales ("300百多") or just the
-// first digit of an area. Wait for the unit, preserving everything
+// Dictation may briefly emit a repeated scale or just the first digit
+// of a quantity. Wait for the unit, preserving everything
 // already spoken before it. The transcript and final stay verbatim.
 export function captionDraft(text) {
   // A lone Latin letter is commonly replaced by an entire first word.
   // Keep it in the raw transcript and show it if it is the final answer.
   if (/^\s*[A-Za-z]\s*$/u.test(text)) return ''
   return text
-    .replace(/\d{3,}百多(?:亩)?(?:的?红树林?)?[，。]?$/u, '')
-    // A unit is still being decoded after an area. Never supply an area
-    // unit ourselves, or trim a duration with a verb such as 停留.
-    .replace(/(湿地(?:的?面积)?(?:大概|大约|约)?有\s*)(?:\d+|[零〇一二两三四五六七八九十百千万]+)多?分钟[。]?$/u, '$1')
+    // A duplicated scale can arrive together with a short noun. Hold
+    // that group only at the tail, never anything after a clause break.
+    .replace(/(?<![\d.,])(?:\d{3,}百|\d{4,}千)多[\p{Script=Han}]{0,6}[，。]?$/u, '')
+    // A duration immediately following a spatial dimension may still
+    // be revised. Never replace the unit with a guess. A verb, a journey
+    // or an extra qualifier between the dimension and number releases it.
+    .replace(/((?:(?:面积|占地|宽度|高度|体积|容积)(?:大概|大约|约)?有?|(?<!目的|所在)地(?:大概|大约|约)有)\s*)(?:\d+|[零〇一二两三四五六七八九十百千万]+)多?分钟[。]?$/u, '$1')
     // In a spatial count, a cut on the classifier can sound like a
     // price. Hold just that trailing quantity until its noun or final.
     // Do not delay an actual quote, a cost, or a completed count.
@@ -167,7 +200,7 @@ export function captionDraft(text) {
     // before "700亩"). Never guess its replacement or show a partial
     // number. A following unit, a complete clause or the final releases it.
     .replace(/(?<![\d.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?\s*(?:万亿|亿|万)\s*$/u, '')
-    .replace(/(补种|补植|补栽|砍伐)\s*\d{1,6}$/u, '$1')
+    .replace(/((?:补|试)(?:种|植|栽)|移植|移栽|栽种|栽植|种植|砍伐|采购|购入|增设|分配|配发|运送|发放|回收|投放)\s*\d{1,6}$/u, '$1')
 }
 
 // Move the bounded transport window in blocks, not one glyph at a time.
@@ -218,8 +251,8 @@ export function captionFocus(prior, camera, event, now) {
     leading: prior.leading || (growth > 0 && added >= 20 && now - prior.since >= 4200),
   }
 }
-const emphatic =
-  /并未|没有|不再|取消|更正|尚未|不能|不会|不要|不是|并非|暂不|未能|还没|不应|[二三四五六七八九十百千万两〇\d]|(?:周|星期)[日天]/u
+const emphatic = (word) => revisionSignal.test(word) || conditionSignal.test(word) ||
+  /[二三四五六七八九十百千万两〇\d]|(?:周|星期)[日天]/u.test(word)
 // Keep the sign and qualifier inside the same accent as the amount.
 // A line break between "不是" or a minus sign and the number reverses
 // its meaning for a viewer catching only the last row.
@@ -227,7 +260,9 @@ const quantity =
   /(?:(?:并非|不是|不超过|不到|至少|至多|超过|大约|约)\s*)?(?:(?<!\d)[+＋−－负-]\s*|零下)?[¥￥$]?(?:\d+(?:[.,:]\d+)*|[零一二三四五六七八九十百千万亿两〇]+(?:点[零一二三四五六七八九〇]+)?)(?:\s*[%％万亿])?(?:\s*(?:多?(?:公顷|亩|条|棵|块钱?|美元|欧元|港元|元)|摄氏度|度|个人|人次|分钟|小时|公里|天|人|个|座|场|点|年|月|日|米|秒|页|次|家|岁))?/u
 const fixedPhrase =
   /[甲乙丙丁戊己庚辛壬癸]馆|(?:并未|没有|不再|尚未|不能|不要|不会|未能|不是|并非|暂不|还没|不应|已经|已|未|没|不)?(?:取消|开放|举办|确定|开始|通过|结束|签约|公布|完成|改期|延期|推平|填平|填埋|补种|保留|砍掉|拆迁)|(?:周|星期)[日天一二三四五六]/u
-const protectedWord = new RegExp(fixedPhrase.source + '|' + quantity.source, 'gu')
+const protectedWord = new RegExp(
+  [fixedPhrase, quantity, revisionSignal, conditionSignal].map((p) => p.source).join('|'), 'gu',
+)
 const pause = /^[，、。！？：；,.!?…）”」]/u
 const sizeOf = (word) =>
   Array.from(word).reduce(
@@ -289,7 +324,11 @@ export function voiceMotionChange(prior, next) {
     } else if (rows[i + 1][j] >= rows[i][j + 1]) i++
     else j++
   }
-  return { ...change, still, addedAt: !next.final && until === after.length && i === a.length ? from + j : until }
+  // Consuming the old text by deletions alone is a replacement. Only a
+  // matched end of the old text establishes that new speech follows it.
+  const follows = !next.final && until === after.length && i === a.length &&
+    still.has(from + j - 1) && a.at(-1) === b[j - 1]
+  return { ...change, still, addedAt: follows ? from + j : until }
 }
 
 // Use the recognizer's packet as one short beat. Keep digits, units and
@@ -299,7 +338,7 @@ export function voiceBeats({ visible, tail, accent }, change, final) {
   const lines = visible.map((line) => line.flatMap((part) => {
     const glyphs = glyphsOf(part.word)
     const stressed = part === accent
-    const revision = /并非|不是|不再|还没|不能|未能|撤回|取消|更正|没有|暂不|尚未/u.test(part.word)
+    const revision = revisionSignal.test(part.word)
     const amount = /\d|[零一二两三四五六七八九十百千万亿]+(?:多块|块|元|个|人|天|次|小时|分钟|度|米|岁|年)/u.test(part.word)
     const emphasis = !stressed ? null : revision ? 'revision' : amount ? 'amount' : 'word'
     const atomic = amount || revision
@@ -334,7 +373,7 @@ export function voiceBeats({ visible, tail, accent }, change, final) {
 
 // Greedy from the start, so appending a syllable never rebalances prior
 // lines. Preserve numbers with their units and negations with the verb.
-export function voiceLines(text, columns, limit = 2) {
+export function voiceLines(text, columns, limit = 2, change) {
   const words = []
   const push = (word) => {
     if (sizeOf(word) > columns - 1) words.push(...glyphsOf(word))
@@ -353,6 +392,24 @@ export function voiceLines(text, columns, limit = 2) {
     index = match.index + match[0].length
   }
   phrase(clean.slice(index))
+  // Some segmenters return isolated glyphs for a short, unfamiliar name.
+  // Group a whole, unbroken packet for motion only. Do not split a known
+  // word, cross punctuation, or infer a boundary in a corrected sentence.
+  if (change?.append) {
+    const syllables = (start, end) => {
+      if (end - start < 2 || end - start > 4 || end - start >= columns) return
+      const pieces = words.slice(start, end)
+      if (!pieces.every((s) => /^\p{Script=Han}$/u.test(s)) ||
+          /[零〇一二两三四五六七八九十百千万亿没未不无]/u.test(pieces.join(''))) return
+      words.splice(start, end - start, pieces.join(''))
+    }
+    let split = 0, cursor = 0
+    while (split < words.length && cursor < change.from) cursor += Array.from(words[split++]).length
+    if (cursor === change.from) {
+      syllables(split, words.length)
+      syllables(0, split)
+    }
+  }
   const lines = [[]]
   let used = 0,
     offset = 0
@@ -376,7 +433,7 @@ export function voiceLines(text, columns, limit = 2) {
   const spans = visible.flat().filter(({ word }) => /[\p{L}\p{N}]/u.test(word))
   const tail = spans.at(-1)
   const accent =
-    spans.findLast(({ word }) => emphatic.test(word)) ||
+    spans.findLast(({ word }) => emphatic(word)) ||
     spans.findLast(
       ({ word }) =>
         word.length >= 2 && !/^(我们|他们|你们|一下|这个|那个|已经|因为|所以|如果|这里|就是)$/u.test(word),
@@ -401,7 +458,7 @@ export function previousLine(text, columns) {
 // bringing back a line for just a few frames when speech resumes late.
 export function carryTime(final, now) {
   if (!final?.final || !Number.isFinite(final.settledAt)) return 0
-  const important = emphatic.test(final.text.slice(-24)) || /暂不|并非|不曾|不应/u.test(final.text.slice(-24))
+  const important = emphatic(final.text.slice(-24)) || /不曾/u.test(final.text.slice(-24))
   const until = Math.min(final.expires, final.settledAt + (important ? 2100 : 1450))
   return until - now > 500 ? until - now : 0
 }

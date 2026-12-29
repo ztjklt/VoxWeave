@@ -32,7 +32,7 @@ function add(parent, name, attributes) {
 }
 
 let count = 0
-export function paintArtwork(img, surface = 'field') {
+export function paintArtwork(img, surface = 'field', speed = 1) {
   if (!img.naturalWidth || !CSS.supports('mask-image', 'url("#brush")')) return
   const id = 'zhiyu-brush-' + ++count
   const guide = add(null, 'svg', { width: 0, height: 0, 'aria-hidden': true, class: 'brush-guide' })
@@ -52,12 +52,14 @@ export function paintArtwork(img, surface = 'field') {
         opacity,
         transform: 'translate(0 ' + dy + ') rotate(' + tilt + ' 500 500)',
       })
-      path.style.animationDelay = start + delay + 'ms'
-      path.style.animationDuration = duration + 'ms'
+      path.style.animationDelay = (start + delay) / speed + 'ms'
+      path.style.animationDuration = duration / speed + 'ms'
     }
   }
   // A little pigment settles into any remaining dry gaps at the end.
-  add(mask, 'rect', { width: 1, height: 1, fill: 'white' })
+  const dry = add(mask, 'rect', { width: 1, height: 1, fill: 'white' })
+  dry.style.animationDuration = 218 / speed + 'ms'
+  dry.style.animationDelay = 1550 / speed + 'ms'
   document.body.append(guide)
   img.style.setProperty('--brush', 'url("#' + id + '")')
   img.dataset.brushing = surface

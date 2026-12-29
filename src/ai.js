@@ -1,5 +1,7 @@
 import { durationLabel, speakers } from './model.js'
-import { group2, groupName, groupServices, hasGroup } from './modelGroup.js'
+import { group2, groupName, groupServices, hasGroup, recommendedWriter } from './modelGroup.js'
+import { publicReport } from './publicReport.js'
+import { accountScope, accountChanged, accountHeader, requestAccounts } from './accountScope.js'
 export const isDesktop = import.meta.env?.MODE === 'desktop' && globalThis.zhiyu?.desktop === true
 export const serverAvailable =
   (import.meta.env?.MODE === 'railway' && location.protocol === 'https:') ||
@@ -74,42 +76,71 @@ export function routeDefaults(status) {
           ? 'gemini'
           : 'deepseek-flash',
     speech: status.aliyun ? 'aliyun' : status.whisper ? (status.speakers ? 'whisper-speakers' : 'whisper') : 'local',
-    writer: hasGroup(status) ? group2 : status.deepseek ? 'deepseek' : status.qwen ? 'qwen' : 'excerpt',
-    art: status.openai ? 'openai' : status.deepseek ? 'deepseek' : status.gemini ? 'gemini' : 'local',
+    writer: recommendedWriter(status),
+    art: status.gemini ? 'gemini' : status.openai ? 'openai' : status.deepseek ? 'deepseek' : 'local',
   }
   for (const task of Object.keys(routes)) {
     if (
       Object.hasOwn(routes[task].options, prefs[task]) &&
-      (task === 'minutes' || usable(status, prefs[task]))
+      (task === 'minutes' || task === 'art' || usable(status, prefs[task]))
     )
       result[task] = prefs[task]
   }
   return result
 }
+let accountUpdates
+function observeAccounts(version, notify) {
+  if (!version) return
+  accountScope.observe(version)
+  if (!accountUpdates && typeof BroadcastChannel === 'function') {
+    accountUpdates = new BroadcastChannel('zhiyu-account-change')
+    // A peer can invalidate an old selection, never approve a new one.
+    // Read the actual revision from the local server, not from the message.
+    accountUpdates.onmessage = () => api('status').catch(() => {})
+  }
+  if (notify) accountUpdates?.postMessage('changed')
+}
+
 export async function api(action, body = {}, signal) {
   if (!serverAvailable) throw Error('请打开 织语 本机网页版使用此功能')
+  const providers = requestAccounts(action, body)
+  const scope = accountScope.capture(providers)
   const res = await fetch('/api/forma/' + action, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json',
+      ...(scope.token && providers.length && { [accountHeader]: scope.token }) },
     body: JSON.stringify(body),
     signal,
   })
   if (!res.headers.get('content-type')?.includes('application/json')) throw Error('请启动本机服务')
   const data = await res.json()
+  if (action === 'status' || action === 'credentials' || res.status === 409)
+    observeAccounts(data.accountVersion, res.ok && action === 'credentials' && body.action !== 'test')
+  if (!scope.valid()) throw Error(accountChanged)
   if (!res.ok) throw Error(data.error || '暂时无法连接本机服务')
   return data
 }
 export function reportSource(live, transcript) {
-  const rows = !live
-    ? transcript.map((l) => ({ text: l.text, speaker: speakers[l.who], at: durationLabel(l.at) }))
-    : live.records.length
-      ? live.records.map(({ text, speaker, at }) => ({ text, speaker, at }))
-      : live.outline.map((b) => ({ text: b.label + '，' + b.points.join('，'), at: '', speaker: '' }))
-  const title = live?.title || 'AI 与创造力'
+  const { title, rows, indices, omitted, recorded, hidden } = live ? publicReport(live) : {
+    title: 'AI 与创造力',
+    rows: transcript.map((l) => ({ text: l.text, speaker: speakers[l.who], at: durationLabel(l.at) })),
+  }
   // A corrected or re-ordered transcript must never be paired with old citations.
   let stamp = 2166136261
   for (const c of JSON.stringify([title, rows])) stamp = Math.imul(stamp ^ c.codePointAt(0), 16777619)
-  return { title, rows, stamp }
+  return { title, rows, stamp, owner: live?.id, indices, omitted, recorded, hidden }
+}
+
+// New speech can follow an open preview. Never send a snapshot containing a
+// withdrawn, corrected or de-attributed line, even if its result is in flight.
+export function currentReport(preview, current) {
+  return !!preview && !!current && preview.owner === current.owner &&
+    preview.title === current.title && preview.hidden === current.hidden &&
+    preview.recorded === current.recorded && preview.rows.every((row, i) => {
+      const now = current.rows[i]
+      return now && preview.indices?.[i] === current.indices?.[i] &&
+        row.text === now.text && row.speaker === now.speaker && row.at === now.at
+    })
 }
 export const reportGroups = {
   topics: '核心观点',

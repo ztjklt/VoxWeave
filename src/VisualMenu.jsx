@@ -8,16 +8,20 @@ import {
   TrendingUp,
   Smile,
   Clapperboard,
+  Leaf,
   Trees,
   ChevronRight,
 } from 'lucide-react'
-import { styles } from './visuals.js'
+import { canvasMotionModes, styles } from './visuals.js'
+import { automaticEconomy, economyMode, setEconomy, subscribePower } from './fieldPower.js'
 import { artworks } from './art.js'
 import { Artwork } from './Media.jsx'
 
 const view = artworks.find((a) => a.id === 'river').src
 export function VisualMenu({ expanded, toggle, visuals, setVisuals, showExample, browse }) {
   const [lab, show] = React.useState(false)
+  const economy = React.useSyncExternalStore(subscribePower, economyMode, () => false)
+  const auto = React.useSyncExternalStore(subscribePower, automaticEconomy, () => false)
   return (
     <div className="menu-wrap visual-menu">
       <button
@@ -83,6 +87,18 @@ export function VisualMenu({ expanded, toggle, visuals, setVisuals, showExample,
             </button>
           )}
           <hr />
+          <div className="looks-label">演讲画布动效</div>
+          <div className="canvas-motion-options" role="group" aria-label="演讲画布动效">
+            {Object.entries(canvasMotionModes).map(([mode, name]) => (
+              <button
+                key={mode}
+                aria-pressed={mode === (visuals.canvasMotion || 'simple')}
+                onClick={() => setVisuals({ canvasMotion: mode })}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
           {[
             ['emphasis', '突出反复提及的主题', TrendingUp],
             ['reactions', '情绪与动作插画', Smile],
@@ -102,6 +118,19 @@ export function VisualMenu({ expanded, toggle, visuals, setVisuals, showExample,
               </span>
             </button>
           ))}
+          <button
+            role="switch"
+            aria-checked={economy}
+            disabled={auto}
+            title="降低自动跟随的刷新频率和插画分辨率，保留文字与手动操作"
+            onClick={() => setEconomy(!economy)}
+          >
+            <Leaf />
+            {auto ? '低耗模式 · 设备自动开启' : '低耗模式'}
+            <span className={'toggle' + (economy ? ' on' : '')}>
+              <i />
+            </span>
+          </button>
         </div>
       )}
     </div>

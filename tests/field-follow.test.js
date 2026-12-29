@@ -257,6 +257,15 @@ test('重排保持焦点，远距离跟随只在两端显影，延迟帧和打�
     assert.ok(painted.at(-1).settled && painted.at(-1).opacity === 1)
     assert.equal(layer.dataset.transfer, undefined)
     assert.equal(frames.size, 0)
+    root.dataset = { simpleMotion: 'true' }
+    api.update(make(-3000, 7, '乙馆0'), null, true)
+    const simpleFlight = []
+    for (let i = 0; frames.size && i < 60; i++) simpleFlight.push(advance(1000 / 60))
+    assert.ok(simpleFlight.length > 6 && simpleFlight.at(-1).settled)
+    assert.ok(simpleFlight.every((f) => f.opacity >= 0.8), '简洁演讲交接时保留清晰可见的文字')
+    assert.ok(simpleFlight.every((f) => f.visibleCards.length === 1 && !f.visibleCards.includes('途中分支0')))
+    assert.deepEqual(simpleFlight.at(-1).visibleCards, ['乙馆0'])
+    delete root.dataset
     const nearby = exhibition(2, 10)
     api.update(nearby, null, false)
     api.update({ ...nearby, activeId: '甲馆2' }, null, true)

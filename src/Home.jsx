@@ -21,10 +21,11 @@ import {
 } from 'lucide-react'
 import { api, routes, localReview, isCloud, serviceName, usable, serverAvailable, isDesktop } from './ai'
 import { fieldWriter, group2, liveOptions } from './modelGroup.js'
+import { accountScope, accountChanged, requestAccounts } from './accountScope.js'
 import { AiSettings, SessionModels, ModelReviews } from './AiPanel'
 import { Library } from './CanvasLibrary.jsx'
 import { ListeningArchive } from './ListeningArchive.jsx'
-import { routesFor, textCanvas, textLimit } from './launch'
+import { routesFor, textCanvas, textLimit, homeTitle } from './launch'
 import { visualExample, pierExample } from './editorial'
 import { RidgeSignature } from './RidgeSignature.jsx'
 import { emphasisExample } from './FrequencyDemo'
@@ -32,7 +33,12 @@ import { TermTools } from './TermTools.jsx'
 import { Scenarios } from './Scenarios'
 import { wetlandDuration } from './wetlandTiming.js'
 import { lectureExamples } from './lectureExamples.js'
+import { launchChanges } from './launchReview.js'
+import { localSpeakerChoice } from './localSpeakerChoice.js'
+import { LaunchReview, ServiceChange } from './LaunchReview.jsx'
 import { useArtChoice } from './ArtModes.jsx'
+import { KeyPreparation } from './KeySettings.jsx'
+import { liveKeyPlan } from './accountScope.js'
 
 const wetlandLength = Math.round(wetlandDuration / 1000)
 const wetlandTime = [Math.floor(wetlandLength / 60), wetlandLength % 60]
@@ -89,6 +95,7 @@ export function Home({
   const [cleanTurns, setCleanTurns] = useState(false)
   const [approvedFile, confirmUpload] = useState(null)
   const picker = useRef(null)
+  const stageScope = useRef(null)
   const [offline, unavailable] = useState(false)
   const [drawer, library] = useState(() => {
     const target = new URLSearchParams(location.search).get('open') || document.documentElement.dataset.start
@@ -133,16 +140,25 @@ export function Home({
     window.addEventListener('keydown', handle)
     return () => window.removeEventListener('keydown', handle)
   }, [])
-  const art = useArtChoice(status, visuals)
-  const explore = art.prepared || (exploreChoice ?? (mode === 'voice'))
-  const { speech, writer } = routesFor(
+  const { speech } = routesFor(status || {}, mode, preferred)
+  const [liveLimit, setLiveLimit] = useState(0)
+  const art = useArtChoice(status, visuals, hints, speech, preferred.writer, exploreChoice)
+  const explore = art.prepared || (exploreChoice ?? (mode === 'voice' || !!art.options.startFill))
+  const { writer } = routesFor(
     status || {},
     mode,
     mode !== 'voice' && art.prepared && !preferred.writer ? { ...preferred, writer: 'excerpt' } : preferred,
   )
   const isText = mode === 'text',
     importing = mode === 'file'
+  const keyPlan = liveKeyPlan(status, speech, writer, art.options.startFill, !isText && animationOn)
   const cloudImport = importing && isCloud(speech)
+  useEffect(() => {
+    confirmUpload(null)
+    return accountScope.listen(changed => {
+      if (changed.includes(speech)) confirmUpload(null)
+    })
+  }, [speech])
   const speechList = options.speech.filter(
     ([id]) =>
       (!importing || id.startsWith('whisper') || id === 'aliyun') &&
@@ -150,8 +166,14 @@ export function Home({
   )
   const writerList = options.writer.filter(([id]) => usable(status || {}, id))
   const length = isText ? text.trim().length : 0
+  const changes = launchChanges(status, mode, { speech, writer }, preferred)
+  const speakerChoice = !error && !offline && !keyPlan.waiting
+    ? localSpeakerChoice(status, mode, speech, writer, changes,
+      status?.asrAI || (animationOn && status?.animationAI),
+      art.prepared || art.options.startFill || art.options.startArtLimit)
+    : null
   const ready =
-    status && !busy &&
+    status && !busy && !changes.length && !keyPlan.waiting &&
     (isText
       ? length > 0 && length <= textLimit
       : !!speech && (!importing || (!!file && (!cloudImport || approvedFile === file))))
@@ -168,18 +190,20 @@ export function Home({
   async function submit(e) {
     e.preventDefault()
     if (!ready || pending.current) return
+    if (!art.confirmAccount(mode === 'voice' && writer === 'deepseek' ? liveLimit : undefined)) return
     pending.current = true
     wait(true)
     fail('')
     try {
+      const scope = accountScope.capture([speech, ...requestAccounts('outline', { provider: writer }),
+        art.options.startFill?.grant?.provider, art.options.startFill?.photos && 'deepseek'].filter(Boolean))
       const titleValue = title.trim()
       const data = {
-        title:
-          titleValue ||
-          (importing ? file.name.replace(/\.[^.]+$/, '').slice(0, 11) : '现场记录') ||
-          '录音画布',
+        title: homeTitle(mode, titleValue),
         subtitle: '',
-        hints: hints.trim(),
+        ...(mode === 'voice' && writer === 'deepseek' && { startLiveLimit: liveLimit }),
+        hints: art.hints,
+        manualHints: hints.trim(),
         sceneMode,
         saving: true,
         ...(mode === 'voice'
@@ -206,6 +230,7 @@ export function Home({
         data.recordNow = true
         data.startWithCaptions = explore
       }
+      if (!scope.valid()) throw Error(accountChanged)
       enter(data)
     } catch (e) {
       fail(e.message || '暂时无法整理，原文已保留')
@@ -531,6 +556,14 @@ export function Home({
                   )}
                 </div>
                 {art.buttons}
+                <ServiceChange changes={changes} accept={() => select({ ...preferred,
+                  ...Object.fromEntries(changes.map(({task, after}) =>
+                    [task === 'speech' && importing ? 'fileSpeech' : task, after])),
+                })} />
+                <KeyPreparation
+                  compact status={status} ids={keyPlan.ids} update={setStatus} reveal={stageScope}
+                  onRepair={id => open('review-key', id)}
+                />
                 <div className="loom-submit">
                   <div className="loom-routes">
                     <button
@@ -557,6 +590,10 @@ export function Home({
                       <InfinityIcon size={17} />
                       无限画布
                     </button>
+                    <LaunchReview art={art} status={status} speech={speech} writer={writer}
+                      mode={mode} title={isText ? title.trim() : homeTitle(mode, title)} text={text} explore={explore}
+                      review={reviewEnabled} animation={animationOn} changes={changes}
+                      limit={liveLimit} onLimit={mode === 'voice' ? setLiveLimit : undefined} />
                     <button
                       type="button"
                       title="主题与专有名词"
@@ -586,7 +623,7 @@ export function Home({
                 </div>
               </fieldset>
             </form>
-            <div className="loom-scope" role="status">
+            <div ref={stageScope} className="loom-scope" role={speakerChoice ? undefined : 'status'}>
               {length > textLimit ? (
                 <strong>
                   原文已保留。每次最多 {textLimit} 字，超出 {length - textLimit} 字，请分段生成。
@@ -597,6 +634,8 @@ export function Home({
                 '本机服务暂时不可用，可先粘贴文字做本地摘录'
               ) : status?.waiting && mode === 'voice' ? (
                 '正在确认语音转写和实时导图模型…'
+              ) : status?.desktopProfile && status.desktopProfile !== 'ready' && !isText && !speech ? (
+                '还没有可用的语音服务。可以先粘贴文字生成画布。'
               ) : status && !isText && !speech ? (
                 <strong>
                   {importing
@@ -604,25 +643,39 @@ export function Home({
                     : '请在模型设置中配置语音转写，或粘贴文字生成'}
                 </strong>
               ) : (
-                [
-                  !isText && isCloud(speech) && '音频发送至 ' + serviceName(speech),
-                  !isText && animationOn && status?.animationAI && '公开发言送至云端编排动画',
-                  !isText && status?.asrAI && '疑似同音词送至云端消歧',
-                  writer === group2
-                    ? mode !== 'voice'
-                      ? 'GPT-6.2 Sol 整理文字'
-                      : explore
-                        ? '公开文字按需发送至 OpenAI、DeepSeek' + (relations ? ' 和 Gemini' : '')
-                        : 'GPT-6 Luna 整理文字'
-                    : isCloud(writer) && '文字发送至 ' + serviceName(writer),
-                ]
-                  .filter(Boolean)
-                  .join('，') +
-                (reviewEnabled
-                  ? '，含云端复核，另计费'
-                  : isCloud(speech) || isCloud(writer) || (!isText && (status?.asrAI || (animationOn && status?.animationAI)))
-                    ? '，可能计费'
-                    : '')
+                <>
+                  <span role={speakerChoice ? 'status' : undefined}>{[
+                    speakerChoice?.note || (!isText && speech === 'whisper-speakers' &&
+                      '分人不确定的原话暂不投屏。单人讲述可在「本次模型」选「本机听写」'),
+                    !isText && isCloud(speech) && '音频发送至 ' + serviceName(speech),
+                    !isText && animationOn && status?.animationAI && '公开发言送至云端编排动画',
+                    !isText && status?.asrAI && '疑似同音词送至云端消歧',
+                    writer === group2
+                      ? mode !== 'voice'
+                        ? 'GPT-6.2 Sol 整理文字'
+                        : explore
+                          ? '公开文字按需发送至 OpenAI、DeepSeek' + (relations ? ' 和 Gemini' : '')
+                          : 'GPT-6 Luna 整理文字'
+                      : isCloud(writer) && '文字发送至 ' + serviceName(writer),
+                  ]
+                    .filter(Boolean)
+                    .join('，') +
+                  (reviewEnabled
+                    ? '，含云端复核，另计费'
+                    : isCloud(speech) || isCloud(writer) || (!isText && (status?.asrAI || (animationOn && status?.animationAI)))
+                      ? '，可能计费'
+                      : '')}</span>
+                  {speakerChoice && (
+                    <button type="button" className="loom-speaker-choice" disabled={busy}
+                      title="仅更改本场听写方式，观点整理和默认设置保持不变"
+                      onClick={() => {
+                        if (!busy && !pending.current)
+                          select(current => ({ ...current, ...speakerChoice.patch }))
+                      }}>
+                      {speakerChoice.action}
+                    </button>
+                  )}
+                </>
               )}
             </div>
             <SceneShelf

@@ -14,7 +14,8 @@ import {
   Square,
   X,
 } from 'lucide-react'
-import { clockLabel, transcriptText } from './listen'
+import { clockLabel, speakerReviewLabel, transcriptSpeaker, transcriptText } from './listen'
+import { transcriptTopics } from './publicReport.js'
 import { downloadFile } from './sessions'
 import './listening.css'
 
@@ -87,12 +88,14 @@ const engines = {
 
 // Incoming syllables only change the draft, not the completed rows.
 const Utterance = memo(function Utterance({ row, number, speech }) {
-  const { speaker, at, to, text, captionCheck, heard } = row
+  const { at, to, text, captionCheck, heard } = row
+  const speaker = transcriptSpeaker(row)
+  const reason = speakerReviewLabel(row.speakerReview)
   return (
     <article>
       <div>
         <time>{at ? (to ? at + ' – ' + to : at) : '第 ' + number + ' 段'}</time>
-        {speaker && <span>{speaker}</span>}
+        {speaker && <span>{speaker}{reason && ' · ' + reason}</span>}
         {captionCheck && <span>疑似无关字幕 · 待复核</span>}
         {row.gapReview && <span>听写有分歧 · 待复核</span>}
       </div>
@@ -161,6 +164,7 @@ export function LiveText({
   heading,
   minutes,
   session,
+  hideNames = session.hideNames,
   partial,
   narrating,
   clearDrafts,
@@ -185,11 +189,12 @@ export function LiveText({
   const anchor = useRef()
   const summary = mode === 'outline'
   const long = mode === 'reviews'
-  const topics = useMemo(
-    () =>
-      session.outline.map(({ label, points }) => ({ label, points, text: [label, ...points].join(' · ') })),
-    [session.outline],
-  )
+  const topics = useMemo(() => {
+    if (!summary) return []
+    // Old archives can contain an outline computed before an attribution
+    // was challenged. Apply the same source check on view, copy and save.
+    return transcriptTopics(session, hideNames)
+  }, [summary, session, hideNames])
   const rows = summary ? topics : long ? session.reviews || [] : session.records
   const from = pinned ? Math.max(0, rows.length - 80) : first
   const drafts = mode === 'original' ? session.interruptedDrafts || [] : []
@@ -297,7 +302,7 @@ export function LiveText({
           )}
           {rows.slice(from).map((row, i) =>
             summary ? (
-              <section key={row.label} className="live-topic">
+              <section key={mode + (i + from)} className="live-topic">
                 <h3>{row.label}</h3>
                 {row.points.length > 0 && (
                   <ul>

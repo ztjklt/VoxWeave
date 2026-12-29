@@ -33,7 +33,13 @@ function usable(r) {
 // Never turn a person's name, a byline or a private correction into a new hub.
 export function projectionPolicy(live) {
   const names = new Set((live.records || []).map((r) => r.speaker).filter(Boolean))
-  for (const b of live.outline) if (typeof b.from === 'string' && b.from) names.add(b.from)
+  // Anonymous excerpts use 记录 as a byline. Treating it as a speaker
+  // would hide every sentence containing that verb. Real speakers remain
+  // protected by the record list above, even if they use the same name.
+  for (const b of live.outline) {
+    if (b.from === '记录' && /^片段 \d+$/u.test(b.label)) continue
+    if (typeof b.from === 'string' && b.from) names.add(b.from)
+  }
   const people = [...names]
     .filter((n) => typeof n === 'string')
     .map(normalize)

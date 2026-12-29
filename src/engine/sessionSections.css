@@ -1,0 +1,111 @@
+.app .session-select.dock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  min-height: 36px;
+  min-width: 0;
+  max-width: 105px;
+  border-radius: 12px;
+  color: var(--chrome-text, #34453e);
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.app .stage-controls .session-select { box-shadow: none; background: transparent }
+.app .session-select.dock[data-away="true"] { color: #7b4d20; background: #fff1d7 }
+.app .session-select.dock:hover { color: #195744; background: #e1f2e5 }
+.session-directory {
+  display: flex;
+  flex-direction: column;
+  width: min(740px, calc(100vw - 26px));
+  max-height: min(82dvh, 820px);
+  background: #fbfbf8;
+  color: #22382e;
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: 0 20px 68px #0b2c242e;
+  line-height: 1.5;
+  text-align: left;
+  font-size: 14px;
+}
+.session-directory header, .session-directory footer, .session-directory button, .session-find {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.session-directory header { padding: 17px 20px 8px; gap: 12px }
+.session-directory h2 { margin: 0; font-size: 19px; font-weight: 650 }
+.session-directory > p, .session-directory header span, .session-directory small, .session-grid p {
+  color: #51655a; font-size: 12.5px;
+}
+.session-directory > p { margin: 11px 23px 6px }
+.session-directory button {
+  min-height: 36px;
+  min-width: 36px;
+  justify-content: center;
+  color: #294c3d;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: #eff1ea;
+}
+.session-directory button:enabled:hover { background: #dcebe3 }
+.session-directory button:focus-visible, .session-find:focus-within { outline: 2px solid #2c7961; outline-offset: 1px }
+.session-directory header button { margin-left: auto; background: transparent }
+.session-find {
+  background: white;
+  border-radius: 10px;
+  border: 1px solid #d3ded4;
+  padding: 0 11px;
+  margin: 4px 22px;
+}
+.session-find input {
+  border: none;
+  outline: none;
+  border-radius: 0;
+  min-width: 0;
+  flex: 1;
+  height: 36px;
+  color: #244c38;
+  font-size: 14px;
+  background: transparent;
+}
+.session-grid {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 9px 21px 19px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  gap: 10px;
+}
+.session-grid button {
+  min-height: 146px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-direction: column;
+  border: 1px solid #dce4d9;
+  background: white;
+  text-align: left;
+  gap: 5px;
+  padding: 12px;
+}
+.session-grid button[aria-current] { border-color: #29745b; background: #e5f2eb }
+.session-grid span { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; font-size: 13px }
+.session-grid b { font-size: 11px; font-weight: 600; color: #15543f; background: #d4e9df; padding: 2px 5px; border-radius: 5px }
+.session-grid strong { font-weight: 600; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.session-grid small { overflow-wrap: anywhere }
+.session-strip { margin-top: auto; width: 100%; height: 24px; fill: #739282 }
+.session-grid [aria-current] .session-strip { fill: #276746 }
+.session-directory footer { padding: 12px 20px 17px; border-top: 1px solid #e3e8e0; flex-wrap: wrap }
+.session-directory button.session-now { margin-left: auto; color: white; background: #28634e }
+.session-directory button.session-now:enabled:hover { background: #1e503e }
+@media (max-width: 660px) {
+  .app .session-select.dock { max-width: 86px; padding: 0 6px; font-size: 12px }
+  .app .session-select svg { display: none }
+  .session-directory footer { padding: 10px; gap: 4px }
+  .session-directory footer button { padding-inline: 7px }
+}

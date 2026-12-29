@@ -9,13 +9,14 @@ export const priorityWeights = Object.freeze({
   recent: 10,
 })
 const privateText =
-  /密码|密钥|身份证|别(?:上传|记录|展示|公开)|不要上传|保密|不公开|不外传|机密|别上屏|别投屏|私下说|请勿|不要(?:上屏|投屏|记录|展示|公开)|仅供内部/u
+  /密码|密钥|身份证|别(?:上传|记录|展示|公开)|不要上传|保密|不公开|不外传|机密|别上屏|别投屏|私下说|请勿|(?:不要再?|禁止|不得|不许|不再|拒绝|停止|暂停)(?:对外|继续)?(?:上屏|投屏|记录|展示|公开|上传|外传|分享)|仅供内部/u
 const revision =
   /我收回|撤回|撤销|取消|改口|更正|纠正|说错|口误|刚才.{0,10}不对|先别|先不(?:归|分|合)|不再(?:归|合)|还没定/u
 const speculative =
   /[?？]|[吗呢吧][。！!]*$|能否|是否|假如|假设|如果|也许|可能|建议|可以把|希望|要不要|不(?:是|把|能|要|可|包括|属于|应该|同意)|尚未|暂定|拟将|反对|还没|待定|先别|并非|并不|未必/u
 export const isPrivate = (text) => privateText.test(text)
-const usable = (r) => !!r?.text && !r.partial && r.final !== false && !r.speakerReview && !isPrivate(r.text)
+const usable = (r) => !!r?.text && !r.private && !r.withdrawn && !r.draft && !r.partial && r.final !== false &&
+  !r.speakerReview && !r.provisional && !r.repair && !r.gapReview && !r.captionCheck && !isPrivate(r.text)
 const certain = (r) => usable(r) && !speculative.test(r.text) && !revision.test(r.text)
 const trim = (t) =>
   t

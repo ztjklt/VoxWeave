@@ -1,6 +1,7 @@
 import { collect, parseNotes } from './live.js'
 import { interviewRows } from './interview.js'
-import { isPrivate, forecast } from './meetingGraph.js'
+import { forecast } from './meetingGraph.js'
+import { publicSession } from './legacyPublication.js'
 import { agendaTopics, literalTurn } from './topicFlow.js'
 import { api, isCloud, routeDefaults, usable } from './ai.js'
 
@@ -51,9 +52,8 @@ export function sourceRows(outline, records) {
 export function pastedExcerpts(records) {
   // Keep source indices on the private transcript. Excluded turns must not
   // come back as a fallback excerpt or an accidental agenda heading.
-  const visible = records.flatMap((r, i) =>
-    !isPrivate(r.text) && !r.partial && r.final !== false ? [i] : [],
-  )
+  const { available } = publicSession({ records })
+  const visible = records.flatMap((_, i) => available(i) ? [i] : [])
   if (visible.length !== records.length) {
     if (!visible.length) return { outline: [], sources: {} }
     const { outline, sources } = pastedExcerpts(visible.map((i) => records[i]))
@@ -105,7 +105,12 @@ export function pastedExcerpts(records) {
   return { outline, sources: sourceRows(outline, records) }
 }
 export const textLimit = 12000
-export async function textCanvas({ text, title, writer, sceneMode }, call = api) {
+// Upload metadata belongs to the local picker, never the public title.
+export function homeTitle(mode, title = '') {
+  return title.trim() || (mode === 'file' ? '录音画布' : '现场记录')
+}
+
+export function pastedSource(text, title) {
   const input = text.trim()
   if (!input || input.length > textLimit) throw Error(`请输入 1 至 ${textLimit} 字的原文`)
   const lines = input
@@ -117,18 +122,25 @@ export async function textCanvas({ text, title, writer, sceneMode }, call = api)
     speaker,
     at,
   }))
-  let outline, sources, summaryReview
-  const publicLines = lines.filter((_, i) => !isPrivate(records[i].text))
-  const material = publicLines.length === lines.length ? input : publicLines.join('\n')
+  const { available, title: publicTitle } = publicSession({ title, records })
+  const publicLines = records.flatMap((row, i) => available(i) ? [row.text] : [])
+  const material = publicLines.every((line, i) => line === lines[i]) && publicLines.length === lines.length
+    ? input : publicLines.join('\n')
   if (!material) throw Error('这段内容标记为不公开，请补充可展示的发言')
-  if (records.filter((r) => !isPrivate(r.text)).every(forecast)) {
+  const preview = records.filter((_, i) => available(i)).every(forecast)
+  return { records, material, publicTitle: title ? publicTitle : '', preview }
+}
+export async function textCanvas({ text, title, writer, sceneMode }, call = api) {
+  const { records, material, publicTitle, preview } = pastedSource(text, title)
+  let outline, sources, summaryReview
+  if (preview) {
     outline = []
     sources = {}
   } else if (isCloud(writer)) {
     const result = await call('transcript', {
       provider: writer,
       text: material,
-      title,
+      title: publicTitle,
       ...(sceneMode ? { sceneMode } : {}),
     })
     summaryReview = result.summaryReview
@@ -136,7 +148,7 @@ export async function textCanvas({ text, title, writer, sceneMode }, call = api)
     title = title || result.title
   } else if (writer === 'qwen') {
     outline = (
-      await call('outline', { provider: writer, text: material, title: title || '文字画布', previous: [] })
+      await call('outline', { provider: writer, text: material, title: publicTitle || '文字画布', previous: [] })
     ).outline
   } else {
     ;({ outline, sources } = pastedExcerpts(records))

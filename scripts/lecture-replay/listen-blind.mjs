@@ -91,6 +91,13 @@ export async function recordBlind({ page, click, open, out, file, writer = 'exce
     for (const box of await extra.all()) await box.uncheck()
     assert.equal(await page.locator('.model-reviews input:checked').count(), 0)
     await page.keyboard.press('Escape')
+    // Exercise the same limit as the existing isolated upstream guard. The
+    // 26th attempt must be avoided by the application, before that guard.
+    await click('本场检查')
+    const budget = page.getByLabel('本场实时观点上限', { exact: true })
+    await budget.selectOption('25')
+    assert.equal(await budget.inputValue(), '25')
+    await click('关闭本场检查')
   }
   await click('更多设置')
   assert.equal(await page.getByLabel('画布主题', { exact: true }).inputValue(), '')

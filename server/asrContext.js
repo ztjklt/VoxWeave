@@ -2,8 +2,9 @@
 // The context is a hint, never evidence: ASR output still goes through the
 // transcript audit and outline verification before anything reaches the canvas.
 import { privateTurn } from './topicEvents.js'
+import { reportText } from '../src/reportPolicy.js'
 import { explicitRemoval } from '../src/withdrawal.js'
-import { glossary } from '../src/terms.js'
+import { glossary, termBudget, privateTerm } from '../src/terms.js'
 import { presetTerms, termPresets } from '../src/termPresets.js'
 
 const MAX_FRAME = 2048
@@ -37,15 +38,22 @@ export function publicRow(row) {
   return !!(
     row &&
     typeof row.text === 'string' &&
+    reportText(row.text) &&
     !privateTurn(row.text) &&
+    !privateTerm(row.text) &&
     !explicitRemoval.test(row.text.trim()) &&
     !row.private &&
     !row.withdrawn &&
     !row.partial &&
+    !row.provisional &&
+    !row.gapReview &&
+    !row.captionCheck &&
     !row.draft &&
     !row.review &&
     !row.repair &&
     !row.unverified &&
+    !row.checking &&
+    row.visibility !== 'private' &&
     !row.hidden &&
     row.speakerReview == null &&
     row.final !== false
@@ -54,6 +62,24 @@ export function publicRow(row) {
 
 const publicBranch = (branch) => branch && publicRow({ ...branch, text: branch.label })
 const publicPoint = (point) => publicRow(typeof point === 'string' ? { text: point } : point)
+
+// The decoding prompt may contain terms licensed solely for recognition.
+// Keep only previously public, whole lines for a separate semantic check.
+// A weak lookup adds nothing to the ASR request or its serialized snapshot.
+const publicSummaries = new WeakMap()
+export function reviewContext(snapshot) {
+  const rows = publicSummaries.get(snapshot) || snapshot?.recent
+  const recent = []
+  let remaining = 300
+  for (const row of (Array.isArray(rows) ? rows : []).slice(-MAX_RECENT)) {
+    if (!publicRow(row)) continue
+    const text = clean(row.text)
+    if (!text || text.length > remaining || !publicRow({ text })) continue
+    recent.push({ text })
+    remaining -= text.length + 1
+  }
+  return { recent }
+}
 
 // Extract likely proper names from public text without a full Chinese segmenter.
 // Ordinary clauses are deliberately not added: a long prompt invites hallucination.
@@ -129,7 +155,8 @@ export function buildAsrContext(
   { hints = '', custom = '', recent = [], outline = [], preset = '' } = {},
   { local = false } = {},
 ) {
-  const explicit = glossary([hints, custom].filter(Boolean).join(',').slice(0, MAX_HINTS))
+  const raw = [hints, custom].filter(Boolean).join(',')
+  const explicit = glossary(raw.slice(0, MAX_HINTS))
   const domain = presetTerms(preset)
   const rows = (Array.isArray(recent) ? recent : []).filter(publicRow).slice(-MAX_RECENT)
   const recentText = rows.map((r) => clean(r.text).slice(0, 120))
@@ -147,9 +174,9 @@ export function buildAsrContext(
   let used = 0
   // Explicit user terms and names extracted from live context outrank generic
   // domain lists: a preset must never crowd out the speaker's actual names.
-  for (const candidate of [...explicit.names, ...auto, ...labels, ...domain]) {
+  for (const candidate of [...termBudget(raw).terms, ...auto, ...labels, ...domain]) {
     const term = clean(candidate)
-    if (!term || term.length > 24 || terms.includes(term)) continue
+    if (!term || term.length > 24 || terms.includes(term) || privateTerm(term)) continue
     if (terms.length >= MAX_TERMS || used + term.length > MAX_TERM_CHARS) continue
     terms.push(term)
     used += term.length
@@ -176,7 +203,7 @@ export function buildAsrContext(
     if (term.length > 15) continue
     hotwords[term] = explicit.names.has(term) ? 5 : 4
   }
-  return {
+  const snapshot = {
     terms,
     prompt,
     ...(local ? { recent: recentText.map((text) => ({ text })) } : {}),
@@ -186,4 +213,16 @@ export function buildAsrContext(
     aliases: explicit.aliases,
     correct: explicit.correct,
   }
+  // Never enlarge the earlier excerpt budget or promote a clipped sentence.
+  const included = []
+  let offset = 0
+  for (const row of rows) {
+    const text = clean(row.text)
+    if (!text) continue
+    if (local ? text.length <= 120 : text.length <= 35 && recentSummary.startsWith(text, offset))
+      included.push({ text })
+    offset += Math.min(text.length, 35) + 1
+  }
+  publicSummaries.set(snapshot, included)
+  return snapshot
 }

@@ -1,4 +1,6 @@
-import { screenSources } from './engine/project.js'
+import { modelSource } from './legacyPublication.js'
+import { reportPending } from './reportPolicy.js'
+import { publicHints } from './terms.js'
 import { isPrivate } from './meetingGraph.js'
 import { explicitRemoval } from './withdrawal.js'
 
@@ -6,15 +8,16 @@ import { explicitRemoval } from './withdrawal.js'
 // files, raw hypotheses, bylines and unverified attributions never belong
 // in the decoding hints. The public topics alone may supplement them.
 export function contextPayload(session, hints = '', theme = '') {
-  const payload = { hints: String(hints || '').slice(0, 600), recent: [], outline: [], theme }
+  const payload = { hints: publicHints(hints).slice(0, 600), recent: [], outline: [], theme }
   if (!session || session.needsReview || session.summaryReview) return payload
-  const { blocked, fallback, policy } = screenSources(session, session.records)
-  payload.recent = session.records
-    .filter((row, i) => !blocked.has(i) && !row.provisional && !row.repair)
+  const { records, outline, available } = modelSource(session)
+  const revised = new Set((Array.isArray(session.spokenEdits) ? session.spokenEdits : [])
+    .flatMap((e) => e?.kind === 'direction' ? [e.priorRef, e.otherRef, e.at] : [e?.priorRef]))
+  payload.recent = records
+    .filter((_, i) => available(i) && !revised.has(i))
     .slice(-3)
     .map(({ text }) => ({ text: text.slice(0, 120) }))
-  payload.outline = fallback.outline
-    .filter((b) => !b.private && !b.withdrawn && !b.draft && policy.safe(b.label) && b.points.every(policy.safe))
+  payload.outline = outline
     .slice(0, 12)
     .map((b) => ({ label: b.label.slice(0, 14), points: b.points.slice(0, 2).map((p) => p.slice(0, 40)) }))
 
@@ -31,6 +34,6 @@ export function allowedBeat(item, session, index) {
   if (item.animation?.phase === 'waiting') return true
   if (!item.text || isPrivate(item.text) || explicitRemoval.test(item.text.trim())) return false
   const row = session.records[index]
-  if (!row || row.provisional || row.repair || row.text.trim() !== item.text.trim()) return false
-  return !screenSources(session, session.records).blocked.has(index)
+  if (reportPending(row) || row.text.trim() !== item.text.trim()) return false
+  return modelSource(session).available(index)
 }

@@ -248,7 +248,20 @@ test('模型画面逐条绑定定稿，重排、同词、校对和恢复不会�
   assert.equal(reordered.get(read)?.picture, 'book')
   assert.equal(reordered.get(trust)?.layout, 'map')
   assert.equal(reordered.get(arrange)?.layout, 'map')
-  assert.notEqual(reordered.get(read).id, first.get(read).id)
+  assert.equal(reordered.get(read).id, first.get(read).id)
+  assert.equal(reordered.get(trust).id, first.get(trust).id)
+  // A different projection allocates fresh public IDs in its own order.
+  // Exercise that original cross-ID case independently of the in-session
+  // reorder. Neither the source-bound art nor the opt-out may swap owner.
+  const session = previous
+  previous = undefined
+  const independent = show()
+  assert.notEqual(independent.get(read).id, first.get(read).id)
+  assert.equal(independent.get(read)?.picture, 'book')
+  assert.equal(independent.get(read)?.artSide, 'left')
+  assert.equal(independent.get(trust)?.layout, 'map')
+  assert.equal(independent.get(arrange)?.layout, 'map')
+  previous = session
   live.records[0] = { ...live.records[0], text: live.records[0].text + '。' }
   shadow.sync(live.records)
   const revised = show()

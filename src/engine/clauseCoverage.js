@@ -18,9 +18,15 @@ const approx = /大概|大约|约(?=\s*\d)|左右|将近|近(?=\d)|基本/u
 export const assertedCause = (s) => causal.test(s)
 export const weakQuantity = (s) => approx.test(s)
 
+// ASR sometimes closes a turn just before a name. The absence of the
+// object is not permission to fill it from a hint or the previous slide.
+export const unfinishedName = text => typeof text === 'string' &&
+  /(?:名为|名叫|称作|称之为|称为|叫作|叫做|命名为|取名为?|起名为|简称(?:是|为)|(?:名称|名字|学名|全称|关键词|代号|型号)(?:是|叫|为)|(?:项目|软件|产品|设备|系统|模型|工具|计划|作品|活动|方法|它|这个)(?:就)?叫)[，,、：:。！!；;.…\s]*$/u.test(text)
+
 // These require an object, complement or following clause. Even a
 // verbatim match can be a dangling ASR cut, not a publishable proposition.
 export const openFragment = (text) =>
+  unfinishedName(text) ||
   /(?:由于|因此|随后又|然后就|为了|之所以|有一个|是一个|还有一[项点个种]|提出一[项个种]|(?:先|再|就|会|要)?(?:把|让|将|给|要用|关于|针对|对于|选用|选取|经过|通过了对)(?:这|那)(?:个|些|一[项件个种部分])?|(?:先|再|要|就|准备|可以)(?:把|让|将)|就是说|也就是|这时候|这个时候|比如说|的话|因为|所以|以及|的原因是|主要是|或者|比如|分为|作为|发展为|包括|如果|只要|但是|所谓的|，|、)[。！!…\s]*$/u.test(
     text,
   )

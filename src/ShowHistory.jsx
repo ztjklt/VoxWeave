@@ -51,6 +51,7 @@ export function ShowHistory({
   blackout,
   toggleBlackout,
   history = [],
+  withheld = 0,
   records,
   outline,
   title,
@@ -173,9 +174,9 @@ export function ShowHistory({
     }
     if (castFrame.current !== index) {
       castFrame.current = index
-      project(scenes[index])
+      project(scenes[index], Date.now(), history[index].ids)
     }
-  }, [casting, blackout, project, requiresCheck, active, busy, index, scenes])
+  }, [casting, blackout, project, requiresCheck, active, busy, index, scenes, history])
   useEffect(() => {
     if (!project || blackout || requiresCheck) confirmCast(false)
   }, [project, blackout, requiresCheck])
@@ -280,7 +281,7 @@ export function ShowHistory({
       abort.current?.abort()
     }
   }, [requiresCheck])
-  useEffect(() => () => abort.current?.abort(), [])
+  useLayoutEffect(() => () => abort.current?.abort(), [])
   useEffect(() => {
     const box = list.current
     if (!box) return
@@ -320,6 +321,7 @@ export function ShowHistory({
     }
   }
   function download() {
+    if (!chosen.length || busy || requiresCheck) return
     const output = frames.map(({ id, duration }) => ({
       ...(!hideNames && { at: new Date(history[id].at).toISOString() }),
       seconds: duration / 1000,
@@ -408,6 +410,7 @@ export function ShowHistory({
         <span className="reel-state" data-live={casting}>
           {blackout ? '投影已黑屏' : casting ? '投影播放中 · B 黑屏' : '本机预览'}
           {saveState && ' · ' + saveState}
+          {withheld > 0 && ' · 已隐藏 ' + withheld + ' 个已变更或未公开的画面，本次剪辑不写回'}
         </span>
         {shot && (
           <button

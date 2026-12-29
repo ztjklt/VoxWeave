@@ -9,8 +9,8 @@ import {
   weakQuantity,
   openFragment,
 } from '../src/engine/clauseCoverage.js'
-import { fieldTextLimits } from '../src/live.js'
-import { pictureNames } from '../src/motion/pictureNames.js'
+import { fieldTextLimits } from '../src/outlineText.js'
+import { clockSubject, pictureNames } from '../src/motion/pictureNames.js'
 import { speakerFeeling } from '../src/motion/feelings.js'
 import { disputed, isQuestion, unreliable } from '../src/statementChecks.js'
 import { privateTurn } from './topicEvents.js'
@@ -146,13 +146,29 @@ function sameScope(source, start, quote, text) {
   return !/口误|我收回|更正一下|说错了|撤回/u.test(scope)
 }
 
+const decisionVerb = /决定|通过|批准|同意|承诺|达成|取消|定案/u
 function supportedHeading(label, source) {
   // Nouns may be condensed, but a decision in the heading needs the
   // decision verb in an affirmative context of this same turn.
-  const verb = label.match(/决定|通过|批准|同意|承诺|达成|取消|定案/u)?.[0]
+  const verb = label.match(decisionVerb)?.[0]
   if (!verb) return true
   const start = source.indexOf(verb)
   return start >= 0 && sameScope(source, start, verb, label)
+}
+
+// A proposed affirmative heading is not evidence against the speaker's
+// verbatim denial. Only rescue one complete, unambiguous, negative final.
+// The ordinary source, privacy, stance and byline checks still apply.
+function literalDenial(title, source, quote, text) {
+  if (text !== source?.replace(/。$/u, '') || (quote !== source && quote !== text)) return false
+  const verb = title.match(decisionVerb)?.[0]
+  if (!verb || !text.endsWith(verb)) return false
+  const lead = text.slice(0, -verb.length)
+  const owner = /^([\p{Script=Han}]{2,22}?)(?:没有|并未|尚未|暂未|还没|不曾|从未)$/u.exec(lead)?.[1]
+  return !!owner && !/[零〇一二两三四五六七八九十百千万亿]/u.test(owner) &&
+    !negative.test(owner) && !decisionVerb.test(owner) &&
+    !openingUnsafe.test(owner) && !unreliable.test(owner) && !disputed.test(owner) &&
+    !reports.test(owner) && !conditions.some(re => re.test(owner))
 }
 
 // A matching organisation/title cannot corroborate a changed speaker name.
@@ -558,6 +574,7 @@ function visualCue(visual, text, source, from, quote) {
   const tail = source.slice(from + quote.length)
   const scope =
     prefix + quote + (ends.test(quote.at(-1)) ? '' : tail.slice(0, tail.search(ends) + 1 || undefined))
+  if (picture === 'clock' && !clockSubject(source, word, from + quote.indexOf(word))) return
   if (
     [text, scope].some(
       (s) =>
@@ -589,7 +606,27 @@ function visualCue(visual, text, source, from, quote) {
   return cue
 }
 
-export function fieldDraft(item, context, supportedNumbers, repair = null, motionDirection = false) {
+// A presenter-approved spoken name belongs in the sentence that introduces
+// it. Never accept the supplied name on its own as a fact, or recover names
+// from ambiguous references, a retraction, or a mention in the document.
+function namedIntroduction(source, names) {
+  if (!names.length || unsafe(source) || disputed.test(source) || unreliable.test(source) ||
+      /[?？“”「」"]|如果|假如|可能|未必|没有|不是|不叫|并非|改名|撤回|纠正|更正|说错|别叫|不要|据说|原来叫/u.test(source)) return
+  const hits = names.filter(name => source.includes(name))
+  const matches = []
+  for (const name of new Set(hits)) {
+    const at = source.indexOf(name)
+    if (source.indexOf(name,at+1)>=0 || !/^[。.!！\s]*$/u.test(source.slice(at+name.length))) continue
+    const match = /(产品|工具|应用|平台|软件|系统|项目|服务|设备|方案)[，,\s]*(?:名叫|叫做|叫|名为|比如|例如)\s*$/u.exec(source.slice(0,at))
+    if (!match) continue
+    const start=match.index, end=at+name.length
+    const text=source.slice(start,end)
+    if (text.length <= fieldTextLimits.point) matches.push({name, text, start, end, label:match[1]})
+  }
+  if (matches.length===1) return matches[0]
+}
+
+export function fieldDraft(item, context, supportedNumbers, repair = null, motionDirection = false, spokenNames = []) {
   if (
     context.turns.some(
       (row) =>
@@ -680,6 +717,43 @@ export function fieldDraft(item, context, supportedNumbers, repair = null, motio
         })
       }
     }
+    if (!repair && !forbiddenLabel && Array.isArray(item?.points) && spokenNames.length) {
+      for (const [ref, source] of rows) {
+        const intro = namedIntroduction(source, spokenNames)
+        if (!intro || !supportedNumbers(intro.text, source)) continue
+        const same = selected.filter((p) => p.ref === ref)
+        // A generic fallback heading can collide with an unrelated older
+        // branch. Keep the speaker's literal subject so citation filtering
+        // does not have to guess which earlier topic the author meant.
+        const heading = validTitle(intro.name) ? intro.name : intro.label
+        const named = same.filter((p) => p.text.includes(intro.name))
+        for (const p of named) {
+          if (p.label === '发言要点' || !anchored(p.label, source)) p.label = heading
+        }
+        if (named.some((p) => p.text.trim() !== intro.name)) continue
+        const noun = same.find(
+          (p) => p.text.endsWith(intro.label) && p.end >= intro.start && p.start < intro.end,
+        )
+        const bare = same.find((p) => p.text.trim() === intro.name)
+        if (noun && noun.text.length + intro.name.length + 1 <= fieldTextLimits.point) {
+          if (noun.label === '发言要点' || !anchored(noun.label, source)) noun.label = heading
+          noun.text += ' ' + intro.name
+          noun.end = Math.max(noun.end, intro.end)
+          if (bare) selected.splice(selected.indexOf(bare), 1)
+        } else if (bare) {
+          Object.assign(bare, { text: intro.text, start: intro.start, end: intro.end })
+        } else {
+          add({
+            ref,
+            start: intro.start,
+            end: intro.end,
+            text: intro.text,
+            label: heading,
+            recovered: true,
+          })
+        }
+      }
+    }
     selected.sort((a, b) => a.ref - b.ref || a.start - b.start)
     const byLabel = new Map()
     for (const entry of selected) {
@@ -742,6 +816,10 @@ export function fieldDraft(item, context, supportedNumbers, repair = null, motio
         (validTitle(title) && !supportedNumbers(title, source)))
     )
       title = literalTitle(text, quote)
+    if (!repair && context.turns.length === 1 && item.points.length === 1 &&
+        !item.events?.length && !item.proposals?.length && validTitle(title) &&
+        literalDenial(title, source, quote, text) && !supportedHeading(title, source) &&
+        supportedNumbers(title, source)) title = '发言要点'
     if (!validTitle(title)) hold('标题格式')
     else if (unsafe(text) || Array.from(text).length > fieldTextLimits.point || openFragment(text))
       hold('要点格式')

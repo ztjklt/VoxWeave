@@ -1,10 +1,10 @@
-import { refFor } from './evidence.js'
+import { quotedScope, refFor } from './evidence.js'
 
 // An outline may paraphrase a claim. Match the two sides independently to a
 // stated connective in the original speech. Lexical overlap alone is never an
 // edge. The original row (including attribution) remains the revocable proof.
 const compact = (s) => s.replace(/[\p{P}\s]/gu, '')
-const excluded = /撤回|收回|口误|作废|说错|纠正|更正|【|[“”「」『』"‘’]|据说|听说|传闻|并非|不属实/u
+const excluded = /撤回|收回|口误|作废|说错|纠正|更正|【|[“”「」『』"‘’]|据说|听说|据传|传闻|并非|不属实|尚未证实|无法确认|难道|反例|反面的?例子|错误(?:示例|例子|示范)/u
 const attribution = /有人说|有人认为|有些人认为|他们认为|他认为|她认为|他说|她说|转述/u
 const denial =
   /(?:我|我们)(?:(?:却|并|都|也|坚决|完全|并非)*)(?:不相信|不同意|不赞同|不认同|反对|不这么认为)/u
@@ -100,8 +100,26 @@ function meaning(word, a, b, left, right) {
   return ['parallel']
 }
 
-function pairClaims(row, points, register) {
-  if (points.length < 2 || points.length > 10) return
+// A report may be the target of an explicit objection. Never feed it to
+// ordinary pairing or ordinal detection. Keep both speakers and predicates:
+// two overlapping nouns do not establish who objected to which assertion.
+function faithfulReply(left, right, report, reply, word) {
+  if (!/^(?:但是|可是|然而)$/u.test(word) || hypothetical.test(left + right)) return false
+  const response = right.slice(word.length).replace(/^[，,\s]+/u, '')
+  const who = /^(?:有人|有些人|他们|她们|他|她)(?:认为|说)/u.exec(left.trim())
+  if (!who || attribution.test(left.trim().slice(who[0].length)) || attribution.test(response)) return false
+  if (/假定|倘若|要是|能否|是否|尚未|尚待|待核|未经证实/u.test(left + right)) return false
+  if (!/^(?:我们|我)(?:却|并|都|也|坚决|完全)*(?:不相信|不同意|不赞同|不认同|反对|不这么认为)[，,：:]/u.test(response)) return false
+  const trim = s => s.trim().replace(/[。！!]+$/u, '').replace(/，/gu, ',').replace(/：/gu, ':')
+  const matches = (source, label) => {
+    const a = trim(source), b = trim(label)
+    return a === b || a.replace('已经', '') === b || a.replace('仍在', '仍') === b
+  }
+  return matches(left, report) && matches(response, reply)
+}
+
+function pairClaims(row, points, register, reports) {
+  if (!points.length || points.length + reports.length < 2 || points.length > 10) return
   const text = row.text
   for (const cut of text.matchAll(bridge)) {
     const word = compact(cut[0])
@@ -116,12 +134,18 @@ function pairClaims(row, points, register) {
       .at(-1)
     const right = text.slice(i).split(/[。；！!;\n]/u)[0]
     if (!left || !right || /[?？]/u.test(left + right)) continue
-    const a = best(points, left, right),
+    const sources = attribution.test(left) && points.length + reports.length <= 10 ? points.concat(reports) : points
+    const a = best(sources, left, right),
       b = best(points, right, left)
     if (!a || !b || a.id === b.id) continue
     const proposed = meaning(word, a.label, b.label, left, right)
     if (!proposed) continue
     const [kind, reverse] = proposed
+    if (kind === 'rebut') {
+      if (a.role === 'example' || b.role === 'example') continue
+      if (!faithfulReply(left, right, a.label, b.label, word)) continue
+    }
+    if (a.role === 'reported' && kind !== 'rebut') continue
     register(kind, reverse ? b.id : a.id, reverse ? a.id : b.id)
   }
 }
@@ -138,7 +162,7 @@ export function claimReader(nodes) {
       p.generated ||
       p.status !== 'confirmed' ||
       p.refs.length !== 1 ||
-      p.role === 'question' ||
+      ['question', 'tentative', 'counterexample'].includes(p.role) ||
       !nodes.has(p.owner) ||
       nodes.get(p.owner).status !== 'confirmed' ||
       excluded.test(p.label)
@@ -161,7 +185,9 @@ export function claimReader(nodes) {
     )
       prev = waiting = undefined
     last = row
-    const points = bySource.get(row.sourceId) || []
+    const accepted = (bySource.get(row.sourceId) || []).filter(p => !quotedScope(row.text, p.label))
+    const points = accepted.filter(p => p.role !== 'reported')
+    const reports = accepted.filter(p => p.role === 'reported')
     const result = []
     const register = (kind, from, to, requires = []) => {
       if (
@@ -173,7 +199,7 @@ export function claimReader(nodes) {
         return
       result.push({ kind, from, to, ref: refFor(row), requires })
     }
-    pairClaims(row, points, register)
+    pairClaims(row, points, register, reports)
     const match = ordinal.exec(row.text)
     const pending = waiting
     waiting = undefined

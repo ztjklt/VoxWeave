@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, ScanEye, X } from 'lucide-react'
 import { api, serverAvailable } from './ai.js'
+import { modelSource } from './legacyPublication.js'
 import { analysisInput, attachEvents, bindEvents, eventKey } from './meetingGraph.js'
 import { nextScene, sameScene, validScene } from './guidePacing.js'
 import { chooseVisual, criteria } from './visualDecision.js'
@@ -74,14 +75,16 @@ export function useVisualGuide({ live, current, update, width, visuals, paused, 
   async function analyze() {
     const s = current.current
     if (!s || analyzing) return
-    const input = analysisInput(s)
+    const source = modelSource(s)
+    const input = analysisInput(source)
+    if (!input.turns.length) return report('暂无允许发送的已确认原话')
     setAnalyzing(true)
     report('')
     try {
       const { events } = await api('analyze-topics', {
         ...input,
         provider: 'deepseek',
-        title: s.title.slice(0, 40),
+        title: source.title.slice(0, 40),
       })
       const now = current.current
       if (now?.id !== s.id) return

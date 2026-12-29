@@ -1,4 +1,5 @@
-import { artLimits } from '../artPlan.js'
+import { remainingImages, validImageLimit } from '../imageLimits.js'
+import { grantedProvider } from '../artProvider.js'
 
 export const ART_SETTLE_MS = 1800
 
@@ -17,7 +18,7 @@ function sameTarget(a, b) {
 
 // An edit may already be in the mutable session but not yet in React's
 // rendered plan. Fail closed in that gap, both before and after the request.
-function valid(state, id, theme) {
+function valid(state, id, theme, provider) {
   const { session, stage, source, paused, owner } = state
   return (
     owner === 'presenter' &&
@@ -28,7 +29,10 @@ function valid(state, id, theme) {
     session?.id === id &&
     stage?.id === id &&
     !stage.showcase &&
-    artLimits.includes(session.artLimit) &&
+    provider &&
+    grantedProvider(session) === provider &&
+    stage.artGrant === session.artGrant &&
+    validImageLimit(session.artLimit) &&
     session.autoArt !== false &&
     session.allowUpload !== false &&
     session.allowArt !== false &&
@@ -46,6 +50,8 @@ function valid(state, id, theme) {
       'photos',
       'cover',
       'autoArt',
+      'artGrant',
+      'artLimit',
       'library',
       'needsReview',
       'summaryReview',
@@ -59,8 +65,8 @@ function valid(state, id, theme) {
 
 // The provider receives exactly this allowlist. In particular, a scene's
 // local proof, speaker, object id and prompt cannot leave this process.
-const payloadFor = (scene, theme) => ({
-  provider: 'openai',
+const payloadFor = (scene, theme, provider) => ({
+  provider,
   automatic: true,
   theme,
   placement: scene.placement,
@@ -69,12 +75,14 @@ const payloadFor = (scene, theme) => ({
 
 export async function requestArtwork({ id, scene, theme, read, gate, draw, timeoutMs = 120000, onStart }) {
   const state = read()
-  if (gate.current || !valid(state, id, theme) || !sameTarget(state.stage.artPlan?.next, scene))
+  const provider = grantedProvider(state.session)
+  if (gate.current || !valid(state, id, theme, provider) || !sameTarget(state.stage.artPlan?.next, scene))
     return 'blocked'
   const { session, update } = state
+  const { artGrant } = session
   const jobs = session.artJobs || []
-  if (jobs.length >= session.artLimit || jobs.some((j) => j.key === scene.key)) return 'blocked'
-  const job = { key: scene.key, theme }
+  if (!remainingImages(session.artLimit, jobs.length) || jobs.some((j) => j.key === scene.key)) return 'blocked'
+  const job = { key: scene.key, theme, provider }
   const ticket = { job, revoked: false }
   gate.current = ticket
   // A failed or timed-out attempt may still be billable. Persist the
@@ -91,14 +99,15 @@ export async function requestArtwork({ id, scene, theme, read, gate, draw, timeo
       }, timeoutMs)
     })
     const src = await Promise.race([
-      draw(payloadFor(state.stage.artPlan.next, theme), controller.signal),
+      draw(payloadFor(state.stage.artPlan.next, theme, provider), controller.signal),
       timeout,
     ])
     const latest = read()
     if (
       gate.current !== ticket ||
       ticket.revoked ||
-      !valid(latest, id, theme) ||
+      !valid(latest, id, theme, provider) ||
+      latest.session.artGrant !== artGrant ||
       !latest.session.artJobs?.includes(job) ||
       !sameTarget(latest.stage.artPlan?.target, scene)
     )
@@ -107,7 +116,12 @@ export async function requestArtwork({ id, scene, theme, read, gate, draw, timeo
     return 'accepted'
   } catch {
     const latest = read()
-    if (gate.current !== ticket || latest.session?.id !== id || !latest.session.artJobs?.includes(job))
+    if (
+      gate.current !== ticket ||
+      latest.session?.id !== id ||
+      latest.session.artGrant !== artGrant ||
+      !latest.session.artJobs?.includes(job)
+    )
       return 'stale'
     latest.update({ artLimit: 0 })
     return controller.signal.aborted ? 'timeout' : 'failed'

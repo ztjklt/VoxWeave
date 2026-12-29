@@ -95,6 +95,45 @@
 .voice-caption[data-opening] {
   justify-content: center;
 }
+/* Reuse the generic opening's measured area until a real point arrives.
+   The original title remains in the graph and in every export. A narrow
+   surface keeps the normal, unclipped caption instead. */
+.field-opening-slot {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.field-opening-slot:empty {
+  display: none;
+}
+.field-node.is-opening:has(.voice-opening) .field-piece > :not(.field-opening-slot),
+.field-node.is-opening:has(.voice-opening) > .live-plate,
+.voice-caption[data-quoted] > .voice-phrase {
+  visibility: hidden;
+}
+.field-v2 .field-core.is-opening .voice-opening {
+  color: var(--f-ink);
+  display: grid;
+  gap: 17px;
+  justify-items: center;
+  font: 500 36px/1.3 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  white-space: nowrap;
+  transition: opacity 0.18s;
+}
+.voice-opening[data-fading] {
+  opacity: 0;
+}
+.voice-opening > span {
+  color: var(--f-sub);
+}
+.field-v2 .field-core.is-opening .voice-opening > strong {
+  color: var(--f-ink);
+  font-size: 50px;
+  white-space: nowrap;
+  background: linear-gradient(179deg, transparent 72%, #e7ac4436 73% 87%, transparent 88%);
+}
 .voice-lines,
 .voice-line,
 .voice-previous {
@@ -150,6 +189,30 @@
 .voice-line [data-edge-ink='single']::after {
   clip-path: polygon(0% 49%, 35% 3%, 100% 20%, 82% 41%, 97% 57%, 52% 98%, 7% 94%);
 }
+/* A single, low-contrast wash behind words that are already on the page.
+   It changes neither glyph advance nor the label's two-line footprint. */
+.voice-line > [data-phrase] {
+  color: var(--voice-accent);
+  -webkit-text-stroke-width: 0.018em;
+}
+.voice-line > [data-phrase]::before {
+  content: '';
+  position: absolute;
+  left: -0.02em;
+  right: -0.02em;
+  bottom: 0.19em;
+  height: 0.36em;
+  transform-origin: left;
+  background: color-mix(in srgb, var(--voice-amber) 30%, transparent);
+}
+.voice-line > [data-phrase='subject']::before {
+  background: color-mix(in srgb, var(--voice-accent) 17%, transparent);
+}
+.voice-caption[data-final='true'] .voice-line > [data-phrase]::before {
+  height: 0.13em;
+  bottom: 0.11em;
+  background: color-mix(in srgb, var(--voice-accent) 56%, transparent);
+}
 .voice-signal {
   display: inline-flex;
   align-items: center;
@@ -200,26 +263,24 @@
 /* Entrance uses individual transform properties. Mic energy stays on
    transform, independent of the burst clock and the fixed line box. */
 @keyframes voice-reveal {
-  from { opacity: 0.2; translate: 0 0.7em; scale: 0.95 0.86 }
-  55% { opacity: 1; translate: 0 -0.09em; scale: 1 1.06 }
-  80% { translate: 0 0.02em; scale: 1 0.99 }
+  from { opacity: 0.78; translate: 0 0.12em; scale: 1 0.98 }
   to { opacity: 1; translate: 0 0; scale: 1 }
 }
 @keyframes voice-press {
-  from { opacity: 0.28; translate: 0 0.45em; scale: 0.82 0.78 }
-  48% { opacity: 1; translate: 0 -0.07em; scale: 1.07 1.19 }
-  75% { translate: 0 0.03em; scale: 0.99 0.95 }
+  from { opacity: 0.8; translate: 0 0.09em; scale: 0.98 }
   to { opacity: 1; translate: 0 0; scale: 1 }
 }
 @keyframes voice-amount {
-  from { opacity: 0.4; translate: 0 -0.19em; scale: 1.06 1.38 }
-  52% { opacity: 1; translate: 0 0.04em; scale: 0.98 0.9 }
-  74% { translate: 0 -0.035em; scale: 1 1.08 }
-  to { opacity: 1; translate: 0 0; scale: 1 }
+  from { opacity: 0.84 }
+  to { opacity: 1 }
 }
 @keyframes voice-correct {
-  from { color: var(--voice-seal); scale: 1.02 1.12 }
+  from { color: var(--voice-seal); scale: 1.01 1.03 }
   to { scale: 1 }
+}
+@keyframes voice-wash {
+  from { transform: scaleX(0) }
+  to { transform: scaleX(1) }
 }
 @keyframes voice-brush {
   from { transform: scaleX(0); opacity: 0.1 }
@@ -228,15 +289,18 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .field-root[data-motion='true'] .voice-line > [data-fresh] {
-    animation: var(--voice-entry, voice-reveal) calc(var(--voice-time, 285ms) * var(--speech-pace, 1)) cubic-bezier(.22,.65,.33,1) var(--voice-delay, 0ms) backwards;
+    animation: var(--voice-entry, voice-reveal) calc(var(--voice-time, 150ms) * var(--speech-pace, 1)) ease-out var(--voice-delay, 0ms) backwards;
+  }
+  .field-root[data-motion='true'] .voice-line [data-phrase]::before {
+    animation: voice-wash 75ms ease-out var(--stroke-delay, 0ms) backwards;
   }
   .voice-line [data-arrival='word'] {
     --voice-entry: voice-press;
-    --voice-time: 355ms;
+    --voice-time: 175ms;
   }
   .voice-line [data-arrival='amount'] {
     --voice-entry: voice-amount;
-    --voice-time: 380ms;
+    --voice-time: 160ms;
   }
   .voice-line :is([data-arrival='correct'], [data-arrival='revision']) {
     --voice-entry: voice-correct;
@@ -258,6 +322,16 @@
   .field-root[data-motion='true'] .voice-signal i {
     transform: scaleY(calc(1 + var(--voice-rise) * var(--gain)));
   }
+}
+/* In economy mode, the live bar follows the original 50 ms envelope.
+   Avoid a perpetual compositor animation between microphone samples. */
+.voice-caption[data-economy] .voice-signal i,
+.voice-caption[data-economy] .voice-line > span {
+  transition: none;
+}
+.field-root[data-motion='true'] .voice-caption[data-economy] .voice-line [data-recent] {
+  transform: none;
+  -webkit-text-stroke-width: 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .field-root .voice-caption,

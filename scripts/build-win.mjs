@@ -105,12 +105,14 @@ try {
   mkdirSync(join(appDir, 'notices'))
   for (const name of ['LICENSE', 'LICENSES.chromium.html'])
     if (existsSync(join(staging, name))) cpSync(join(staging, name), join(appDir, 'notices', name))
-  for (const name of ['react', 'react-dom', 'html-to-image', 'qrcode', 'lucide-react', 'scheduler', 'katex', 'decimal.js']) {
+  for (const name of ['react', 'react-dom', 'html-to-image', 'qrcode', 'lucide-react', 'scheduler', 'katex', 'decimal.js', '@xmldom/xmldom', 'fflate', 'opencc-js', 'pdfjs-dist', 'tesseract.js-core']) {
     const license = ['LICENSE', 'LICENSE.txt', 'LICENSE.md', 'LICENCE.md']
       .map((file) => 'node_modules/' + name + '/' + file)
       .find(existsSync)
-    if (license) cpSync(license, join(appDir, 'notices', name + '.txt'))
+    if (license) cpSync(license, join(appDir, 'notices', name.replaceAll('/', '-') + '.txt'))
   }
+  cpSync('node_modules/opencc-js/THIRD_PARTY_LICENSES.md', join(appDir, 'notices/opencc-data.md'))
+  cpSync('node_modules/@tesseract.js-data/chi_sim/package.json', join(appDir, 'notices/chi_sim.json'))
   if (existsSync('src/fonts/OFL.txt')) cpSync('src/fonts/OFL.txt', join(appDir, 'notices/handwriting-OFL.txt'))
   // Rename the executable. Icon patching is optional and skipped when rcedit is absent.
   renameSync(electronExe, join(staging, '织语.exe'))

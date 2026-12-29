@@ -1,3 +1,4 @@
+import { CanvasFill } from './CanvasFill.jsx'
 import { ModalLayer } from './ModalLayer'
 import React, { useState, useRef } from 'react'
 import { X, ImagePlus, Search, Sparkles, Trash2, Bookmark } from 'lucide-react'
@@ -7,56 +8,28 @@ import { tagsFor, houseArt } from './editorial'
 import { Artwork, imageTypes, readImage, isGif } from './Media.jsx'
 import { Shelf } from './Shelf.jsx'
 import { chartFor } from './live.js'
-import { artLimits } from './artPlan.js'
+import { imageLimitLabel, unlimited, validImageLimit } from './imageLimits.js'
+import { drawingOffer, grantedProvider, imageProviderName, isImageProvider } from './artProvider.js'
 import { api, routeDefaults, serverAvailable } from './ai.js'
 import { assetMetadata, usageFor } from './assetMemory.js'
 import { canReview, imageAspect, reviewAsset } from './assetReview.js'
 import './assetReview.css'
 import { emptyPresentation } from './presentation.js'
+import { hasQuickGrant, releaseRecommendations, revokedChoice } from './presentationGrant.js'
+import { accountScope, requestAccounts } from './accountScope.js'
+import { publicImageTerm } from './legacyPublication.js'
+import { manualPhotoSearch, publicPhotoIntent } from './manualPhotoSearch.js'
+import { unsupportedPhoto } from './publicMap.js'
 import { PresentationPanel } from './PresentationPanel.jsx'
-export async function searchPublicImages(term, fetcher = fetch) {
-  const params = new URLSearchParams({
-    action: 'query',
-    format: 'json',
-    origin: '*',
-    generator: 'search',
-    gsrsearch: term.trim() + ' haswbstatement:P275=Q6938433',
-    gsrnamespace: '6',
-    gsrlimit: '14',
-    prop: 'imageinfo',
-    iiprop: 'url|extmetadata',
-    iiextmetadatafilter: 'LicenseShortName',
-    iiurlwidth: '960',
-  })
-  const res = await fetcher('https://commons.wikimedia.org/w/api.php?' + params, {
-    signal: AbortSignal.timeout(14000),
-  })
-  if (!res.ok) throw Error('图片服务暂不可用，请重试或选择本地图片')
-  const data = await res.json()
-  return Object.values(data.query?.pages || {})
-    .sort((a, b) => a.index - b.index)
-    .map((p) => {
-      const info = p.imageinfo?.[0]
-      return {
-        title: p.title.replace(/^File:/, ''),
-        preview: info?.thumburl,
-        source: info?.descriptionurl,
-        license: info?.extmetadata?.LicenseShortName?.value,
-      }
-    })
-    .filter(
-      (img) =>
-        /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(img.preview) &&
-        /^https:\/\/commons\.wikimedia\.org\//.test(img.source) &&
-        /^(CC0( 1.0)?|Public domain)$/i.test(img.license),
-    )
-    .slice(0, 8)
-}
+import { searchPublicImages } from './publicPhotoSearch.js'
+export { searchPublicImages }
 
 export function Illustrate({
-  session,
+  session: originalSession,
+  approval,
   commit,
   draw,
+  reserveManual,
   close,
   services,
   setLibrary,
@@ -64,13 +37,23 @@ export function Illustrate({
   initialLabel,
   initialTab = 'apply',
   preparing,
+  rehearsalServices,
+  photoReviewFiles = rehearsalServices?.photoReviewFiles,
   presentation,
   prepared,
   saveDoc,
   showPoster,
   locked,
 }) {
+  const visible = approval?.fallback
+  const session = visible ? {
+    ...originalSession,
+    title: visible.title, outline: visible.outline, records: visible.records,
+    photos: visible.photos, cover: visible.cover, coverSource: visible.coverSource, artPlan: visible.artPlan,
+  } : originalSession
   const [doc, changeDoc] = useState(presentation || emptyPresentation)
+  const [draft, setDraft] = useState('')
+  const original = useRef(doc)
   const favorites = useMaterials()
   const selected = session.library || []
   const available = [...selected, ...favorites.items.filter((a) => !selected.some((s) => s.src === a.src))]
@@ -78,10 +61,24 @@ export function Illustrate({
     (session.library || []).map((a) => ({ ...a, keywords: a.tags.join('，') })),
   )
   const [automatic, enable] = useState(prepared || session.autoArt !== false)
-  const [supplement, allow] = useState(!!session.artLimit)
-  const [limit, setLimit] = useState(session.artLimit || 3)
-  const used = session.artJobs?.length || 0
-  const canDraw = services.includes('openai')
+  const [fill, setFill] = useState(() => ({
+    photos: !!session.canvasFill?.photos,
+    photoLimit: session.canvasFill?.photoLimit || unlimited,
+    draw: grantedProvider(session),
+    limit: session.artLimit || unlimited,
+  }))
+  const appliedFill = useRef(fill)
+  const canSearch = !!(serverAvailable && services.includes('deepseek'))
+  const offer = drawingOffer(services, routeDefaults)
+  const access = {
+    photos: canSearch && fill.photos,
+    photoLimit: fill.photoLimit,
+    grant: offer && fill.draw === offer.provider ? offer : null,
+    limit: fill.limit,
+  }
+  const validLimits = (!access.photos || validImageLimit(fill.photoLimit)) &&
+    (!access.grant || validImageLimit(fill.limit))
+  const name = offer ? imageProviderName(offer.provider) : '云端服务'
   const offerReview =
     serverAvailable && services.includes('gemini') && routeDefaults({ gemini: true }).art !== 'local'
   const candidate = session.artPlan?.next
@@ -89,7 +86,7 @@ export function Illustrate({
   const picker = useRef()
   const ready = library.every((a) => a.caption.trim() && tagsFor(a.keywords).length)
   function saveLibrary() {
-    if (!ready) return
+    if (!ready || (automatic && !validLimits) || !canLeaveDoc()) return
     setLibrary(
       library.map(({ src, caption, keywords, ...metadata }) => ({
         src,
@@ -98,7 +95,7 @@ export function Illustrate({
         ...assetMetadata(metadata),
       })),
       automatic,
-      automatic && canDraw && supplement ? limit : 0,
+      automatic ? access : null,
     )
   }
   const [label, setLabel] = useState(initialLabel),
@@ -112,6 +109,7 @@ export function Illustrate({
   const [choice, choose] = useState(old),
     [error, fail] = useState(''),
     [busy, wait] = useState('')
+  const missingCredit = choice && unsupportedPhoto(choice)
   const [anchor, setAnchor] = useState(old?.anchor || '')
   const placement = label ? 'point' : 'cover'
   const branch = session.outline.find((b) => b.label === label)
@@ -137,20 +135,97 @@ export function Illustrate({
       wait('')
     }
   }
-  function search() {
-    run('查找中', async () => {
-      const list = await searchPublicImages(term)
+  const [retrieval, setRetrieval] = useState(null)
+  const missing = !!(approval?.failed || (label && !branch))
+  const blocked = !!(missing || locked || session.needsReview || session.summaryReview || session.showcase)
+  const allowed = publicImageTerm(approval, term)
+  const accountRevision = useRef(0)
+  // A correction, turn, permission change or manual choice invalidates any late result.
+  const scope = [
+    accountRevision.current,
+    session.id,
+    session.records?.length,
+    session.records?.at(-1)?.text,
+    branch?.topicId,
+    label,
+    anchor,
+    term,
+    blocked,
+    allowed,
+    !!approval,
+    tab,
+    prepared,
+    JSON.stringify(branch?.points),
+  ].join('\n')
+  const target = useRef(), latestApproval = useRef(approval)
+  latestApproval.current = approval
+  React.useLayoutEffect(() => {
+    const controller = new AbortController()
+    target.current = { scope, presentation, old: old?.src, controller }
+    return () => controller.abort()
+  }, [scope, presentation, old?.src])
+  const applicable = (ticket) =>
+    ticket && !ticket.controller.signal.aborted && target.current?.controller === ticket.controller &&
+    scope === ticket.scope && presentation === ticket.presentation && old?.src === ticket.old &&
+    (!ticket.intent || publicPhotoIntent(latestApproval.current, term, ticket.intent))
+  const [photoTarget, setPhotoTarget] = useState()
+  React.useLayoutEffect(() => accountScope.listen(changed => {
+    accountRevision.current++
+    const writer = requestAccounts('outline', { provider: session.writer })
+    if (changed.some(p => p === session.speech || writer.includes(p))) {
+      original.current = releaseRecommendations(original.current)
+      changeDoc(value => releaseRecommendations(value))
+    }
+    const reset = { ...fill, photos: false, draw: null }
+    appliedFill.current = reset
+    setFill(reset)
+    results([])
+    setRetrieval(null)
+    target.current?.controller.abort()
+    fail('账号已切换，资料和手选项已保留。请重新确认云端补图与一键授权。')
+  }))
+  const stalePhoto = !!photoTarget && photoTarget.src === choice?.src && !applicable(photoTarget) &&
+    choice?.src !== old?.src
+  const offered = applicable(retrieval)
+  function search(assisted = false) {
+    const ticket = target.current
+    if (blocked || !allowed || !applicable(ticket)) return
+    results([])
+    setRetrieval(null)
+    run(assisted ? '正在辨认对象和核对来源' : '查找中', async () => {
+      const photoLimit = assisted ? reserveManual('photo') : undefined
+      const result = await manualPhotoSearch({
+        term, sessionId: session.id, assisted, photoLimit, signal: ticket.controller.signal,
+        approval: () => latestApproval.current,
+      }, api)
+      if (!result || !applicable(ticket)) return
+      const { list, intent } = result
+      setRetrieval({ ...ticket, intent })
       results(list)
-      if (!list.length) fail('没有合适的公有领域或 CC0 图片，请尝试其他关键词')
+      if (!list.length) fail('没有相关且来源可核对的公有领域或 CC0 图片，可改用本地原件')
     })
   }
   const savingDoc = tab === 'presentation' && !!busy
+  function canLeaveDoc() {
+    return !savingDoc && ((doc === original.current && !draft.trim()) ||
+      window.confirm('资料尚未应用到本场。要放弃这些修改吗？'))
+  }
+  function dismiss() {
+    if (!canLeaveDoc()) return
+    target.current?.controller.abort()
+    close()
+  }
   return (
-    <ModalLayer label="画布配图" close={() => !savingDoc && close()} outside={false}>
+    <ModalLayer
+      label={tab === 'presentation' ? '演讲资料' : '画布配图'}
+      className={tab === 'presentation' && hasQuickGrant(original.current) ? 'veil grant-curtain' : 'veil'}
+      close={dismiss}
+      outside={false}
+    >
       <section className="dialog image-picker" data-pane={tab}>
         <div className="side-title">
-          <h2>画布配图</h2>
-          <button className="tool" aria-label="关闭" disabled={savingDoc} onClick={close}>
+          <h2>{tab === 'presentation' ? '演讲资料' : '画布配图'}</h2>
+          <button className="tool" aria-label="关闭" disabled={savingDoc} onClick={dismiss}>
             <X />
           </button>
         </div>
@@ -192,7 +267,7 @@ export function Illustrate({
             </button>
           )}
           <button
-            hidden={preparing || prepared}
+            hidden={preparing}
             aria-pressed={tab === 'online'}
             className={tab === 'online' ? 'chosen' : ''}
             disabled={!!busy}
@@ -204,11 +279,34 @@ export function Illustrate({
             搜图与生成
           </button>
         </div>
+        {error && tab === 'presentation' && <p className="error" role="status">{error}</p>}
         {tab === 'presentation' ? (
           <PresentationPanel
             doc={doc}
+            draft={draft}
+            setDraft={setDraft}
+            fillSummary={[
+              access.photos && '实景' + imageLimitLabel(fill.photoLimit),
+              access.grant && name + ' ' + imageLimitLabel(fill.limit),
+            ].filter(Boolean).join(' · ')}
+            speech={session.speech}
+            manualHints={session.manualHints ?? session.hints ?? ''}
+            canSummarize={serverAvailable && !!(rehearsalServices?.deepseek || services.includes('deepseek'))}
+            rehearsalServices={preparing && serverAvailable ? rehearsalServices : undefined}
             change={changeDoc}
-            save={saveDoc}
+            onLibraryLoad={preparing ? undefined : () => setFill({ ...fill, photos: false, draw: null })}
+            resetAccess={hasQuickGrant(original.current) ? () => {
+              if ((doc !== original.current || appliedFill.current !== fill) &&
+                  !window.confirm('撤销已生效的一键授权？保留上次应用的手选和补图设置，本次未应用的修改将丢弃。')) return
+              const old = revokedChoice(original.current, appliedFill.current, offer, canSearch)
+              saveDoc(old.doc, old.access)
+            } : undefined}
+            save={doc => {
+              if (doc && !validLimits) return fail('请打开「原位补图」，填写正整数或选择不限次数。')
+              saveDoc(doc, doc && access)
+            }}
+            supplements={<CanvasFill documentMode offer={offer} canSearch={canSearch} photoReviewFiles={photoReviewFiles}
+              value={fill} change={setFill} session={session} disabled={!!busy || locked} />}
             preparing={preparing}
             prepared={prepared}
             busy={busy}
@@ -226,53 +324,23 @@ export function Illustrate({
             <p className="hint">
               保留手动选择，再按主题、画风和位置匹配本场素材与内置插画。关键词用逗号分开，每个至少两个字。
             </p>
-            <div className="art-fallback">
-              <label className="save-toggle">
-                <input
-                  type="checkbox"
-                  disabled={!automatic || !canDraw}
-                  checked={automatic && canDraw && supplement}
-                  onChange={(e) => allow(e.target.checked)}
-                />
-                缺少合适素材时，自动用 GPT 补图
-              </label>
-              <p className="hint">
-                {!serverAvailable
-                  ? '离线版只使用本地素材。请在桌面端或本机服务中开启 GPT 补图。'
-                  : !canDraw
-                    ? '请先在 模型设置中配置 OpenAI，并确认「按需配图」允许云端服务。'
-                    : '仅本次打开有效。向 OpenAI 发送画面短句和当前画风，按量计费。简单指引用本地图标。后文出现更重要的场景时，仍可能补图。'}
-              </p>
-              {automatic && canDraw && (
-                <>
-                  {supplement && (
-                    <label className="art-limit">
-                      本画布调用上限
-                      <select value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
-                        {artLimits.map((n) => (
-                          <option key={n} value={n}>
-                            {n} 次
-                          </option>
-                        ))}
-                      </select>
-                      <small>已用 {used} 次，含失败</small>
-                    </label>
-                  )}
-                  {supplement && used >= limit && <p className="hint">已达上限，本场暂时只从素材库选图。</p>}
-                  <details className="art-brief">
-                    <summary>{directionFor(visuals.theme).name} · 查看补图依据与系统提示词</summary>
-                    <p>
-                      {session.structure?.preparation
-                        ? '讲者正在预告下一段，本轮只预查本地素材。'
-                        : candidate
-                          ? '当前候选 · ' + candidate.subject + '。保存后按最新素材重新判断。'
-                          : '当前无需补图。图表、疑问和待核对内容会跳过。'}
-                    </p>
-                    <p>{artInstruction(visuals.theme, candidate?.placement || 'point')}</p>
-                  </details>
-                </>
-              )}
-            </div>
+            {automatic && <CanvasFill offer={offer} canSearch={canSearch} photoReviewFiles={photoReviewFiles}
+              value={fill} change={setFill} session={session} disabled={!!busy || locked} />}
+            {automatic && offer && (
+              <div className="art-fallback">
+                <details className="art-brief">
+                  <summary>{directionFor(visuals.theme).name} · 查看补图依据与系统提示词</summary>
+                  <p>
+                    {session.structure?.preparation
+                      ? '讲者正在预告下一段，本轮只预查本地素材。'
+                      : candidate
+                        ? '当前候选 · ' + candidate.subject + '。保存后按最新素材重新判断。'
+                        : '当前无需补图。图表、疑问和待核对内容会跳过。'}
+                  </p>
+                  <p>{artInstruction(visuals.theme, candidate?.placement || 'point')}</p>
+                </details>
+              </div>
+            )}
             {!!favorites.items.length && (
               <>
                 <h3>本机收藏</h3>
@@ -462,7 +530,7 @@ export function Illustrate({
                 <ImagePlus size={16} />
                 添加本场素材
               </button>
-              <button className="confirm" disabled={!ready || !!busy} onClick={saveLibrary}>
+              <button className="confirm" disabled={!ready || !!busy || (automatic && !validLimits)} onClick={saveLibrary}>
                 保存并应用
               </button>
             </div>
@@ -539,32 +607,52 @@ export function Illustrate({
                         if (e.key === 'Enter' && !e.nativeEvent.isComposing && term.trim() && !busy) search()
                       }}
                     />
-                    <button className="secondary" disabled={!term.trim() || !!busy} onClick={search}>
+                    <button className="secondary" disabled={blocked || !allowed || !!busy} onClick={() => search()}>
                       <Search size={16} />
                       搜图
                     </button>
                   </div>
                   <p className="hint">搜图仅向 Wikimedia Commons 发送关键词。请选择合适的图片并核对来源。</p>
-                  {gallery.length > 0 && (
+                  {term.trim() && !allowed && <p className="error">请使用公开短语。待核对、已撤回或敏感内容不会发出。</p>}
+                  {serverAvailable && services.includes('deepseek') && session.id && (
+                    <div className="photo-assist">
+                      <button className="secondary" disabled={blocked || !!busy || !allowed}
+                        onClick={() => search(true)}>
+                        <Sparkles size={15} /> 允许 DeepSeek 找实景
+                      </button>
+                      <p className="hint">仅发送上方公开短语，按次计费。英文检索词交给 Commons，候选由你确认。{session.canvasFill?.photos ? '本场' + imageLimitLabel(session.canvasFill.photoLimit) : '不限次数'}。产品界面和数据请用原图。</p>
+                      {offered && retrieval.intent && <small>{retrieval.intent.subject} · {retrieval.intent.query}{retrieval.intent.remaining != null && ' · 剩余 ' + retrieval.intent.remaining + ' 次'}</small>}
+                      {blocked && <small>解除锁定并完成核对后可检索。</small>}
+                    </div>
+                  )}
+                  {offered && gallery.length > 0 && (
                     <div className="gallery">
                       {gallery.map((item) => (
                         <button
                           key={item.source}
-                          title={item.title}
+                          title={[item.title,item.author,item.license].filter(Boolean).join(' · ')}
                           disabled={!!busy}
                           onClick={() =>
                             run('正在载入', async () => {
-                              const res = await fetch(item.preview, { signal: AbortSignal.timeout(15000) })
-                              choose({ ...item, src: await readImage(await res.blob()) })
+                              if (!applicable(retrieval)) return
+                              const signal = AbortSignal.any([retrieval.controller.signal, AbortSignal.timeout(15000)])
+                              const res = await fetch(item.preview, { signal,
+                                credentials:'omit', referrerPolicy:'no-referrer', redirect:'error' })
+                              if (!applicable(retrieval)) return
+                              if (!res.ok) throw Error('图片加载失败，请选择其他原件')
+                              const src = await readImage(await res.blob())
+                              if (!applicable(retrieval)) return
+                              setPhotoTarget({ ...retrieval, src })
+                              choose({ ...item, src })
                             })
                           }
                         >
-                          <img src={item.preview} alt={item.title} referrerPolicy="no-referrer" />
+                          <img src={item.preview} alt={item.title} crossOrigin="anonymous" referrerPolicy="no-referrer" />
                         </button>
                       ))}
                     </div>
                   )}
-                  {!!services.length && (
+                  {!prepared && !!services.length && (
                     <details className="art-brief">
                       <summary>
                         {directionFor(visuals.theme).name} · {label ? '分支插图' : '主题封面'}　查看生图提示词
@@ -576,14 +664,21 @@ export function Illustrate({
                     {services.map((service) => (
                       <button
                         key={service}
-                        disabled={!!busy || !term.trim()}
+                        disabled={blocked || !!busy || !allowed}
                         onClick={() =>
-                          run('生成中', async () =>
+                          run('生成中', async () => {
+                            const ticket = target.current
+                            if (blocked || !allowed) return
+                            if (isImageProvider(service)) reserveManual(service)
+                            const src = await draw(term, service, placement)
+                            if (!applicable(ticket)) return fail('目标内容已变更，未采用返回的图片')
+                            setPhotoTarget({ ...ticket, src })
                             choose({
-                              src: await draw(term, service, placement),
+                              src,
                               generatedTheme: visuals.theme,
-                            }),
-                          )
+                              ...(isImageProvider(service) && { generatedBy: service }),
+                            })
+                          })
                         }
                       >
                         <Sparkles size={16} />
@@ -595,7 +690,7 @@ export function Illustrate({
                       </button>
                     ))}
                   </div>
-                  {!!services.length && (
+                  {!prepared && !!services.length && (
                     <p className="hint">
                       {services.includes('deepseek') ? 'DeepSeek 适合简洁的几何插画。' : ''}
                       点击后发送画面描述和当前风格提示词，按服务商用量计费。切换风格不会再次生成。
@@ -610,8 +705,8 @@ export function Illustrate({
                   {isGif(choice.src) && <small>本机 GIF · 导出 PNG 时保留静帧</small>}
                   {choice.automatic && (
                     <small>
-                      {choice.generatedBy === 'openai'
-                        ? 'GPT 自动补图'
+                      {isImageProvider(choice.generatedBy)
+                        ? imageProviderName(choice.generatedBy) + ' 自动补图'
                         : choice.generatedBy === 'local'
                           ? '本地图标'
                           : '自动匹配'}{' '}
@@ -648,7 +743,11 @@ export function Illustrate({
                       {choice.generatedTheme !== visuals.theme && '　保留原图，可按当前风格重新生成'}
                     </small>
                   )}
-                  {choice.source && (
+                  {choice.author && <small>作者 · {choice.author}　{choice.width} × {choice.height}</small>}
+                  {choice.description && <small>{choice.description.slice(0,100)}</small>}
+                  {stalePhoto && <p className="error">目标内容已变动，请重新检索。</p>}
+                  {missingCredit && <p className="error">无法核对图片的来源或许可，已暂停使用。请重新选择有出处的图片。</p>}
+                  {choice.source && !missingCredit && (
                     <a target="_blank" rel="noreferrer" href={choice.source}>
                       {choice.license} · {choice.title}
                     </a>
@@ -686,15 +785,15 @@ export function Illustrate({
                 图片或 GIF
               </button>
               {old && (
-                <button className="secondary" onClick={() => commit(label, null)}>
+                <button className="secondary" onClick={() => canLeaveDoc() && commit(label, null)}>
                   移除配图
                 </button>
               )}
               <button
                 className="confirm"
-                disabled={!choice?.src || !!busy}
+                disabled={missing || !!missingCredit || !choice?.src || !!busy || !!stalePhoto || (!!choice.source && blocked)}
                 onClick={() =>
-                  commit(label, { ...choice, automatic: false, anchor: allowAnchor ? anchor : '' })
+                  canLeaveDoc() && commit(label, { ...choice, automatic: false, anchor: allowAnchor ? anchor : '' })
                 }
               >
                 应用到画布

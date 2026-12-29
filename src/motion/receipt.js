@@ -227,10 +227,12 @@ function reveal(item) {
   return item?.value != null && item.value !== '' ? clamp(item.reveal ?? 1) : 0
 }
 
+export const receiptRowY = (index, count) => count >= 3 ? 15 + index * 33 : 22 + index * 50
+
 function detail(ctx, item, index, state, p) {
   if (!p) return
   const compact = state.rows.length >= 3
-  const y = compact ? 15 + index * 33 : 22 + index * 50
+  const y = receiptRowY(index, state.rows.length)
   const height = compact ? 30 : 46
   const odd = ((state.rowOffset ?? 0) + index) % 2
   const color = odd ? red : teal
@@ -241,8 +243,9 @@ function detail(ctx, item, index, state, p) {
   paint(ctx, color, -128, -height / 2, 5, height)
   paint(ctx, color, 115, -1.3, 13, 2.6)
   dot(ctx, -99, 0, 4.5, color)
-  paint(ctx, '#304a49bc', -84, -6, odd ? 31 : 38, 4)
-  paint(ctx, '#304a4961', -84, 3, odd ? 42 : 26, 2.6)
+  ctx.font = '650 16px ' + type
+  ctx.fillStyle = ink
+  ctx.fillText(String(1 + (state.rowOffset || 0) + index).padStart(2, '0'), -82, 5, 36)
   ctx.translate(101, 0)
   if (compact) ctx.scale(0.8, 0.8)
   amount(ctx, item.value, item.unit ?? state.unit ?? '元', 0, 0, odd ? '#a73f25' : '#006f65', p, false)
@@ -336,7 +339,7 @@ export function drawReceipt(ctx, state = {}) {
   ctx.textAlign = 'left'
   ctx.textBaseline = 'alphabetic'
   ctx.globalAlpha *= soften(open * 7)
-  shadow(ctx, bottom)
+  if (!state.lightweight) shadow(ctx, bottom)
   ctx.save()
   ctx.beginPath()
   ctx.rect(-139, -167, 278, 167 + bottom)
@@ -346,7 +349,8 @@ export function drawReceipt(ctx, state = {}) {
   ctx.lineWidth = 1.5
   ctx.stroke()
   ctx.clip()
-  paper(ctx)
+  if (state.lightweight) paint(ctx, '#fffaf0', -132, -165, 264, 330)
+  else paper(ctx)
   heading(ctx, state.label || '账单')
   if (state.main == null || state.main === '') {
     for (let x = -64; x < 63; x += 48) paint(ctx, '#d3d2c4', x, -55, 32, 5)
@@ -354,12 +358,12 @@ export function drawReceipt(ctx, state = {}) {
   perforation(ctx, -4)
   const first = reveal(state.rows?.[0])
   const last = reveal(state.rows?.[1])
-  securityPrint(ctx, soften(first * 1.6), soften(last * 1.6))
+  if (!state.lightweight) securityPrint(ctx, soften(first * 1.6), soften(last * 1.6))
   detail(ctx, state.rows?.[0], 0, state, first)
   detail(ctx, state.rows?.[1], 1, state, last)
   detail(ctx, state.rows?.[2], 2, state, reveal(state.rows?.[2]))
   perforation(ctx, 102)
-  barcode(ctx)
+  if (!state.lightweight) barcode(ctx)
   scanLine(ctx, state.scan ?? 0, clamp(state.level ?? 0))
   ctx.restore()
   reel(ctx, bottom, open)

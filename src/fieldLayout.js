@@ -4,7 +4,10 @@ import { unreliable, disputed, isQuestion } from './statementChecks.js'
 import { seriesFor } from './series.js'
 import { nativeTheme } from './visualIdentity.js'
 import { pictureFor, spokenQuestion } from './motion/album.js'
-import { motionPanel } from './motionScore.js'
+import { isSubject } from './motion/partScore.js'
+import { deferStockPrint, reserveText } from './illustrationLexicon.js'
+import { localPrints } from './inkArt.js'
+import { literalNameLead, motionPanel } from './motionScore.js'
 import { excerptNumber } from './publicMap.js'
 import { enclose, fitAddition, packTrees } from './fieldPacking.js'
 import { routeConnections } from './fieldWires.js'
@@ -94,11 +97,50 @@ function measureFormula(item, width) {
     font: clamp(Math.floor((width - 64) / Math.max(1, glyphs(label))), 26, central ? 60 : 47),
   }
 }
+const replaceablePrint = (p) => p.autoPhoto && localPrints.has(p.image) && !p.poster &&
+  !p.artSlot && !p.generated && !p.hasNotes && !p.formula && !p.variable && !p.mark
+// A spoken excerpt can drop a final full stop. Keep the underlying record
+// intact but don't print the same sentence twice or reserve two rows for it.
+// Questions, emphasis, numbers and all other differences remain significant.
+function panelCaption({ text, detail }) {
+  if (typeof detail !== 'string' || detail === text) return ''
+  if (typeof text === 'string' && text &&
+    (detail === text + '。' || text === detail + '。')) return ''
+  return detail
+}
 function measurePanel(item, narrated=false) {
+  // Hand-picked originals and remote results keep their own slots. Only the
+  // automatic stock fallback yields to a specific drawing or its veto.
+  if (replaceablePrint(item) && deferStockPrint(item.text, item.detail)) {
+    const { image, autoPhoto, ...point } = item
+    item = point
+  }
+  // The public slot, never its request status or decoded pixels, determines the
+  // footprint. Keep the usual text column and allocate a 208 × 170 inset.
+  const reserved = item.artSlot && !item.poster && !item.formula && !item.variable && !item.mark
   // A real asset sits beside its public caption. Long transcripts, numeric
   // graphics, formulas and notes keep their full-size dedicated layout.
-  const caption=item.detail && item.detail!==item.text ? item.detail : ''
-  if(narrated && item.image && !item.performance && !item.mark && !item.formula && !item.variable &&
+  const caption = panelCaption(item)
+  if (item.poster && item.image) {
+    // The spoken location and a presenter-drawn box share a footprint.
+    // Neither decoding a scan nor changing the detail should move the map.
+    const label = item.text || ''
+    const font = glyphs(label) <= 10 ? 35 : glyphs(label) <= 22 ? 29 : 25
+    const rows = textLines(label, Math.floor(438 / (font * 1.1)))
+    const extra = caption ? 20 + textLines(caption, 32) * 32 : 0
+    return {
+      ...item,
+      label,
+      detail: caption,
+      kind: 'note',
+      panel: true,
+      ...(narrated && { folio: true }),
+      w: 800,
+      h: 450 + Math.max(0, rows - 1) * 46 + extra + (item.hasNotes ? 65 : 0),
+      font,
+    }
+  }
+  if(!reserved && narrated && item.image && !item.performance && !item.mark && !item.formula && !item.variable &&
      !item.hasNotes && !item.listPart && item.role!=='question' && item.text?.trim() &&
      glyphs(item.text)<=36 && glyphs(caption)<=48) {
     const size=glyphs(item.text)<=15?40:glyphs(item.text)<=24?34:29
@@ -106,9 +148,11 @@ function measurePanel(item, narrated=false) {
       (caption?textLines(caption,13)*32+26:0)+120)
     return {...item,label:item.text,detail:caption,kind:'note',panel:true,folio:true,w:800,h:Math.ceil(h),font:size}
   }
-  if (item.performance && !item.poster)
+  if (!reserved && item.performance?.kind === 'spread' && item.performance.layout === 'map' && !item.poster)
+    return { ...item, kind:'note', label:item.text, w:640, h:339.2, font:25.6, panel:true, visual:'performance' }
+  if (!reserved && item.performance && !item.poster)
     return { ...item, kind:'note', label:item.text, w:800, h:424, font:32, panel:true, visual:'performance' }
-  const width = 480
+  const width = reserved ? 556 : 480
   if (item.visual === 'formula' && item.formula) return measureFormula(item, width)
   const label = item.text || ''
   const size = glyphs(label)
@@ -117,22 +161,18 @@ function measurePanel(item, narrated=false) {
   const lines = textLines(label, Math.floor((series ? 432 : 282) / (1.08 * font)))
   const header = textLines(item.visualLabel || item.sceneLabel || item.tag, series ? 16 : 10)
   const body =
-    Math.max(132, Math.ceil(lines * font * 1.35 + 43 + (header - 1) * 27)) +
+    Math.max(reserved ? 170 : 132, Math.ceil(lines * font * 1.35 + 43 + (header - 1) * 27)) +
     (series ? 12 + series.length * 33 : 0)
-  const detail = typeof item.detail === 'string' && item.detail !== label ? item.detail : ''
+  const detail = caption
   const extra = detail ? 24 + textLines(detail, 18) * 30 : 0
-  if (item.poster && item.image) {
-    // Stable space for the full uncropped original, even before it decodes.
-    const words = textLines(label, 18) * Math.ceil(font * 1.35)
-    return { ...item, label, detail, kind: 'note', panel: true, font, w: 720,
-      h: 478 + words + extra + (item.hasNotes ? 65 : 0) }
-  }
   return {
     ...item,
     label,
     detail,
     kind: 'note',
     panel: true,
+    // Keep reserved media out of compact text lists and full-page performances.
+    ...(reserved && { visual: 'art', performance: undefined, actorId: undefined }),
     mark: item.mark || null,
     bar: null,
     font,
@@ -212,7 +252,7 @@ function makeIsland(b, weight, modern, links, mode, narrated = false) {
       const panel = measurePanel(item,narrated)
       // After promotion, a numbered excerpt can move beneath a semantic
       // chapter. Keep its actual art and footprint there as well.
-      if (narrated && /^片段\s*\d+$/u.test(g.label || b.label) && motionPanel(panel)) {
+      if (narrated && !panel.artSlot && /^片段\s*\d+$/u.test(g.label || b.label) && motionPanel(panel)) {
         panel.narratedExcerpt = true
         sizeNarration(panel)
       }
@@ -362,7 +402,7 @@ function excerptBlock(b, index, modern, narrated = false) {
       const aside = n.feeling?.word
       const note = aside && !n.label.includes(aside) ? aside + '　' + n.label : n.label
       n.h = Math.max(78, textLines(note, 19) * 36 + 34)
-    } else if (narrated && motionPanel(n)) sizeNarration(n)
+    } else if (narrated && !n.artSlot && motionPanel(n)) sizeNarration(n)
     Object.assign(n, {
       x: horizontal ? (hub.w + n.w) / 2 + 102 : 0,
       y: top + n.h / 2,
@@ -417,7 +457,7 @@ function treeGrid(blocks) {
 // after topic promotion. Do not add a semantic performance to a question.
 function spokenPage(item, index) {
   if (!['claim', 'question'].includes(item.role) || item.performance || item.actorId ||
-    item.image || item.poster || item.formula || item.variable || item.mark || item.generated ||
+    item.artSlot || item.image || item.poster || item.formula || item.variable || item.mark || item.generated ||
     item.listPart || item.ordinal || item.hasNotes || item.private || item.withdrawn ||
     item.provisional || item.draft || item.speakerReview || !item.text?.trim() ||
     glyphs(item.text)>52 || /私下|不公开|撤回|待核|验证码|保密|不上屏|不展示/u.test(item.detail || item.text)) return item
@@ -434,7 +474,7 @@ function buildBlocks(graph) {
   const chronological = (b) =>
     (/^片段\s*\d+$/u.test(b.label) || excerptNumber(b.label)) && b.groups.every((g) => !g.label)
   const excerpts = graph.branches.length > 0 && graph.branches.every(chronological)
-  const pages = narratedMap(graph) && !graph.bridge && ['auto','talk'].includes(graph.sceneMode)
+  const pages = !graph.simpleMotion && narratedMap(graph) && !graph.bridge && ['auto','talk'].includes(graph.sceneMode)
   const blocks = graph.branches.map((branch, i) => {
     const b = pages ? { ...branch, groups:branch.groups.map(g=>({
       ...g,items:g.items.map((item,j)=>spokenPage(item,i+j))
@@ -467,8 +507,11 @@ function buildBlocks(graph) {
         : prefix(widths, b.c) + (side === -1 ? widths[b.c] - b.hub.w / 2 - 105 : b.hub.w / 2 + 105)
     const y = prefix(heights, b.r) + heights[b.r] / 2
     b.place = { x: anchor, y, side, w: b.w, h: b.h }
-    if (b.composed && b.nodes[1]?.treeAxis === 'x') {
-      // Store only a geometric reference for the start of this section.
+    if (b.composed && b.nodes[1]?.treeAxis) {
+      // The first pair sits below its heading. A third item can grow
+      // horizontal wings instead. Keep the same geometric origin through
+      // that change so a presenter pointing at the first item never pans
+      // onto empty space. Publish only the offsets, never the selection.
       b.place.startX = b.nodes[1].x
       b.place.startY = b.nodes[1].y
     }
@@ -586,15 +629,48 @@ function placeLinked(base, header, occupied, neighbours, free) {
   return best
 }
 
+// A transcript can acquire named topics halfway through. Fitting every
+// later excerpt to the new tree grid would send neighbouring sentences
+// to opposite ends of a row. Prefer a free edge near the last public
+// point while still considering the aspect ratio of the whole map.
+function placeAfterSpeech(initial, prior, w, h, occupied, free) {
+  const bounds = enclose(occupied)
+  let best = initial, low = Infinity
+  function consider(x, y) {
+    const travel = Math.hypot(x - prior.x, y - prior.y)
+    const outer = enclose([bounds, { x, y, w, h }])
+    const span = Math.max(outer.w, outer.h * 16 / 9)
+    const cost = travel + span * 0.8 + Math.hypot(x - initial.x, y - initial.y) * 0.035
+    if (cost < low && free(x, y)) {
+      low = cost
+      best = { x, y }
+    }
+  }
+  consider(initial.x, initial.y)
+  // Bound the search on long talks. The original collision-free position
+  // remains the fallback even when every nearby slot is occupied.
+  const distance = (a) => Math.hypot(a.x - prior.x, a.y - prior.y)
+  const neighbours = occupied.slice().sort((a, b) => distance(a) - distance(b)).slice(0, 12)
+  for (const sign of [-1, 1]) {
+    for (const p of [prior, ...neighbours]) {
+      consider(p.x + sign * ((w + p.w) / 2 + 104), prior.y)
+      consider(prior.x, p.y + sign * ((h + p.h) / 2 + 104))
+    }
+  }
+  return best
+}
+
 // Preserve exact positions, not just row/column indices. A taller island
 // should not move the rest of its row. If an island grows into its neighbour,
 // consider the nearest free edge in each direction, with presenter locks first.
-function stablePlaces(blocks, previous, lockedIds, links, mode) {
+function stablePlaces(blocks, previous, lockedIds, links, mode, prior, fixedPoint) {
   const places = Object.create(null)
   const occupied = []
   const settled = new Map()
   const ties = neighbourhood(blocks, links)
   const locked = new Set(lockedIds)
+  const mixed = prior?.activeId && blocks.some((b) => b.hub.compact) && blocks.some((b) => !b.hub.compact)
+  const origin = mixed && blocks.find((b) => b.nodes.some((n) => n.id === prior.activeId))
   // Explicit chronological scenes and ungrouped transcripts keep their order.
   const heights = blocks.map((b) => b.h)
   const widths = blocks.map((b) => b.w)
@@ -609,7 +685,15 @@ function stablePlaces(blocks, previous, lockedIds, links, mode) {
     const old = previous?.[b.id]
     const known = old && [old.x, old.y].every(Number.isFinite) && Math.abs(old.side) === 1
     const base = known ? { ...b.place, x: old.x, y: old.y, side: old.side } : b.place
-    if (
+    // An explicit reading position can be on the second card or even the
+    // heading. A late third statement may change this island's row layout.
+    // Keep the selected point stationary only while its public owner lives.
+    const fixed = known && prior && b.id === fixedPoint?.owner &&
+      b.nodes.find((n) => n.id === fixedPoint.id)
+    if (fixed && Number.isFinite(fixedPoint.x) && Number.isFinite(fixedPoint.y)) {
+      base.x = fixedPoint.x - fixed.x * (b.composed ? 1 : old.side)
+      base.y = fixedPoint.y - fixed.y
+    } else if (
       known &&
       Number.isFinite(b.place.startX) &&
       Number.isFinite(old.startX) &&
@@ -680,6 +764,22 @@ function stablePlaces(blocks, previous, lockedIds, links, mode) {
           }
         }
     }
+    if (origin && rank === 3 && !linked && occupied.length) {
+      // Follow a surviving point across a regroup, never a matching name.
+      // An old placement is a geometric hint only and is never republished.
+      const parent = places[origin.id]
+      const point = origin.nodes.find((n) => n.id === prior.activeId)
+      const from = parent ? {
+        ...parent,
+        x: parent.x + point.x * (origin.composed ? 1 : parent.side),
+        y: parent.y + point.y,
+      } : previous?.[prior.branches.find((branch) =>
+        branch.id === point.id || branch.groups.some((g) =>
+          g.id === point.id || g.items.some((item) => item.id === point.id),
+        ),
+      )?.id]
+      if (from) best = placeAfterSpeech(best, from, w, h, occupied, free)
+    }
     if (growing && rank === 3 && !linked && occupied.length) best = fitAddition(best, w, h, occupied, free)
     places[b.id] = { ...base, x: best.x - offset, y: best.y }
     const p = { ...best, w, h, title: best.y + b.hub.y }
@@ -694,9 +794,35 @@ function stablePlaces(blocks, previous, lockedIds, links, mode) {
 // coordinates of its members and parent on the presenter only. Every entry
 // expires with the group's public identity, and contains no labels or text.
 const groupedPlaces = new WeakMap()
+// The presenter may be reading the compact version of the same branch.
+// Map the on-screen position back to the published geometry once. Feeding
+// compact coordinates into the full layout directly accumulates a shift
+// on every unrelated revision. Measure just the selected branch.
+function publishedPosition(graph, blocks, point, places) {
+  if (!point || !(point.simple || point.hideScenes)) return point
+  const branch = graph.branches.find((b) => b.id === point.owner)
+  const block = blocks.find((b) => b.id === point.owner)
+  if (!branch || (!block?.composed && !block?.hub.compact)) return point
+  const base = { ...graph, branches: [branch] }
+  const compact = point.simple ? speakingMap(base, !point.hideScenes) : { ...base, narrated: false }
+  const visible = buildBlocks(compact).blocks[0]
+  const rendered = visible.nodes.find((n) => n.id === point.id)
+  const source = block.nodes.find((n) => n.id === point.id)
+  if (!rendered || !source) return
+  const offset = (key) => (block.place[key] ?? 0) - (visible.place[key] ?? 0)
+  // A transcript column mirrors the local horizontal axis on the left.
+  // Use its actual saved side, since measuring one branch alone can give
+  // it a different slot. Vertical offsets always use the same direction.
+  const side = block.composed ? 1 : (places[block.id]?.side ?? block.place.side)
+  return {
+    ...point,
+    x: point.x + (source.x - rendered.x) * side - offset('startX'),
+    y: point.y + source.y - rendered.y - offset('startY'),
+  }
+}
 // Publish only geometry for the *current* public IDs. Receivers can render
 // the exact same world without having observed any of its earlier revisions.
-export function stabilizeField(graph, previous, { lockedIds = [] } = {}) {
+export function stabilizeField(graph, previous, { lockedIds = [], fixedPoint } = {}) {
   if (graph?.engineVersion !== 2) return graph
   const prior = previous?.engineVersion === 2 ? previous : null
   const saved = groupedPlaces.get(prior) || new Map()
@@ -722,13 +848,66 @@ export function stabilizeField(graph, previous, { lockedIds = [] } = {}) {
   const next = {
     ...graph,
     slots: order,
-    placements: stablePlaces(blocks, places, lockedIds, graph.links, graph.sceneMode),
+    placements: stablePlaces(
+      blocks, places, lockedIds, graph.links, graph.sceneMode, prior, publishedPosition(graph, blocks, fixedPoint, places),
+    ),
   }
   if (pending.size) groupedPlaces.set(next, pending)
   return next
 }
-export function layoutField(graph, {scenes = true} = {}) {
-  if (!scenes && narratedMap(graph)) graph = stabilizeField({...graph, narrated:false})
+// Preserve a specific public illustration as a map card. Generic quotations
+// and naming pages have their own typography. Never re-use a stale drawing
+// when a correction changes the phrase or its public owner.
+function illustratedPoint(item, title) {
+  const shot = item.performance
+  return shot?.kind === 'spread' && shot.id === item.id && shot.owner === item.id &&
+    shot.picture && !['verse', 'scroll'].includes(shot.picture) && shot.word &&
+    shot.phrase === item.text && shot.source === item.text && item.text?.includes(shot.word) &&
+    !item.private && !item.withdrawn && !item.partial && !item.draft && !item.provisional &&
+    item.final !== false && !item.speakerReview && !item.formula && !item.mark && !item.variable &&
+    !item.generated && !item.listPart && !item.ordinal && item.role === 'claim' &&
+    !literalNameLead(item.text, item.detail, title) && !reserveText(item.text) && !spokenQuestion(item.text) &&
+    (!item.image || replaceablePrint(item))
+}
+// Keep the public points, images and links. A full-page performance otherwise
+// fills the camera with one actor and hides the parent of the spoken point.
+function speakingMap(graph, scenes) {
+  let activeId = graph.activeId
+  // Data-bearing objects belong to the map in every motion mode. Replacing
+  // them by the last sentence loses the earlier rows and their relationships.
+  // The compact scene keeps its parent and spoken words in view together.
+  const owners = new Set()
+  if (scenes && narratedMap(graph)) for (const b of graph.branches)
+    for (const group of b.groups) for (const p of group.items)
+      if (!p.artSlot && !p.poster && !p.hasNotes &&
+        ((!p.image && isSubject(p.performance) && p.performance.owner === p.id) ||
+          (!graph.bridge && illustratedPoint(p, b.label)))) owners.add(p.id)
+  const branches = graph.branches.map((branch) => ({
+    ...branch,
+    groups: branch.groups.map((group) => ({
+      ...group,
+      items: group.items.map((item) => {
+        if (!item.performance && !item.actorId) return item
+        if (owners.has(item.id)) {
+          const { image, autoPhoto, ...point } = item
+          return { ...point, performance: { ...item.performance, layout: 'map' } }
+        }
+        if (owners.has(item.actorId) && !item.artSlot) return item
+        const { performance, actorId, ...point } = item
+        if (!item.artSlot && item.id === graph.activeId && performance?.id &&
+            (!graph.livePointId || graph.livePointId === graph.activeId) && !graph.shortFocus)
+          activeId = performance.id
+        return point
+      }),
+    })),
+  }))
+  if (activeId !== graph.activeId && !branches.some((b) => b.groups.some((g) => g.items.some((p) => p.id === activeId))))
+    activeId = graph.activeId
+  return { ...graph, narrated: scenes && graph.narrated, simpleMotion: true, branches, activeId }
+}
+export function layoutField(graph, {scenes = true, simpleMotion = false} = {}) {
+  if (simpleMotion && graph.engineVersion === 2) graph = stabilizeField(speakingMap(graph, scenes))
+  else if (!scenes && narratedMap(graph)) graph = stabilizeField({...graph, narrated:false})
   const { order, blocks, excerpts } = buildBlocks(graph)
   const modern = graph.engineVersion === 2
   const placements =
@@ -788,7 +967,7 @@ export function layoutField(graph, {scenes = true} = {}) {
   }
   if (!nodes.length) {
     const title = graph.title || '现场记录'
-    const hit = narratedMap(graph) && !graph.cover && ['auto','talk'].includes(graph.sceneMode) &&
+    const hit = !graph.simpleMotion && narratedMap(graph) && !graph.cover && ['auto','talk'].includes(graph.sceneMode) &&
       title.length <= 26 && pictureFor(title)
     nodes.push({
       id: 'root',
@@ -902,6 +1081,8 @@ export function layoutField(graph, {scenes = true} = {}) {
     activeId: newest?.id || graph.activeId,
     order,
     excerpts: compact,
+    ...(simpleMotion && { simpleMotion: true }),
+    ...(!scenes && { hideScenes: true }),
     ...(narratedMap(graph) && {narration:true}),
   }
   if (modern) {

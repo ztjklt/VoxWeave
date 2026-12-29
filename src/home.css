@@ -390,9 +390,27 @@
   font-size: 12px;
   line-height: 1.65;
 }
-.loom-scope:empty {
+.loom-scope:empty,
+.loom-scope:has(> span:only-child:empty) {
   padding: 0;
   height: clamp(17px, 3.2vh, 32px);
+}
+.loom-speaker-choice {
+  margin-inline-start: 6px;
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: #27533d;
+}
+.loom-speaker-choice:hover:not(:disabled) {
+  background: #e4eee4;
+}
+.loom-speaker-choice:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 .loom-scope strong {
   color: #a83e20;

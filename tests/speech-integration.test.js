@@ -5,6 +5,9 @@ import { setImmediate } from 'node:timers/promises'
 import { connectSpeech } from '../server/speech.js'
 import { buildAsrContext, parseContextFrame } from '../server/asrContext.js'
 import { jsonResponse } from '../server/providers.js'
+import { mockCredential } from './fixtures/privacy.js'
+
+const providerMarker = mockCredential()
 
 class Phone extends EventEmitter {
   readyState = 1
@@ -51,6 +54,26 @@ const planned = {
   animation: { scene: 'concept', motion: 'emerge', subjects: ['展览'], duration: 2 },
 }
 
+test('资料预检即使收到开启动画消息也不解锁云模型、不整理、不生成动画', async () => {
+  const calls = []
+  const client = wire(
+    [{ text: '合同里的定金不能改。' }],
+    {
+      rehearsal: true,
+      unlockPlanner: async () => calls.push('unlock'),
+      planAnimation: async () => { calls.push('plan'); return planned },
+      disambiguate: async () => { calls.push('correct') },
+    },
+    { ZHIYU_ANIMATION: '1', ZHIYU_ANIMATION_AI: '1', ZHIYU_ASR_AI: '1' },
+  )
+  client.packet('animation:1')
+  client.say()
+  await client.stop()
+  assert.deepEqual(calls, [])
+  assert.equal(client.data.find((r) => r.final)?.final, '合同里的定金不能改。')
+  assert.ok(!client.data.some((r) => r.animation))
+})
+
 test('公开上下文排除私有提纲、未确认要点、撤回以及带发布限制的语句', () => {
   const data = {
     recent: [{ text: '保密，内部事项' }, { text: '私人事项', review: true }, { text: '今日公开会议' }],
@@ -84,7 +107,7 @@ test('只配置了密钥时，动画和同音消歧均不读取或转发云端�
         return planned
       },
     },
-    { DEEPSEEK_API_KEY: 'local-test-sentinel' },
+    { DEEPSEEK_API_KEY: providerMarker },
   )
   client.say()
   await client.stop()
@@ -108,18 +131,18 @@ test('明确开启云动效时，三秒内第二句仍调度本地动画且不�
         return planned
       },
     },
-    { ZHIYU_ANIMATION_AI: '1', DEEPSEEK_API_KEY: 'local-test-sentinel' },
+    { ZHIYU_ANIMATION_AI: '1', DEEPSEEK_API_KEY: providerMarker },
   )
   client.say()
   client.say()
   await client.stop()
   assert.equal(unlocks, 1)
   assert.equal(received.length, 2)
-  assert.equal(received[0].DEEPSEEK_API_KEY, 'local-test-sentinel')
+  assert.equal(received[0].DEEPSEEK_API_KEY, providerMarker)
   assert.equal(received[0].retryDraft, false)
   assert.equal(received[1].DEEPSEEK_API_KEY, undefined)
   assert.equal(client.data.filter((m) => m.animation).length, 2)
-  assert.doesNotMatch(JSON.stringify(client.data), /local-test-sentinel/)
+  assert.equal(JSON.stringify(client.data).includes(providerMarker), false)
 })
 
 test('讲者关闭后又重启动画，先前的在途结果不能抢回焦点', async () => {

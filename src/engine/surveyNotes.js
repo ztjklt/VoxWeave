@@ -1,5 +1,5 @@
 import { interruptsPreview } from '../sceneEvidence.js'
-import { fieldTextLimits } from '../live.js'
+import { fieldTextLimits } from '../outlineText.js'
 
 // These endings still need a proposition. A completed question can instead
 // be followed by a factual answer, including one from the same speaker.

@@ -1,15 +1,18 @@
 import { createWorker, localSupport } from '../server/local.js'
 import { execFileSync } from 'node:child_process'
-import audio from '../src/interview.json' with { type: 'json' }
+import { audioFile, baseline, readAudio, readReference, recognition } from './speech-baseline.mjs'
 import { segmenter } from '../server/speech.js'
 import assert from 'node:assert/strict'
+readAudio()
+const audio = readReference()
+console.log('Baseline', baseline.id)
 const pcm = execFileSync(
   'ffmpeg',
   [
     '-loglevel',
     'error',
     '-i',
-    'public/art/interview.mp3',
+    audioFile,
     '-ac',
     '1',
     '-ar',
@@ -20,16 +23,6 @@ const pcm = execFileSync(
   ],
   { maxBuffer: 10e6 },
 )
-const norm = (t) => Array.from(t.toLowerCase().replace(/[\p{P}\s]/gu, ''))
-function distance(a, b) {
-  let last = Array.from({ length: b.length + 1 }, (_, i) => i)
-  for (const [i, c] of a.entries()) {
-    const row = [i + 1]
-    for (const [j, d] of b.entries()) row.push(Math.min(row[j] + 1, last[j + 1] + 1, last[j] + (c !== d)))
-    last = row
-  }
-  return last[b.length]
-}
 assert.ok(localSupport().whisper)
 let worker
 const start = Date.now()
@@ -57,14 +50,10 @@ try {
     console.log(Date.now() - t, Math.round(part.length / 48), msg.speaker, msg.text)
     outputs.push(msg.text)
   }
-  const ref = norm(audio.transcript.map((l) => l.text).join(''))
-  const error = distance(ref, norm(outputs.join('')))
   console.log({
     time: (Date.now() - start) / 1000,
     segments: parts.length,
-    errors: error,
-    chars: ref.length,
-    CER: error / ref.length,
+    ...recognition(audio, outputs.join('')),
   })
 } finally {
   worker.stop()

@@ -107,15 +107,33 @@ function passage(text) {
     }
     return positions
   }
-  return { normalized, tokens, occurrences }
+  // Matching ignores spacing, but the public quote must retain word
+  // boundaries from the corrected transcript. Offsets are UTF-16 offsets,
+  // as in indexOf and slice above. Never include the neighbouring clauses.
+  function display(from, until) {
+    const source = text.normalize('NFKC').replace(/\s+/gu, ' ').trim().replace(/[。!]+$/u, '')
+    let value = '', offset = 0
+    for (let i = 0; i < source.length && offset < until; i++) {
+      if (offset >= from) value += source[i]
+      if (source[i] !== ' ') offset++
+    }
+    return value.trim()
+  }
+  return { normalized, tokens, occurrences, display }
 }
 
-function revisedQuote(point, quote, old, text, left) {
+function revisedQuote(point, quote, old, revised, left) {
+  const text = revised.normalized
   const start = old.slice(0, left),
     end = old.slice(left + quote.length)
   if (!text.startsWith(start) || !text.endsWith(end)) return
-  const value = text.slice(left, text.length - end.length)
-  if (!value || value === quote || /[。!?;]/u.test(value) || value.length > fieldTextLimits.point) return
+  const right = text.length - end.length
+  if (right <= left) return
+  const value = revised.display(left, right)
+  if (!value || /[。!?;]/u.test(value) || value.length > fieldTextLimits.point) return
+  if (compact(value) !== text.slice(left, right)) return
+  if (compact(value) === quote &&
+      (old === text && point.normalize('NFKC').trim().replace(/[。!]+$/u, '') === value || old !== text)) return
   return value + (point.match(/[。！!]+$/u)?.[0] || '')
 }
 
@@ -188,7 +206,7 @@ export function outlineCorrection(session, draft) {
       if (!linked && !unique) continue
       if (elsewhere && !matches.length) continue
       const quote = unique
-        ? revisedQuote(point, needle, old.normalized, revised.normalized, matches[0])
+        ? revisedQuote(point, needle, old.normalized, revised, matches[0])
         : undefined
       if (!quote && unique && revised.occurrences(needle).length) continue
       const number = linked && replace ? replace(point, unique ? [] : others.map(other)) : undefined

@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { ArrowRight, MonitorOff, Search, X } from 'lucide-react'
 import { ModalLayer } from './ModalLayer'
 import { Corrections } from './Corrections.jsx'
+import { transcriptSpeaker } from './listen.js'
 import { changeParts } from './changeParts.js'
 import { currentSources, freshRepair, repairPreview, repairTicket } from './repair.js'
 import { publishScene } from './composition'
@@ -218,7 +219,7 @@ export function RepairDesk({
                 <button key={i} onClick={() => setDraft(edit(live, i))}>
                   <small>
                     {ids.includes(i) ? '当前画面 · ' : ''}第 {i + 1} 段　{live.records[i].at}{' '}
-                    {live.records[i].speaker}
+                    {transcriptSpeaker(live.records[i])}
                   </small>
                   {live.records[i].text}
                 </button>

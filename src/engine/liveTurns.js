@@ -4,6 +4,7 @@
 import { analysisInput, attachEvents, isPrivate } from '../meetingGraph.js'
 import { bindNoticeLead, literalTurn, mergeTopics, usableTurn, withholdRecordedOutline, writerContext } from '../topicFlow.js'
 import { sharedTerm } from '../speechRelations.js'
+import { firstIntroduction, openingBoundary } from './opening.js'
 import { dictatedDelta } from './dictated.js'
 import { bindProposals, screenSources } from './project.js'
 import { stageView } from '../editorial.js'
@@ -13,9 +14,11 @@ import { recapAnswer } from './recapAnswer.js'
 import { planningContinuation, planningNotes } from './planningNotes.js'
 import { adjacentPublicFinals, framedNotice, publicNotice } from './publicNotice.js'
 import { fieldWriter, group2 } from '../modelGroup.js'
-import { pictureNames } from '../motion/pictureNames.js'
+import { clockSubject, pictureNames } from '../motion/pictureNames.js'
 import { speakerFeeling } from '../motion/feelings.js'
-import { validRef } from './evidence.js'
+import { evidenceScope, introducedScope, unframedAdvice, validRef } from './evidence.js'
+import { checkedOutline } from './claimChecks.js'
+import { currentPoints } from './spokenEdits.js'
 import { chartTurn, fieldTextLimits, timeComparison } from '../live.js'
 import { unreliable } from '../statementChecks.js'
 import { afterSpokenNegation, openSpokenNegation, openSpokenQuestion, questionReset, surveyNotes, wetlandExtent } from './surveyNotes.js'
@@ -29,7 +32,7 @@ export const returnOnly = (text) =>
   ) && !/取消|决定|删|撤回|保密|不|更正|改为|通过|批准|确认|如果|怎么|为什么|是否/u.test(text)
 
 export function liveWait(text, busy = false) {
-  if (/(?:更正|撤回|取消|我收回|说错了|口误|改口)|^(?:再)?(?:回到|继续说)/u.test(text)) return 0
+  if (/(?:更正|修正|纠正|撤回|取消|我收回|说错了|说反了|口误|改口|(?:改|调整|换算|折算)(?:成|为|到|至))|^(?:再)?(?:回到|继续说)/u.test(text)) return 0
   // Open lists, fragments and connectors benefit from a little more context.
   if (text.length < 5 || /(?:如果|因为|除了|比如|以及|所以|但是|假设|还有|[,，、：:])\s*$/u.test(text))
     return 500
@@ -61,6 +64,7 @@ export function splitLiveTurn(a, b) {
       !!b.speakerReview ||
       isPrivate(a.text) ||
       isPrivate(b.text) ||
+      liveWait(a.text) === 0 ||
       liveWait(b.text) === 0 ||
       /^(?:然而|其实不|可是|不过|但是|反过来|恰恰相反)/u.test(b.text))
   )
@@ -258,6 +262,8 @@ export function localDictationText(session, ref) {
 }
 
 export function localCard(session, refs) {
+  const intro = firstIntroduction(session, refs)
+  if (intro) return intro
   if (refs.some((i) => localDictationText(session, i) !== session.records[i].text)) return
   const ref = refs.at(-1)
   if (followsQuestion(session, ref)) {
@@ -283,6 +289,8 @@ export function localCard(session, refs) {
 }
 
 export function localTurnBoundary(session, queued, ref) {
+  const opening = openingBoundary(session, queued, ref)
+  if (opening) return opening
   const row = localSource(session, ref)
   if (contextualNote(session, ref, row) === null) return { flush: !!queued.length, ready: true }
   if (row && openSpokenNegation(row.text)) return { flush: !!queued.length, ready: false }
@@ -312,6 +320,7 @@ function motionDirection(cue, text, row, span) {
   const excerpt = row.text.slice(span.start, span.end)
   if (!/^\p{L}{1,8}$/u.test(word) || text.indexOf(word) !== text.lastIndexOf(word) ||
       !excerpt.includes(word) || excerpt.indexOf(word) !== excerpt.lastIndexOf(word)) return
+  if (picture === 'clock' && !clockSubject(row.text, word, span.start + excerpt.indexOf(word))) return
   const direction = { word, picture }
   if (['left', 'right', 'map', 'quote'].includes(layout)) direction.layout = layout
   if (typeof emotion === 'string') {
@@ -348,6 +357,7 @@ function bindMotionCues(live, shadow, refs, result, outline, change) {
     const row = rows[ref]
     const record = live.records[ref]
     if (!row || record.imported || record.draft || record.provisional || row.text !== record.text ||
+        (cue.picture === 'clock' && introducedScope(live.records, ref)) ||
         !validRef({ sourceId: row.sourceId, revision: row.revision, start: span.start, end: span.end }, evidence))
       continue
     const direction = motionDirection(cue, text, row, span)
@@ -388,11 +398,17 @@ export function judgeTurn({
     !result ||
     !Array.isArray(result.outline) ||
     refs.length !== context?.turns?.length ||
+    refs.length !== ticket.refs.length ||
     !refs.length ||
     refs.some((i, pos) => {
       const row = live.records[i]
       return (
         !row?.recorded ||
+        row.draft ||
+        row.provisional ||
+        row.review ||
+        row.checking ||
+        row.captionCheck ||
         row.private ||
         row.withdrawn ||
         row.speakerReview ||
@@ -401,11 +417,17 @@ export function judgeTurn({
         isPrivate(row.text) ||
         i !== context.turns[pos].ref ||
         row.text !== context.turns[pos].text ||
+        row.text !== shadow.rows[i]?.text ||
         ticket.refs[pos]?.id !== shadow.rows[i]?.sourceId
       )
     })
   )
     return { stale: true }
+  // Revoking an earlier statement can be a *new* final, without changing
+  // the original row's journal version or invalidating its network ticket.
+  const screening = screenSources(live, shadow.rows)
+  const { blocked } = screening
+  if (refs.some(ref => blocked.has(ref))) return { stale: true }
   const recorded = refs.map((ref) => live.records[ref])
   const text = recorded.map((r) => r.text).join('\n')
   const fallback = withholdRecordedOutline(result.outline, previous, recorded)
@@ -414,6 +436,8 @@ export function judgeTurn({
   const revisit = refs.length === 1 && returnOnly(text)
   let outline =
     fallback || trouble || revisit ? [] : dictatedDelta(result.outline, previous, text, audit, live.outline)
+  if (outline.length) outline = checkedOutline(live, refs, result, shadow.rows, outline, blocked, screening)
+  outline = currentPoints(live, outline)
   // An optional supplementary pass may only insert a point with evidence
   // overlapping the requested gap. It cannot restate all of the first pass.
   if (focus) {
@@ -437,9 +461,13 @@ export function judgeTurn({
   }
   const extras = {}
   if (!focus && !trouble && !fallback) {
-    const proposals = bindProposals(result.proposals, context, shadow, ticket)
+    const trusted = (item) => refs.includes(item?.ref) &&
+      !introducedScope(live.records, item.ref) && !evidenceScope(live.records[item.ref].text) &&
+      !unframedAdvice(live.records[item.ref], live.records[item.ref].text, live.records, item.ref)
+    const proposals = bindProposals(Array.isArray(result.proposals) ? result.proposals.filter(trusted) : [], context, shadow, ticket)
     if (proposals.length) extras.suggestions = [...(live.suggestions || []), ...proposals].slice(-300)
-    if (result.events?.length) extras.semanticEvents = attachEvents(live, result.events, refs, writerModel)
+    const events = Array.isArray(result.events) ? result.events.filter(trusted) : []
+    if (events.length) extras.semanticEvents = attachEvents(live, events, refs, writerModel)
   }
   const coverage = revisit
     ? [{ ref: refs[0], start: 0, end: text.length, status: 'revisit' }]

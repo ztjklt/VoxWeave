@@ -1,5 +1,9 @@
+import { fillUsage, imageUsage, remainingImages } from './imageLimits.js'
+import { PhotoSource } from './CanvasFill.jsx'
+import { commonsAccess } from './photoAvailability.js'
 import React, { useState } from 'react'
 import { isCloud } from './ai.js'
+import { grantedProvider, imageProviderName, isImageProvider } from './artProvider.js'
 import { group2, groupName, groupSummary } from './modelGroup.js'
 import {
   AudioLines,
@@ -49,16 +53,21 @@ export function WorkStatus({
   disabled,
   drawing,
   stopDrawing,
+  inserts = [],
+  removeInsert,
 }) {
   const [open, show] = useState(false)
   const { speech, writer, records, outline } = session
   const n = records.length,
     k = outline.length
   const used = session.artJobs?.length || 0
-  const cloud = [speech, writer].some(isCloud) || !!session.artLimit
+  const photosOn = session.canvasFill?.photos
+  const cooling = photosOn && commonsAccess.remaining() > 0
+  const cloud = [speech, writer].some(isCloud) || !!session.artLimit || photosOn
   const manual = speech === 'local'
   const photos = [session.coverSource, ...Object.values(session.photos || {})].filter((p) => p?.automatic)
-  const generated = photos.filter((p) => p.generatedBy === 'openai').length
+  const generated = photos.filter((p) => isImageProvider(p.generatedBy))
+  const name = imageProviderName(grantedProvider(session))
   const pct = state.match(/(\d+)%/)?.[1]
   const local = !cloud && (writer === 'qwen' || speech.startsWith('whisper'))
   const summary = thinking ? '提炼观点中' : state ? state : k ? k + ' 个话题' : n ? '已收录' : '等待输入'
@@ -84,18 +93,31 @@ export function WorkStatus({
           <span>{summary}</span>
           <span>{saved ? '已保存' : session.saving ? '保存中' : '临时画布'}</span>
         </div>
-        {!!session.artLimit && (
+        {session.canvasFill && (photosOn || !!session.artLimit) && (
+          <div className="art-status" role="status">
+            <span>{fillUsage(session)}</span>
+            <small>
+              {[...(session.artJobs || []), ...(session.photoJobs || [])].some((j) => j.pending)
+                ? '原位补图中'
+                : cooling ? '图库限流，保留文字' : '按需补图'}
+            </small>
+            <button onClick={stopDrawing} title="已发送的请求仍可能计费">
+              关闭补图
+            </button>
+          </div>
+        )}
+        {!session.canvasFill && !!session.artLimit && (
           <div className="art-status" role="status">
             {drawing && <LoaderCircle size={13} className="spin" />}
             <span>
               {drawing
-                ? 'GPT 补图中 · ' + drawing
-                : used >= session.artLimit
-                  ? 'GPT 补图已达上限'
-                  : 'GPT 按需补图'}
+                ? name + ' 补图中 · ' + drawing
+                : !remainingImages(session.artLimit, used)
+                  ? name + ' 补图已达上限'
+                  : name + ' 按需补图'}
             </span>
             <small>
-              {used} / {session.artLimit} 次
+              {imageUsage(session.artLimit, used)}
             </small>
             <button onClick={stopDrawing} title="已发送的请求仍可能计费">
               关闭补图
@@ -134,16 +156,35 @@ export function WorkStatus({
                   : writer === 'qwen'
                     ? '提炼话题和要点，点击话题可查原文。'
                     : writer === group2
-                      ? session.threadMode ? groupSummary : 'Luna 提炼新发言，Sol 整理整份文字和导入的录音定稿。'
+                      ? session.threadMode
+                        ? groupSummary
+                        : 'Luna 提炼新发言，Sol 整理整份文字和导入的录音定稿。'
                       : '云端模型根据发言和已有提纲更新要点。'}
             </Job>
             <Job Icon={LayoutDashboard} label="画布 · 图表与配图" done={k} active={!!drawing}>
               程序排版并计算图表。
-              {session.autoArt === false
-                ? '自动配图已关闭。'
-                : '已匹配 ' + (photos.length - generated) + ' 张本机素材。'}
-              {generated > 0 && '已采用 ' + generated + ' 张 GPT 插图。'}
+              {session.canvasFill
+                ? '已原位补入 ' + inserts.length + ' 张图。'
+                : session.autoArt === false
+                  ? '自动配图已关闭。'
+                  : '已匹配 ' + (photos.length - generated.length) + ' 张本机素材。'}
+              {['openai', 'gemini'].map((id) => {
+                const count = generated.filter((photo) => photo.generatedBy === id).length
+                return count > 0 ? '已采用 ' + count + ' 张 ' + imageProviderName(id) + ' 插图。' : null
+              })}
             </Job>
+            {inserts.map((job) => (
+              <div key={job.key} className="slot-review">
+                <img src={job.src} alt="" />
+                <div>
+                  {job.source ? job.title : imageProviderName(job.provider) + ' 示意图'}
+                  {job.source && <PhotoSource job={job} />}
+                </div>
+                <button type="button" onClick={() => removeInsert(job)}>
+                  撤下
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </section>

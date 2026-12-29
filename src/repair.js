@@ -1,4 +1,4 @@
-import { screenSources } from './engine/project.js'
+import { publicSession } from './legacyPublication.js'
 import { fastMetric } from './engine/metrics.js'
 
 // Keep provenance on the presenter. Never copy row ids into a public frame.
@@ -40,7 +40,7 @@ export function freshRepair(ticket, session) {
 export function repairPreview(ticket, session, projection) {
   if (!freshRepair(ticket, session) || projection?.failed) return null
   const { index, text } = ticket
-  const { blocked } = screenSources(session, session.records)
+  const { blocked } = publicSession(session)
   if (blocked.has(index) || projection?.blocked?.has(index) || Array.from(text).length > 100) return null
   const metric = fastMetric({ text })
   return { kind: 'quote', source: '校对原话', text, metric: metric?.mark?.kind === 'pair' ? metric : null }

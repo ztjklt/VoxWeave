@@ -20,7 +20,7 @@ class SessionWhisper(WhisperModel):
     retry_full = False
 
     def draft_result(self, text, samples):
-        self.retry_full = (suspect_caption(text) or unreliable_draft(text, samples)
+        self.retry_full = (suspect_caption(text) or unreliable_draft(text, samples) or looping_decode(text, samples)
                            or draft_credit_tail(text))
         # Keep the last readable line. The next pass has more audio;
         # never block an incoming final to re-run this same partial.
@@ -72,6 +72,41 @@ class SessionWhisper(WhisperModel):
         return read()
 
 
+def looping_decode(text, samples):
+    """Flag sustained decoder loops, never a single repeated word or a short count."""
+    line = re.sub(r'[\W_]+', '', unicodedata.normalize('NFKC', text).casefold())
+    n = len(line)
+    if n < 18:
+        return False
+    # Do not interpret ordinary repetition as an error. Measure the length
+    # of a contiguous periodic span rather than occurrences across a talk.
+    dense = len(re.findall(r'[一-龥]', line)) > samples * 8 / 16000 + 6
+    for step in range(1, min(24, n // 3) + 1):
+        span = 0
+        for i in range(step, n):
+            span = span + 1 if line[i] == line[i-step] else 0
+            if span and span + step >= max(18, step * 3, n * .65):
+                if dense or (span + step >= 48 and span >= step * 6):
+                    return True
+    return False
+
+
+def review_loop(engine, audio, simplify, text):
+    """Preserve the first hypothesis and keep any alternate off the canvas."""
+    try:
+        region, _ = engine.transcribe(
+            audio, language='zh', beam_size=2, temperature=0, initial_prompt=None,
+            condition_on_previous_text=False, without_timestamps=False,
+            no_speech_threshold=.45, repetition_penalty=1.2)
+        other = simplify.convert(''.join(s.text for s in region if s.avg_logprob > -1)).strip()
+        if (meaningful(other) and not suspect_caption(other) and not unreliable_draft(other, len(audio))
+                and not looping_decode(other, len(audio)) and text != other):
+            return text + '\n' + other
+    except (RuntimeError, ValueError):
+        pass
+    return text
+
+
 def unreliable_draft(text, samples):
     # Incomplete counts can trigger decoder loops, e.g. a single Chinese
     # numeral repeated dozens of times. Retain the last readable preview.
@@ -87,12 +122,32 @@ def draft_credit_tail(text):
     return bool(re.search(r'中文字幕志愿者[\s：:]+[一-龥]{2,4}[。.]?\s*$', text))
 
 
+def active_voice_blocks(audio):
+    """Count 100 ms blocks for an already transcribed turn, not microphone VAD."""
+    frames = len(audio) // 1600
+    if not frames:
+        return 0
+    blocks = audio[:frames * 1600].reshape(-1, 1600)
+    power = np.mean(blocks ** 2, axis=1)
+    threshold = (280 / 32768) ** 2
+    # Many far-field voices sit below the absolute onset threshold. Use the
+    # lower decile as a local floor only for sustained, modulated recordings.
+    # Leave the padding check unchanged for brief replies or steady room tone.
+    if frames >= 20:
+        low, high = np.percentile(power, [10, 90])
+        if high > 3.5 * low and low > 0:
+            threshold = min(threshold, max((100 / 32768) ** 2, low * 2.25))
+    return int(np.count_nonzero(power > threshold))
+
+
 class Speakers:
     def __init__(self, path):
         import sherpa_onnx as so
         self.encoder = so.SpeakerEmbeddingExtractor(so.SpeakerEmbeddingExtractorConfig(
             model=path, num_threads=2, debug=False, provider='cpu'))
         self.centers = []
+        self.pending = []
+        self.stable = set()
 
     def embedding(self, audio):
         if len(audio) < 16000:
@@ -106,19 +161,36 @@ class Speakers:
         norm = np.linalg.norm(vector)
         return vector / norm if np.isfinite(norm) and norm > 1e-9 else None
 
-    def different_ends(self, audio):
+    def end_similarity(self, audio):
         # Compare two disjoint 2.4s windows only on longer turns, and require
         # at least 1.2s above the segmenter's energy floor in each. This is a
         # review hint, not a boundary estimate or separation of overlapping voices.
         if len(audio) < 5 * 16000:
-            return False
-        windows = (audio[:38400], audio[-38400:])
-        for part in windows:
-            power = np.mean(part.reshape(-1, 1600) ** 2, axis=1)
-            if np.count_nonzero(power > (280 / 32768) ** 2) < 12:
-                return False
+            return None
+
+        def edge(part, trailing):
+            # A turn can include release silence or a brief inhalation.
+            # Use disjoint windows. Never cross the midpoint or use a
+            # shorter active duration to force a match.
+            for offset in range(0, len(part) - 38400 + 1, 1600):
+                start = len(part) - offset - 38400 if trailing else offset
+                window = part[start:start + 38400]
+                if active_voice_blocks(window) >= 12:
+                    return window
+            return None
+
+        half = len(audio) // 2
+        windows = (edge(audio[:half], False), edge(audio[-half:], True))
+        if any(part is None for part in windows):
+            return None
         first, last = (self.embedding(part) for part in windows)
-        return first is not None and last is not None and np.dot(first, last) < .25
+        if first is None or last is None:
+            return None
+        return float(np.dot(first, last))
+
+    def different_ends(self, audio):
+        score = self.end_similarity(audio)
+        return score is not None and score < .25
 
     def analyze(self, audio):
         # Read only this turn's samples. In particular, never change the
@@ -128,26 +200,56 @@ class Speakers:
         frames = len(audio) // 1600
         if frames < 10:
             return None, 'short'
-        power = np.mean(audio[:frames * 1600].reshape(-1, 1600) ** 2, axis=1)
-        if np.count_nonzero(power > (280 / 32768) ** 2) < 6:
+        if active_voice_blocks(audio) < 6:
             return None, 'short'
         # Optional speaker analysis must not discard a successful transcript
         # if a short-window embedding cannot be computed.
         try:
             vector = self.embedding(audio)
-            changed = vector is not None and self.different_ends(audio)
+            ends = self.end_similarity(audio) if vector is not None else None
         except (RuntimeError, ValueError):
             return None, 'uncertain'
         if vector is None:
             return None, 'short' if len(audio) < 16000 else 'uncertain'
         # Keep the existing enrollment and identity thresholds. A suspected
         # switch deserves a manual check before either voice is enrolled.
-        if changed:
+        if ends is not None and ends < .25:
             return None, 'change'
-        return vector, None
+        return vector, None, ends
+
+    def distinct_return(self, vector, ends, nearest, score):
+        # A close match can be a second, similar-sounding voice. Require
+        # two long turns with compatible ends and at least one strong
+        # within-turn match. Only the audio from this session is used.
+        if ends is None or ends < .38 or not .38 <= score < .66:
+            return None
+        for _, previous, other, previous_quality in self.pending:
+            # Match by the normal confidence threshold plus a full
+            # uncertainty band (.52 - .38), clear of the competing voice.
+            if previous != nearest or float(other @ vector) < max(.66, score + .14):
+                continue
+            if max(ends, previous_quality) < .52:
+                continue
+            self.pending = [t for t in self.pending if t[1] != nearest]
+            if len(self.centers) >= 6:
+                return None, 'uncertain'
+            seed = vector + other
+            self.centers.append(seed / max(1e-9, np.linalg.norm(seed)))
+            return len(self.centers), None
+        # Allow two rounds of six subsequent accepted turns to return.
+        # For a voice heard only once, a marginal advantage over the
+        # match threshold cannot offset equally weak within-turn evidence.
+        self.pending.append((13, nearest, vector, ends))
+        if score < .52 or (nearest not in self.stable and score - .52 < .52 - ends):
+            return nearest + 1, 'uncertain'
+        return None
 
     def enroll(self, analysis, sample_count):
-        vector, reason = analysis
+        # Only an accepted turn can change this short-lived, in-memory
+        # record. The parallel analysis worker never touches the roster.
+        self.pending = [(ttl - 1, k, v, q) for ttl, k, v, q in getattr(self, 'pending', []) if ttl > 1]
+        self.stable = getattr(self, 'stable', set())
+        vector, reason, *quality = analysis
         if vector is None:
             return None, reason
         if not self.centers:
@@ -155,12 +257,17 @@ class Speakers:
             return 1, None
         scores = np.dot(self.centers, vector)
         k = int(scores.argmax())
+        if quality and sample_count >= 5 * 16000:
+            decision = self.distinct_return(vector, quality[0], k, scores[k])
+            if decision is not None:
+                return decision
         if scores[k] < .38:
             if len(self.centers) >= 6 or sample_count < 24000:
                 return None, 'short' if sample_count < 24000 else 'uncertain'
             self.centers.append(vector)
             return len(self.centers), None
         if scores[k] >= .52:
+            self.stable.add(k)
             mean = .8 * self.centers[k] + .2 * vector
             self.centers[k] = mean / max(1e-9, np.linalg.norm(mean))
         return k + 1, 'uncertain' if scores[k] < .52 else None
@@ -476,7 +583,9 @@ if __name__ == '__main__':
         gap_review = None
         gap_restored = False
         heard = None
-        if mode == 'final':
+        if mode == 'final' and looping_decode(text, len(audio)):
+            tentative, text = review_loop(engine, audio, simplify, text), ''
+        elif mode == 'final':
             decoded = text
             text = recover_prefix(engine, audio, simplify, text, request.get('witness'))
             first = text
@@ -496,8 +605,11 @@ if __name__ == '__main__':
                     heard, text = text, checked
         elif mode == 'draft':
             text = engine.draft_result(text, len(audio))
-        elif suspect_caption(text):
+        elif suspect_caption(text) or looping_decode(text, len(audio)):
             text = ''
+        # A second decode must go through the same publication check.
+        if text and looping_decode(text, len(audio)):
+            tentative, text, heard = '\n'.join(x for x in (heard, text) if x), '', None
         message = {'text': text, 'speaker': None}
         if heard:
             message['heard'] = heard

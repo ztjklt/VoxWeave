@@ -1,3 +1,4 @@
+import { syntheticMobile } from './fixtures/privacy.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { stageView } from '../src/editorial.js'
@@ -91,7 +92,7 @@ test('incomplete, ambiguous, sensitive, retracted and abstract material cannot c
       '请勿展示风机',
       '撤回风机的说法',
       '风机工程属于内部资料',
-      '电话 13800000000',
+      '电话 ' + syntheticMobile,
     ].map((text) => ({ records: [{ text }] })),
   ]) {
     assert.equal(plan(session(patch)), null, JSON.stringify(patch))

@@ -9,11 +9,12 @@ export function extractAfterStop(observedFinals) {
   const speakers = speakerSession([])
   const s = { writer: 'excerpt', speech: 'whisper-speakers', records: [], outline: [], sources: {} }
   const result = observedFinals.map(({ ms, text, speaker, speakerReview }, i) => {
+    const voice = speakers.identify(speaker, speakerReview)
     const record = {
       text,
       recorded: true,
-      speaker: speakers.identify(speaker, speakerReview).speaker,
-      speakerReview,
+      speaker: voice.speaker,
+      speakerReview: voice.review,
     }
     const turn = literalTurn(s, record, i) || appendExcerpt(s.outline, s.sources, record, i)
     const point =

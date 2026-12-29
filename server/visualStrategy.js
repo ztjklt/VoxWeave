@@ -5,10 +5,10 @@ import { reviewRelations } from './relationReview.js'
 
 function route(env, transport) {
   return (provider, model, effort, options = {}) =>
-    (_env, _original, args) => {
+    (context, _original, args) => {
       // Resolve credentials on each request. The Mac unlocks them lazily.
       const request = {
-        ...env,
+        ...(context || env),
         ...options,
         ...(provider === 'openai'
           ? { OPENAI_TEXT_MODEL: model }
@@ -83,8 +83,8 @@ function coversFirst(first, next) {
   )
 }
 
-export function createGroup2(env, transport = jsonResponse) {
-  const choose = route(env, transport)
+export function createGroup2(base, transport = jsonResponse) {
+  const choose = route(base, transport)
   const primary = choose('openai', luna, 'none')
   const structure = choose('openai', sol, 'low')
   const verify = choose('openai', sol, 'low', { textTimeoutMs: 10000 })
@@ -103,54 +103,69 @@ export function createGroup2(env, transport = jsonResponse) {
   }
   // Do not repeatedly stall live narration on the same rate-limited
   // secondary model. A later eligible turn can try again after the delay.
-  let verifyAfter = 0
+  let reviewLimit = { after: 0 }
   const limited = 'Sol 暂时受限（429），本段保留 Luna 提炼的要点，关键事实未复核'
-  async function outline(input) {
+  const incomplete = '关键事实复核未完成，已保留首轮结果'
+  function reviewFacts(env, input, limit) {
+    let throttled = false
+    // Observe the transport before liveDeepOutline turns an outage into a
+    // local draft. Only a failure of this review can start its cooldown.
+    return liveDeepOutline(env, input, async (...args) => {
+      try {
+        return await verify(...args)
+      } catch (error) {
+        if (error?.status === 429 || error?.rateLimited === true) {
+          const ms = error.retryAfterMs
+          const delay = Number.isFinite(ms) && ms > 0 ? Math.ceil(ms) : 60000
+          limit.after = Math.max(limit.after, Date.now() + delay)
+          throttled = true
+        }
+        throw error
+      }
+    }).then(
+      value => ({ value, throttled }),
+      () => ({ throttled }),
+    )
+  }
+  async function outline(input, env = base) {
     if (input.repair) return { ...(await liveDeepOutline(env, input, repair)), writerModel: flash }
+    // Late responses stay with the account that started this turn.
+    const limit = reviewLimit
     // Both calls read the same checked finals. For explicit facts in a live
     // scene there is no need to wait for the first model to start the second.
     // A speculative failure must be handled even when the first audit is empty.
     const drafting = liveDeepOutline(env, input, primary)
     const parallel = input.engineVersion === 2 && input.liveReview === true &&
       input.motionDirection === true && Array.isArray(input.turns) &&
-      Date.now() >= verifyAfter && explicitFact(input)
-    const review = parallel ? liveDeepOutline(env, input, verify).then(
-      (value) => ({ value }),
-      (error) => {
-        if (error?.status === 429) verifyAfter = Date.now() + (error.retryAfterMs || 60000)
-        return { error }
-      },
-    ) : null
+      Date.now() >= limit.after && explicitFact(input)
+    const review = parallel ? reviewFacts(env, input, limit) : null
     const first = await drafting
     const result = { ...first, writerModel: luna }
     if (result.warning?.startsWith('DeepSeek')) result.warning = 'Luna 暂未返回有效结果，已保留原文'
     if (!needsFactReview(input, first)) return result
-    if (Date.now() < verifyAfter) return { ...result, warning: limited }
-    let verifying = true
+    if (!review && Date.now() < limit.after) return { ...result, warning: limited }
+    const { value: second, throttled } = await (review || reviewFacts(env, input, limit))
+    if (throttled) return { ...result, warning: limited }
+    if (!second?.audit) return { ...result, warning: incomplete }
     try {
-      const checked = review && await review
-      if (checked?.error) throw checked.error
-      const second = checked ? checked.value : await liveDeepOutline(env, input, verify)
-      verifying = false
       if (coversFirst(first, second)) return { ...second, writerModel: sol }
       if (needsArbitration(first) && needsArbitration(second) && reserve(input.sessionId)) {
         const third = await liveDeepOutline(env, input, judge)
         if (coversFirst(first, third)) return { ...third, writerModel: astra }
       }
-      if (!second.audit) result.warning = '关键事实复核未完成，已保留首轮结果'
-    } catch (error) {
-      if (verifying && error?.status === 429) {
-        verifyAfter = Date.now() + (error.retryAfterMs || 60000)
-        result.warning = limited
-      } else result.warning = '关键事实复核未完成，已保留首轮结果'
+    } catch {
+      result.warning = incomplete
     }
     return result
   }
   return {
     outline,
-    architecture: (input) => reviewArchitecture(env, input, structure),
-    relations: (input) => reviewRelations(env, input, undefined, relation),
-    transcript: (input) =>
+    resetReviewLimit() {
+      reviewLimit = { after: 0 }
+    },
+    architecture: (input, env = base) => reviewArchitecture(env, input, structure),
+    relations: (input, env = base) => reviewRelations(env, input, undefined, relation),
+    transcript: (input, env = base) =>
       fromTranscript(env, input, (context, provider, args) =>
         structure(context, provider, { ...args, max: 4000 }),
       ),

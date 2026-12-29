@@ -2,11 +2,12 @@ import { illustrateRows, spokenQuestion } from './album.js'
 import { speakerFeeling } from './feelings.js'
 import { directWorkflow } from './workflow.js'
 import { directSpeech } from './director.js'
+import { describeChange, isSubject } from './partScore.js'
 
 // Project a performance only from text that survived the public graph. Never
 // read the presenter's transcript, notes, private deck or the previous graph.
 // Rebuilding from retained facts also removes a corrected / withdrawn value.
-export function stagePerformances(graph, order = [], directions) {
+export function stagePerformances(graph, order = [], directions, revised) {
   if (!graph.narrated || !['talk', 'auto'].includes(graph.sceneMode) || graph.bridge) return
   const rank = new Map(order.map((id, index) => [id, index]))
   const publicItems = graph.branches.flatMap((b) => b.groups.flatMap((g) => g.items))
@@ -14,6 +15,7 @@ export function stagePerformances(graph, order = [], directions) {
     .filter((p) => p.text)
     .sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
   const blocked = (p) =>
+    p.private || p.withdrawn || p.draft || p.provisional || p.speakerReview ||
     p.mark ||
     p.formula ||
     p.variable ||
@@ -114,6 +116,7 @@ export function stagePerformances(graph, order = [], directions) {
   const parts = new Map(entries.map((p) => [p.id, p]))
   const targets = new Map()
   const owners = new Map()
+  let correction
   for (const shot of shots) {
     const origin = parts.get(shot.owner),
       current = parts.get(shot.id)
@@ -121,8 +124,23 @@ export function stagePerformances(graph, order = [], directions) {
     // A specific object owns the drawing throughout the passage. The other
     // source nodes keep their public wording and can still be selected.
     const last = owners.get(shot.owner)
+    const changes = describeChange(shot, last)
+    if (revised?.has(shot.id) && shot.id === graph.activeId && isSubject(shot)) {
+      correction = {
+        id: shot.id,
+        owner: shot.owner,
+        action: 'revise',
+        phrase: current.text,
+        accent: shot.accent,
+        changed: changes.changed,
+        relabelled: changes.relabelled,
+        inspectIndex: null,
+        lookup: '',
+      }
+    }
     owners.set(shot.owner, {
       ...shot,
+      ...changes,
       phrase: current.text,
       ...(feelings.has(shot.id) && { feeling: feelings.get(shot.id) }),
       ...(deskShots.has(shot) && {
@@ -139,6 +157,19 @@ export function stagePerformances(graph, order = [], directions) {
     targets.set(shot.id, shot.owner)
   }
   if (!owners.size) return
+  // Rebuild the complete object in its original public order, then highlight
+  // the edited row. The new evidence may have arrived after later rows. No
+  // old statement, private record or prior graph is needed to recover them.
+  if (correction) {
+    const complete = owners.get(correction.owner)
+    owners.set(correction.owner, {
+      ...complete, ...correction,
+      priorCount: complete.items.length,
+      priorMain: complete.main || null,
+      priorFlip: complete.flip || 0,
+      priorSeparated: !!complete.separated,
+    })
+  }
   graph.branches = graph.branches.map((b) => ({
     ...b,
     groups: b.groups.map((g) => ({

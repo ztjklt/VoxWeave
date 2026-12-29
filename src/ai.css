@@ -64,12 +64,8 @@
   }
 }
 .ai-window header,
-.ai-window .key-label,
-.ai-window .key-actions,
-.ai-window .saved-key,
 .ai-window .route,
 .ai-window .ai-tabs,
-.ai-window .vendor-list,
 .ai-window .report-actions,
 .export-report,
 .ai-window .persist,
@@ -130,35 +126,13 @@
   font-size: 13px;
   font-weight: 510;
 }
-.ai-window .ai-tabs button:hover,
-.ai-window .vendor-list button:hover {
+.ai-window .ai-tabs button:hover {
   background: var(--soft);
 }
 .ai-window .ai-tabs button[aria-pressed='true'] {
   color: var(--accent);
   border-bottom-color: currentColor;
   font-weight: 650;
-}
-.ai-window .vendor-list {
-  gap: 4px;
-  padding: 4px;
-  background: #f3f5f9;
-  border-radius: 12px;
-}
-.vendor-list button {
-  height: 35px;
-  flex: 1;
-  gap: 7px;
-  color: #60687b;
-  font-size: 13px;
-  font-weight: 530;
-  border-radius: 9px;
-  padding: 0 4px;
-}
-.vendor-list button[aria-pressed='true'] {
-  background: white;
-  box-shadow: 0 1px 5px #25346118;
-  color: #18213c;
 }
 .ai-window .service-dot {
   flex-shrink: 0;
@@ -170,17 +144,9 @@
 .ai-window .service-dot.on {
   background: #13a36e;
 }
-.ai-window .connection {
-  margin: 25px 0 20px;
-}
-.ai-window .key-label {
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
 .ai-window strong {
   font-weight: 600;
 }
-.ai-window .key-label a,
 .ai-window .provider-link {
   font-size: 12px;
   color: #365de6;
@@ -189,12 +155,10 @@
   gap: 4px;
   text-decoration: none;
 }
-.ai-window .key-label a:hover,
 .ai-window .provider-link:hover,
 .ai-window .refs:hover {
   text-decoration: underline;
 }
-.ai-window .saved-key,
 .ai-window .key-input,
 .ai-window select {
   height: 43px;
@@ -211,22 +175,6 @@
   outline: 3px solid #335eff18;
   border-color: #7996f9;
 }
-.ai-window .saved-key {
-  height: auto;
-  min-height: 43px;
-  padding-block: 7px;
-  flex-wrap: wrap;
-  background: #f9fafc;
-  color: #656f84;
-}
-.ai-window .saved-key code {
-  font-size: 13px;
-  color: #29334e;
-}
-.ai-window .saved-key span {
-  margin-left: auto;
-  font-size: 12px;
-}
 .ai-window .persist {
   color: #606b81;
   margin-top: 13px;
@@ -240,10 +188,6 @@
   accent-color: var(--accent);
   width: 15px;
   height: 15px;
-}
-.ai-window .key-actions {
-  margin-top: 21px;
-  justify-content: flex-end;
 }
 .ai-window .plain {
   margin-right: auto;
@@ -431,6 +375,19 @@
   font-weight: 630;
   margin-bottom: 5px;
 }
+.report-preview {
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.report-preview summary {
+  color: var(--accent, #345eff);
+  cursor: pointer;
+}
+.report-preview > p {
+  margin: 10px 0 6px;
+  font-weight: 600;
+}
 .report-body .report-wait,
 .report-body .report-intro {
   display: flex;
@@ -597,13 +554,6 @@
   .ai-window .ai-tabs button svg {
     display: none;
   }
-  .ai-window .saved-key {
-    gap: 7px;
-    padding: 0 9px;
-  }
-  .ai-window .saved-key code {
-    font-size: 11px;
-  }
   .ai-window .route {
     gap: 8px;
   }
@@ -622,23 +572,8 @@
   .ai-window .report-actions .confirm {
     padding: 0 10px;
   }
-  .ai-window .vendor-list button {
-    font-size: 12px;
-  }
-}
-@media (max-width: 430px) {
-  .ai-window .vendor-list {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
 }
 @media (max-width: 360px) {
-  .ai-window .key-actions {
-    gap: 6px;
-  }
-  .ai-window .key-actions :is(.confirm, .secondary) {
-    padding-inline: 10px;
-  }
   .ai-window .route .provider-link {
     white-space: normal;
     text-align: left;
@@ -922,10 +857,7 @@
   .ai-window .ai-tabs {
     margin-bottom: 9px;
   }
-  .ai-window .connection {
-    margin: 10px 0;
-  }
-  .ai-window :is(.key-actions, .persist) {
+  .ai-window .persist {
     margin-top: 9px;
   }
   .ai-window footer {
@@ -938,3 +870,31 @@
     margin-bottom: 6px;
   }
 }
+
+.talk-models {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 13px 14px;
+  background: var(--panel-wash, var(--soft));
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.45;
+  margin-bottom: 10px;
+}
+.talk-models p { margin: 3px 0; font-size: 13px; }
+.talk-models small { color: var(--muted); font-size: 12px; }
+.talk-models button {
+  color: var(--accent);
+  background: var(--panel, white);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding: 7px 11px;
+  gap: 5px;
+  min-height: 38px;
+  white-space: nowrap;
+}
+.talk-models button:disabled { opacity: 1; background: transparent; border-color: transparent; }

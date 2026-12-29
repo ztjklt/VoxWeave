@@ -17,7 +17,6 @@ import {
   FileText,
   RefreshCw,
   ChevronDown,
-  ExternalLink,
   ArrowRight,
   Gauge,
   RotateCcw,
@@ -31,22 +30,16 @@ import {
   providerFor,
   usable,
   routeDefaults,
-  prefKey,
   reportGroups,
   reportMarkdown,
   serverAvailable,
 } from './ai'
+import { saveModelChoices, talkModels, talkModelState } from './modelPreferences.js'
 import { CostPanel } from './CostPanel'
 import { group2, groupSummary } from './modelGroup.js'
 import { downloadFile } from './sessions'
+import { KeySettings } from './KeySettings'
 
-const addresses = {
-  aliyun: 'https://help.aliyun.com/zh/model-studio/get-api-key/',
-  deepseek: 'https://platform.deepseek.com/api_keys',
-  gemini: 'https://aistudio.google.com/apikey',
-  openai: 'https://platform.openai.com/api-keys',
-}
-const storeNames = { env: '环境变量', keychain: '系统凭据库', memory: '仅本次服务', none: '未配置' }
 const icons = { minutes: FileText, writer: Workflow, art: Image, speech: AudioLines }
 function Frame({ title, close, children, icon: Icon, kind }) {
   return (
@@ -70,223 +63,6 @@ function Frame({ title, close, children, icon: Icon, kind }) {
   )
 }
 
-function Protocol({ status, choose, provider, update }) {
-  const meta = status.credentials[provider]
-  const storage = meta.storeLabel || storeNames.keychain
-  const [persist, keep] = useState(meta.canPersist),
-    [feedback, show] = useState(null),
-    [busy, wait] = useState(''),
-    [replacement, replace] = useState(false),
-    [filled, mark] = useState(false)
-  const input = useRef(null),
-    workspace = useRef(null)
-  const connect = async (action) => {
-    const secret = input.current?.value.trim() || ''
-    if (
-      action === 'remove' &&
-      !confirm(
-        '从 ' +
-          storeNames[meta.source] +
-          ' 移除本机使用的 ' +
-          vendors[provider] +
-          ' 密钥？这不会注销服务商账户。',
-      )
-    )
-      return
-    wait(action)
-    show(null)
-    try {
-      const next = await api('credentials', {
-        provider,
-        action,
-        secret,
-        persist,
-        workspace: workspace.current?.value.trim(),
-      })
-      update(next)
-      if (action !== 'test') {
-        replace(false)
-        mark(false)
-        if (input.current) input.current.value = ''
-      }
-      show({
-        ok: true,
-        checks: next.checks,
-        text:
-          next.notice ||
-          (action === 'save'
-            ? '已保存，立即生效'
-            : action === 'test'
-              ? '已连接，仅查询了模型列表。实际调用还需对应权限和余额。'
-              : '已移除本次配置'),
-      })
-    } catch (e) {
-      show({ text: e.message })
-    } finally {
-      wait('')
-    }
-  }
-  const editing = !meta.enabled || replacement
-  return (
-    <>
-      <div className="vendor-list" role="group" aria-label="服务商">
-        {Object.entries(vendors).map(([p, name]) => (
-          <button
-            key={p}
-            disabled={!!busy}
-            aria-pressed={provider === p}
-            aria-description={status[p] ? '已配置' : '未配置'}
-            onClick={() => choose(p)}
-          >
-            <span className={'service-dot' + (status[p] ? ' on' : '')} />
-            {name}
-          </button>
-        ))}
-      </div>
-      <div className="connection">
-        <div className="key-label">
-          <strong>{vendors[provider]} API Key</strong>
-          <a href={addresses[provider]} target="_blank" rel="noopener noreferrer">
-            获取密钥 <ExternalLink size={13} />
-          </a>
-        </div>
-        {editing ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (filled && !busy) connect('save')
-            }}
-          >
-            {provider === 'aliyun' && (
-              <input
-                className="key-input"
-                style={{ marginBottom: 9 }}
-                type="text"
-                spellCheck={false}
-                autoComplete="off"
-                aria-label="北京工作空间 ID"
-                placeholder="北京地域 · 工作空间 ID"
-                ref={workspace}
-                maxLength={63}
-                disabled={!!busy}
-              />
-            )}
-            <input
-              ref={input}
-              className="key-input"
-              aria-label={vendors[provider] + ' API Key'}
-              type="password"
-              disabled={!!busy}
-              spellCheck={false}
-              autoComplete="new-password"
-              placeholder={'粘贴 ' + vendors[provider] + ' 密钥'}
-              maxLength={1024}
-              onChange={(e) => {
-                mark(!!e.target.value.trim())
-                show(null)
-              }}
-            />
-            <label className="persist">
-              <input
-                type="checkbox"
-                checked={persist}
-                disabled={!meta.canPersist || !!busy}
-                onChange={(e) => keep(e.target.checked)}
-              />
-              {meta.canPersist ? '保存到' + storage : storage + '不可用，仅在本次服务中使用'}
-            </label>
-            <div className="key-actions">
-              {replacement && (
-                <button
-                  type="button"
-                  className="plain"
-                  disabled={!!busy}
-                  onClick={() => {
-                    replace(false)
-                    mark(false)
-                    show(null)
-                  }}
-                >
-                  取消
-                </button>
-              )}
-              <button
-                type="button"
-                className="secondary"
-                disabled={!!busy || !filled}
-                onClick={() => connect('test')}
-              >
-                {busy === 'test' ? '测试中…' : '测试连接'}
-              </button>
-              <button className="confirm" disabled={!filled || !!busy}>
-                {busy === 'save' ? '保存中…' : '保存密钥'}
-              </button>
-            </div>
-          </form>
-        ) : (
-          <>
-            <div className="saved-key">
-              <KeyRound size={16} />
-              <code>•••• •••• •••• {meta.tail}</code>
-              <span>
-                {meta.deferred
-                  ? meta.locked
-                    ? '未授权 · 点「测试连接」重试'
-                    : storage + ' · 已保存'
-                  : meta.source === 'keychain' ? storage : storeNames[meta.source]}
-              </span>
-            </div>
-            <div className="key-actions">
-              {meta.source !== 'env' && (
-                <button className="plain remove" disabled={!!busy} onClick={() => connect('remove')}>
-                  移除
-                </button>
-              )}
-              <button
-                className="secondary"
-                disabled={!!busy}
-                onClick={() => {
-                  replace(true)
-                  show(null)
-                }}
-              >
-                替换密钥
-              </button>
-              <button className="confirm" disabled={!!busy} onClick={() => connect('test')}>
-                {busy === 'test' ? '测试中…' : '测试连接'}
-              </button>
-            </div>
-          </>
-        )}
-        {feedback && (
-          <div role="status" className={feedback.ok ? 'ai-ok' : 'ai-error'}>
-            {feedback.text}
-            {!!feedback.checks?.length && (
-              <div className="check-list">
-                {feedback.checks.map((c) => (
-                  <span className={c.listed ? 'listed' : ''} key={c.label}>
-                    {c.label} · {c.listed ? '已列出' : '未列出'}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="ai-note">
-        <ShieldCheck size={16} />
-        <span>
-          {provider === 'openai'
-            ? '文字默认使用 GPT-4o mini。生图每次一张省量档，可在「配图 → 自动匹配」为本场开启 GPT 补图。'
-            : provider === 'aliyun'
-              ? 'Fun-ASR 实时听写使用北京地域，需填写工作空间 ID 和对应 API Key。'
-              : '每个服务商只使用自己的密钥。'}
-          密钥由本机服务保管，独立投影窗口和手机遥控不显示密钥。
-        </span>
-      </div>
-    </>
-  )
-}
 const modelTasks = ['speech', 'writer', 'minutes', 'art']
 const modelTabs = [
   ['session', '本次使用', PanelsTopLeft],
@@ -385,21 +161,20 @@ export function ModelReviews({ writer, structure, relations, setStructure, setRe
 function ModelRoutes({ status, openKeys, onChange }) {
   const [pref, set] = useState(() => routeDefaults(status))
   const [feedback, report] = useState(null)
-  function change(task, id) {
-    // Preserve unrelated preferences even when a service is temporarily unavailable.
-    let previous
+  const { missing, selected } = talkModelState(status, pref)
+  function save(choices, text) {
     try {
-      previous = JSON.parse(localStorage.getItem(prefKey))
-    } catch {}
-    try {
-      localStorage.setItem(prefKey, JSON.stringify({ ...previous, [task]: id }))
+      saveModelChoices(choices, status)
     } catch {
-      report({ error: true, text: '无法在本机保存设置' })
+      report({ error: true, text: '无法保存选择，请检查本机存储和服务状态' })
       return
     }
-    set({ ...pref, [task]: id })
-    report({ text: '已保存' + routes[task].label + '的默认选择' })
-    onChange(task)
+    set({ ...pref, ...choices })
+    report({ text })
+    for (const task of Object.keys(choices)) onChange(task)
+  }
+  function change(task, id) {
+    save({ [task]: id }, '已保存' + routes[task].label + '的默认选择')
   }
   function providerInfo(task, id) {
     const provider = providerFor(id)
@@ -421,6 +196,25 @@ function ModelRoutes({ status, openKeys, onChange }) {
   }
   return (
     <div className="route-list">
+      {serverAvailable && (
+        <section className="talk-models" aria-label="演讲常用组合">
+          <div>
+            <strong>演讲常用组合</strong>
+            <p>百炼听写 · DeepSeek Flash 整理 · Gemini 生图</p>
+            <small>{missing.length
+              ? '还需配置' + missing.map(id => vendors[id]).join('、')
+              : '保留纪要设置。新场次按需生图和搜实景，默认不限次数，可在配图中调整。'}</small>
+          </div>
+          {missing.length ? (
+            <button type="button" onClick={() => openKeys(missing[0])}>配置密钥</button>
+          ) : (
+            <button type="button" disabled={selected} onClick={() =>
+              save(talkModels, '已保存演讲组合。新画布沿用以上设置。')}>
+              {selected ? <><Check size={15}/> 已选用</> : '设为默认'}
+            </button>
+          )}
+        </section>
+      )}
       {modelTasks.map((task) => (
         <ModelRow
           key={task}
@@ -475,7 +269,7 @@ export function AiSettings({
   const tabs = modelTabs.filter(([id]) =>
     id === 'session' ? !!sessionOptions : id === 'routes' || serverAvailable,
   )
-  const [provider, choose] = useState(initial)
+  const [provider, choose] = useState(initialTab === 'keys' ? initial : null)
   const [selected, page] = useState(initialTab)
   const tab = tabs.some(([id]) => id === selected) ? selected : 'routes'
   const [status, set] = useState()
@@ -509,7 +303,10 @@ export function AiSettings({
               key={id}
               aria-pressed={tab === id}
               data-initial-focus={tab === id ? '' : undefined}
-              onClick={() => page(id)}
+              onClick={() => {
+                choose(null)
+                page(id)
+              }}
             >
               <Icon size={15} />
               {label}
@@ -555,7 +352,7 @@ export function AiSettings({
             读取本机配置…
           </p>
         ) : tab === 'keys' ? (
-          <Protocol key={provider} provider={provider} status={status} choose={choose} update={set} />
+          <KeySettings initial={provider} status={status} update={set} />
         ) : (
           <ModelRoutes
             status={status}
@@ -604,12 +401,13 @@ function Item({ item, rows }) {
     </li>
   )
 }
-export function Minutes({ source, report, commit, close, settings, live, recording, suggested }) {
+export function Minutes({ source, report, commit, close, settings, live, recording, suggested, permitted, refresh }) {
   const [status, set] = useState(null),
     [model, pick] = useState('deepseek-flash'),
     [error, fail] = useState(''),
     [busy, wait] = useState(false),
-    [copied, copy] = useState(false)
+    [copied, copy] = useState(false),
+    [showRows, expand] = useState(false)
   const { title, rows } = source
   const cancel = useRef(null),
     scroll = useRef()
@@ -629,10 +427,22 @@ export function Minutes({ source, report, commit, close, settings, live, recordi
       .catch((e) => fail(e.message))
     return () => cancel.current?.abort()
   }, [])
+  const valid = permitted()
+  useEffect(() => {
+    if (!valid) cancel.current?.abort()
+  }, [valid])
+  if (!valid) return (
+    <Frame title="AI 纪要" icon={Sparkles} close={close} kind="report">
+      <div className="ai-scroll report-body">
+        <p role="alert">原文或公开范围已变，旧预览已停用。已发出的内容无法从服务商撤回。</p>
+      </div>
+      <footer><button className="confirm" onClick={refresh}>重新预览</button></footer>
+    </Frame>
+  )
   const provider = providerFor(model),
     ok = status && usable(status, model)
   const generate = async () => {
-    if (!ok || busy) return
+    if (!ok || busy || !permitted()) return
     const controller = new AbortController()
     cancel.current = controller
     wait(true)
@@ -644,7 +454,7 @@ export function Minutes({ source, report, commit, close, settings, live, recordi
         { provider, model, title, records: rows.map(({ speaker, text }) => ({ speaker, text })) },
         controller.signal,
       )
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && permitted()) {
         commit(result.report)
         scroll.current?.scrollTo(0, 0)
       }
@@ -661,11 +471,23 @@ export function Minutes({ source, report, commit, close, settings, live, recordi
         <div className="report-top">
           <h3>{title}</h3>
           <small>
-            {live ? (rows.some((row) => row.at) ? '现场记录' : '手动提纲') : '示例访谈'} · {rows.length} 段
+            {live ? (source.recorded ? '现场记录' : '手动提纲') : '示例访谈'} · {rows.length} 段
             {recording ? ' · 仅含打开时已完成的发言' : ''}
             {report ? ' · ' + report.model : ''}
           </small>
         </div>
+        {!!source.omitted && <small>已排除 {source.omitted} 段非公开、待核或失效记录。</small>}
+        {!!rows.length && !busy && (
+          <details className="report-preview" onToggle={e => expand(e.currentTarget.open)}>
+            <summary>核对发送给 {vendors[provider]} 的标题与 {rows.length} 段文字</summary>
+            {showRows && <>
+              <p>{title}</p>
+              <ol>{rows.map((row, i) => (
+                <li key={i}>{row.speaker && <strong>{row.speaker}　</strong>}{row.text}</li>
+              ))}</ol>
+            </>}
+          </details>
+        )}
         {busy ? (
           <div className="report-wait">
             <LoaderCircle size={24} className="spin" />
@@ -707,6 +529,7 @@ export function Minutes({ source, report, commit, close, settings, live, recordi
             <p>
               {rows.length
                 ? '提炼核心观点、会议决定、行动项和待讨论问题。展开每条依据即可核对原文。'
+                : source.omitted ? '当前没有可发送的发言。请先在转写中核对。'
                 : '开始收音、导入录音或补充文字后，再来生成纪要。'}
             </p>
           </div>
@@ -722,7 +545,7 @@ export function Minutes({ source, report, commit, close, settings, live, recordi
           <div className="export-report">
             <button
               onClick={() =>
-                navigator.clipboard
+                permitted() && navigator.clipboard
                   .writeText(markdown)
                   .then(() => copy(true))
                   .catch(() => fail('无法使用剪贴板，请导出纪要'))
@@ -733,7 +556,7 @@ export function Minutes({ source, report, commit, close, settings, live, recordi
             </button>
             <button
               onClick={() =>
-                downloadFile(
+                permitted() && downloadFile(
                   title + ' · AI 纪要.md',
                   new Blob([markdown], { type: 'text/markdown;charset=utf-8' }),
                 )
@@ -781,7 +604,7 @@ export function Minutes({ source, report, commit, close, settings, live, recordi
           )}
         </div>
         <small>
-          生成时将标题、文字和发言人标签发送给 {vendors[provider]}，可能产生费用。不会上传音频或图片。
+          生成时将标题、文字{rows.some(row => row.speaker) ? '和发言人标签' : ''}发送给 {vendors[provider]}，可能产生费用。不会上传音频、图片、讲者备注或本机复听稿。
         </small>
       </footer>
     </Frame>

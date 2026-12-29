@@ -6,12 +6,17 @@ import {
   forecastSlots,
   isPrivate,
 } from './meetingGraph.js'
-import { chartTurn, parseNotes } from './live.js'
+import { chartTurn, fieldTextLimits, parseNotes } from './live.js'
 import { seriesFor } from './series.js'
 import { appendRecording } from './terms.js'
 import { reportSource } from './ai.js'
 import { adjacentPublicFinals, framedNotice } from './engine/publicNotice.js'
 import { projectionPolicy } from './stageRelations.js'
+import { unfinishedName } from './engine/clauseCoverage.js'
+import { evidenceScope, introducedScope, unframedAdvice } from './engine/evidence.js'
+import { describeAmount, sameFact } from './engine/spokenValues.js'
+import { headingRisk, subjectName } from './engine/claimChecks.js'
+import { publicSession } from './legacyPublication.js'
 
 // Stable session-local identities. Labels stay compatible with the existing
 // source and artwork dictionaries. Never collapse ambiguous legacy headings.
@@ -179,12 +184,46 @@ export function bindNoticeLead(card, records, ref) {
   return card
 }
 
+// A later measure can have the same unit as a confirmed correction.
+// Preserve its literal owner when the writer supplied only the attribute.
+// Never rename an existing category or add words absent from the final.
+function measureHeading(s, item, ref, previous) {
+  if (!s.id || s.corrected || s.summaryReview || s.needsReview || s.showcase ||
+      !Array.isArray(s.spokenEdits) || !s.spokenEdits.length ||
+      !Number.isSafeInteger(ref) || ref !== s.records?.length - 1 ||
+      noticeLeads.has(item) || item.points.length !== 1 || item.pointSources?.length !== 1 || item.pointSources[0] !== ref ||
+      Object.keys(item).some(k => !['label', 'points', 'pointSources'].includes(k))) return
+  const point = item.points[0], row = s.records[ref]
+  const claim = describeAmount(point)
+  if (!claim || !claim.attribute || item.label !== claim.attribute || claim.prefix !== claim.subject + item.label ||
+      claim.prefix.length > fieldTextLimits.heading || !subjectName(claim.prefix) ||
+      !recordedFinal(row) || clean(row.text) !== point || uncertain.test(point) || evidenceScope(point) ||
+      introducedScope(s.records, ref) || headingRisk(claim.prefix, point, row.text)) return
+  const owner = matches(s.outline, claim.subject)
+  if (owner.length !== 1 || owner[0].points.length !== 1 ||
+      [item.label, claim.prefix].some(label =>
+        [...s.outline, ...previous].some(b => key(b.label) === key(label)) ||
+        [s.sources, s.photos, s.citations, s.reactions, s.emphasis].some(dict => dict && Object.hasOwn(dict, label)))) return
+  const branch = owner[0], before = describeAmount(branch.points[0]), at = branch.pointSources?.[0]
+  if (!before || before.subject !== claim.subject || !before.attribute || sameFact(before, claim) ||
+      before.unit !== claim.unit || before.time !== claim.time || !Number.isSafeInteger(at) || at >= ref ||
+      s.records[at]?.speaker !== row.speaker || !s.spokenEdits.some(e => e?.kind === 'value' &&
+        e.editSession === s.id && e.topicId === branch.topicId && e.at === at && e.after === branch.points[0])) return
+  const visible = publicSession(s)
+  const refs = visible.currentRefs(branch.label, [])
+  if (refs.length === 1 && refs[0] === at && visible.branches.includes(branch) &&
+      visible.headingAllowed(branch) && visible.available(ref) &&
+      visible.allowed(claim.prefix) && visible.allowed(point)) return claim.prefix
+}
+
 // Merge only the writer's delta into the complete session. Keep source rows,
 // even for a literal repeat. Splitting a full topic must never discard a point.
 export function mergeTopics(session, incoming, refs, previous = []) {
   if (refs.length === 1 && incoming.length === 1) {
     const replacement = restatedPolicy(session, incoming[0], refs[0])
     if (replacement) return replacement
+    const label = measureHeading(session, incoming[0], refs[0], previous)
+    if (label) incoming = [{ ...incoming[0], label }]
   }
   const outline = [...session.outline]
   const sources = { ...session.sources }
@@ -291,8 +330,18 @@ export function literalTurn(session, record, index) {
   if (yearCorrection.test(record.text.trim()) &&
       policyCorrections(session).some((c) => c.ref + 1 === index))
     return { outline: session.outline, sources: session.sources, active: -1 }
+  // The same guard applies to short verbatim turns, local fallback after
+  // the budget limit, and rebuilds after a transcript correction.
+  if (record.recorded && unframedAdvice(record, record.text, session.records, index))
+    return {
+      outline: session.outline, sources: session.sources, active: -1,
+      reason: '这句可能接着转述他人意见，已保留原话，请先核对来源。',
+    }
   if (!usableTurn(record) || session.needsReview) return null
   const text = clean(record.text)
+  // Let the excerpt selector keep an earlier complete sentence, without
+  // turning the incomplete name into an agenda item or a return cue.
+  if (record.recorded && unfinishedName(text)) return null
   const agenda = agendaTopics(text)
   if (agenda) return mergeTopics(session, agenda, [index])
   if (/^第?[一二三四五六七八九十1-9]/u.test(text) && session.records?.length) {
@@ -493,8 +542,16 @@ export function topicStructure(session, rules = [], emphasize = true) {
   for (const g of groups) {
     g.count = rows.filter((r) => r.text.includes(g.label)).length
   }
-  const report =
-    session.aiReport && session.aiReport.stamp === reportSource(session).stamp ? session.aiReport : null
+  const source = session.aiReport && reportSource(session)
+  let report = source && session.aiReport.stamp === source.stamp ? session.aiReport : null
+  if (report && source.omitted) {
+    // Minutes use compact, one-based positions. The canvas always uses the
+    // original recording positions, including any omitted private turns.
+    const restore = item => !Array.isArray(item?.refs) ? item : {
+      ...item, refs: item.refs.map(n => (source.indices[n - 1] ?? -1) + 1),
+    }
+    report = { ...report, topics: report.topics?.map(restore), decisions: report.decisions?.map(restore) }
+  }
   const focus = emphasize
     ? emerging(session, rows, new Set([...blocked, ...groups.map((g) => g.label)]), report)
     : undefined

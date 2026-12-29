@@ -1,3 +1,4 @@
+import { mentionsWording } from '../illustrationLexicon.js'
 import { hiddenSpeech } from '../speechRelations.js'
 import { disputed, isQuestion, unreliable } from '../statementChecks.js'
 
@@ -46,6 +47,7 @@ function blocked(row) {
     row.verifiedShort ||
     row.speakerReview ||
     hiddenSpeech(row.text) ||
+    mentionsWording(row.text) ||
     !row.text.trim() ||
     isQuestion(row.text) ||
     unreliable.test(row.text) ||

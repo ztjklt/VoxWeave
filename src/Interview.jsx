@@ -95,7 +95,7 @@ export function InterviewPicker({
   const selection = excerpt || current?.text || ''
   const card = makeCard(rows, index, question, selection, names)
   const filtered = rows
-    .filter((r) => [r.speaker, r.at, r.text].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    .filter((r) => r.text && [r.speaker, r.at, r.text].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
     .reverse()
   const count = Array.from(selection).length
   useEffect(() => {
@@ -129,7 +129,7 @@ export function InterviewPicker({
           访谈取句
         </strong>
         <small>
-          {demo ? '示例访谈' : '已定稿'} · {rows.length} 段
+          {demo ? '示例访谈' : '可展示原话'} · {rows.filter(r => r.text).length} 段
         </small>
         <button aria-label="关闭取句" onClick={close}>
           <X size={19} />
@@ -189,7 +189,7 @@ export function InterviewPicker({
                 {rows
                   .slice(0, index)
                   .reverse()
-                  .filter((r) => Array.from(r.text).length <= promptLimit)
+                  .filter((r) => r.text && Array.from(r.text).length <= promptLimit)
                   .map((r) => (
                     <option key={r.index} value={r.index}>
                       {r.at || '第 ' + (r.index + 1) + ' 段'}　{r.text}

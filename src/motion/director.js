@@ -28,6 +28,7 @@ const printing =
 const layer =
   /底色|底图|底纹|底版|底板|线稿|图案|纹理|插画|文字层?|图层|烫金|压纹|标题|背景(?:色)?|前景|边框|剪影|印章|覆膜|构图|油墨|水印|留白|色块|版式|纸张/gu
 const flip = /翻(?:转|到|开|回|过来|过去|面)|背面|正面|反面|旋转|折叠|对折|展开/u
+const assemble = /合起来|合回|合成(?:一(?:张|份|幅|个|体)|整张|整体)|合为一(?:张|体)?|合并(?:(?:所有|这些|全部)?图层|各层|起来|(?=[,。!]|$))|叠回|重新叠(?:在一起|起来)|收拢|恢复(?:成|为)?(?:原样|整张|卡面)/u
 const explain =
   /(?:举(?:个|一?个)?例(?:子)?|譬如|例如|比如(?:说)?|比方说|举例来说|原因是|因为|意思是|也就是说|换句话说|具体来(?:讲|说)|解释一下|通俗地说|首先|其次|最后|第一点|第二点|第三点|一方面|另一方面)/u
 
@@ -149,12 +150,13 @@ function billShot(state, t, pending, replace) {
     }
     if (index != null) {
       if (!items[index] || (nums.length === 2 && nums[0].value !== items[index].value)) return
-      items[index] = { ...items[index], value: n.value }
+      items[index] = { ...items[index], value: n.value, ...(n.label && { label: n.label }) }
     } else {
       if (!main || (nums.length === 2 && nums[0].value !== main)) return
       main = n.value
     }
-    return { action: 'revise', main, items, accent: n.raw }
+    return { action: 'revise', main, items, accent: n.raw,
+      ...(index == null && /总额|总价|合计|总金额/u.test(t) && { statedTotal: true }) }
   }
   if (nums.length) {
     if (
@@ -175,10 +177,12 @@ function billShot(state, t, pending, replace) {
       }
       let index = n.position
       if (index == null && n.label) {
-        const match = items.findIndex(
-          (item) => item.value === n.value && (!item.label || item.label === n.label),
-        )
-        if (match >= 0) index = match
+        const matches = items.flatMap((item, i) =>
+          item.value === n.value && (!item.label || item.label === n.label) ? [i] : [])
+        // A price is not an identity. Two equal amounts cannot determine
+        // which line owns a newly mentioned product without an ordinal.
+        if (matches.length > 1) return
+        if (matches.length) index = matches[0]
       }
       index ??= items.length
       if (index > items.length || (items[index] && items[index].value !== n.value)) return
@@ -199,7 +203,16 @@ function billShot(state, t, pending, replace) {
     accent = t.match(/第[一二两三四五六七八九十0-9]+笔|另一笔|又一笔|还有一笔|两笔|明细/u)?.[0] || state.label
   if (compare.test(t) && items.length > 1) action = 'compare'
   if (replace != null && target === replace && items[replace]) action = 'revise'
-  return { main, items, accent, action }
+  const lookup = t.match(/搜不到|查不到|找不到/u)?.[0] ||
+    (!nums.length && t.match(/(?:找到|查到|找出|翻出|翻出来|查出)([一二两三四五六七八九十\d]+笔)/u)?.[0])
+  const inspectIndex = action === 'inspect' && target != null && items[target] ? target : null
+  const count = t.match(/(?:找到|查到|找出|翻出(?:来)?|查出|总共|一共|共有?|合计|分成|分为|包含)([一二两三四五六七八九十百0-9]{1,3})笔/u)
+  const expected = count && Number(normalizeFormulaNumber(count[1]))
+  return {
+    main, items, accent, action, lookup: lookup || '', inspectIndex,
+    ...(Number.isSafeInteger(expected) && expected > 0 && { expected }),
+    ...(main && !state.main && /总额|总价|合计|总金额|总共|共计|一共/u.test(t) && { statedTotal: true }),
+  }
 }
 
 function short(s, limit = 12) {
@@ -222,6 +235,8 @@ function printShot(state, t) {
     items[i] = item(parts.at(-1))
     return { items, accent: parts.at(-1), action: 'revise' }
   }
+  if (assemble.test(t) && items.length && parts.every(part => part === '图层'))
+    return { items, action: 'collapse', accent: t.match(assemble)[0], separated: false }
   const cue = t.match(flip) || t.match(inspect)
   const process = t.match(tool) || t.match(printing)
   if (
@@ -239,7 +254,11 @@ function printShot(state, t) {
   if (/翻(?:到|至|成|过来是|过去是)?(?:卡片的?)?(?:背|反)面|看(?:看)?(?:背|反)面/u.test(t)) side = 1
   else if (/翻回|翻到正面|看(?:看)?正面/u.test(t)) side = 0
   else if (/翻(?:过来|过去|面|转)/u.test(t)) side = 1 - side
-  return { items, action, flip: side, accent: cue?.[0] || parts.at(-1) || process?.[0] || state.label }
+  // A turn reunites the registered plates before the stock turns over.
+  // Otherwise leave an exploded view in place until the speaker closes it.
+  const separated = side === 0 && items.length > 1 && (parts.length > 0 || state.separated === true)
+  const inspectIndex = action === 'inspect' && parts.length === 1 ? items.findIndex(i => i.value === parts[0]) : null
+  return { items, action, flip: side, separated, inspectIndex, accent: cue?.[0] || parts.at(-1) || process?.[0] || state.label }
 }
 function ideaShot(state, t) {
   const re = revise.test(t)
@@ -250,7 +269,8 @@ function ideaShot(state, t) {
         /^.*?(?:换句话说|也就是说|举个例子|例如|比如说?|反例是|原因是|意思是|但是|然而|改成|改为|更正为|而是|应该是|正确的是|观点是|结论是|我认为|我觉得|核心是|主张是|概念叫)[:,]?/u,
         '',
       )
-      .replace(/^.{1,14}(?:时|时候),/u, ''),
+      .replace(/^.{1,14}(?:时|时候),/u, '')
+      .replace(/^(?:首先|其次|最后|第[一二三四五六七八九十\d]+点|一方面|另一方面)[,:]?/u, ''),
     18,
   )
   const items = state.items.slice()
@@ -259,8 +279,17 @@ function ideaShot(state, t) {
     return { action: 'revise', items: [], accent: phrase, label: phrase }
   }
   if (!cue && !idea.test(t) && !claim.test(t) && !revisit.test(t)) return
-  if (cue && phrase && phrase !== state.label && !items.some((i) => i.value === phrase))
-    items.push(item(phrase))
+  if (cue && phrase && phrase !== state.label && !items.some((i) => i.value === phrase)) {
+    const role = /反例/u.test(cue[0]) ? '反例'
+      : /反驳/u.test(cue[0]) ? '反驳'
+        : /相比|比较|对比|对照|区别/u.test(cue[0]) ? '对照'
+          : compare.test(cue[0]) ? '转折'
+            : /因为|原因/u.test(cue[0]) ? '原因'
+              : /例|譬如|比如|比方/u.test(cue[0]) ? '举例'
+                : /首先|其次|最后|第.+点/u.test(cue[0]) ? '步骤'
+                  : /方面/u.test(cue[0]) ? '并列' : '解释'
+    items.push({ ...item(phrase), role })
+  }
   return {
     items,
     action: cue ? (compare.test(t) ? 'compare' : 'expand') : 'focus',
@@ -316,7 +345,12 @@ export function directSpeech(rows) {
     const { id } = row
     if (ids.has(id)) continue
     ids.add(id)
-    const topic = subject(t)
+    let topic = subject(t)
+    // A named printed product can belong to the existing receipt. Require
+    // both a literal price and a product name attached to a known amount.
+    if (topic?.kind === 'print' && active?.kind === 'receipt' &&
+      amounts(t).some(n => n.label?.includes(topic.label) &&
+        active.items.some(item => item.value === n.value))) topic = undefined
     const back = revisit.test(t)
     // One neutral aside is common during a demonstration. Require a
     // specific craft action to continue after it; never cross a hidden row.

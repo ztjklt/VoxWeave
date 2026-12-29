@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { desktopEdition } from '../desktop/edition.js'
 
@@ -47,6 +47,7 @@ export function signApp(bundle, identity, trial = false) {
   const electron = join(frameworks, 'Electron Framework.framework/Versions/A')
   // Sign the pinned Electron runtime inside out. --deep is for verification only.
   const targets = [
+    ...(existsSync(join(resources, 'desktop/keychain.node')) ? [join(resources, 'desktop/keychain.node')] : []),
     join(resources, 'node_modules/@napi-rs/keyring-darwin-arm64/keyring.darwin-arm64.node'),
     join(electron, 'Libraries/libffmpeg.dylib'),
     join(electron, 'Libraries/libvk_swiftshader.dylib'),

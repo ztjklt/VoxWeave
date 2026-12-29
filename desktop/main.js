@@ -1,12 +1,15 @@
 import { app, BrowserWindow, Menu, dialog, session, shell, systemPreferences, screen } from 'electron'
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
+import observeDisplay from './display.cjs'
 import { menus } from './menu.js'
 import { configureDesktop, trialTitle } from './edition.js'
 
 const isMac = process.platform === 'darwin'
 const root = app.getAppPath()
-const edition = configureDesktop(app, JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')))
+const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+const edition = configureDesktop(app, manifest)
+const buildCode = /^[a-f0-9]{10}$/u.test(manifest.zhiyuBuild) ? manifest.zhiyuBuild : ''
 let service, studio, audience
 const external = new Set([
   'help.aliyun.com',
@@ -53,6 +56,9 @@ function createStudio() {
     ...(isMac ? { trafficLightPosition: { x: 18, y: 24 } } : {}),
     webPreferences: {
       preload: join(root, 'desktop/preload.cjs'),
+      additionalArguments: [
+        '--zhiyu-build=' + [edition.trial ? 'trial' : 'desktop', app.getVersion(), buildCode].join('/'),
+      ],
       sandbox: true,
       nodeIntegration: false,
       contextIsolation: true,
@@ -66,6 +72,7 @@ function createStudio() {
   })
   const contents = studio.webContents
   protect(contents)
+  observeDisplay(studio, screen, service.url)
   contents.on('will-prevent-unload', (event) => {
     if (
       dialog.showMessageBoxSync(studio, {
@@ -105,6 +112,7 @@ function createStudio() {
         backgroundColor: '#f7f1e7',
         titleBarStyle: 'default',
         webPreferences: {
+          preload: join(root, 'desktop/display-preload.cjs'),
           contextIsolation: true,
           sandbox: true,
           nodeIntegration: false,
@@ -116,6 +124,7 @@ function createStudio() {
   contents.on('did-create-window', (child, details) => {
     audience = child
     protect(child.webContents, details.url)
+    observeDisplay(child, screen, details.url)
     child.on('closed', () => {
       if (audience === child) audience = null
     })
@@ -126,6 +135,10 @@ function installSession() {
   const ses = session.defaultSession
   const origin = new URL(service.url).origin
   ses.webRequest.onBeforeSendHeaders((details, next) => {
+    if ((details.url === service.url + 'api/forma/stage-keys' ||
+          details.url === service.url + 'api/forma/credentials') &&
+        (!studio || studio.isDestroyed() || details.webContentsId !== studio.webContents.id))
+      return next({ cancel: true })
     if (details.url.startsWith(service.url) || details.url.startsWith(service.url.replace('http:', 'ws:'))) {
       details.requestHeaders['X-Zhiyu-Session'] = service.token
     }
@@ -159,7 +172,7 @@ function installSession() {
 async function start() {
   if (isMac || !process.env.ZHIYU_SPEECH_HOME) process.env.ZHIYU_SPEECH_HOME = edition.speechHome
   const { serveDesktop } = await import('./service.js')
-  service = await serveDesktop(join(root, 'site'), edition.options)
+  service = await serveDesktop(join(root, 'site'), { ...edition.options, prepareKeys: isMac && app.isPackaged })
   installSession()
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
@@ -171,6 +184,7 @@ async function start() {
   app.setAboutPanelOptions({
     applicationName: edition.name + ' · VoxWeave',
     applicationVersion: app.getVersion(),
+    ...(buildCode && { version: buildCode }),
     copyright: '声音织成画布。',
   })
   createStudio()

@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react'
 import { livingDetail } from './album.js'
+import { economyMode } from '../fieldPower.js'
 import { sketchMemory } from './previewMemory.js'
 import { drawSpread } from './spread.js'
 
@@ -42,7 +43,7 @@ export function LivePlate({ channel, motion, shot, opening }) {
       const t = performance.now()
       const still = reduce.matches || !motion
       if (!still) raf = requestAnimationFrame(draw)
-      if (!still && t - last < 34) return
+      if (!still && t - last < (economyMode() ? 49 : 34)) return
       last = t
       sound += ((t - measured < 230 ? raw : 0) - sound) * 0.34
       const age = (t - since) / 1000 + 0.17

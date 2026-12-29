@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ChevronsRight,
   Ellipsis,
+  Focus,
   Maximize,
   Mic,
   Minimize,
@@ -165,6 +166,24 @@ export function StageControls({
           onClick={toggleMic}
         />
       )}
+      {!quote && tools?.sections}
+      {(tools?.view || tools?.sectionManual) && !quote && !more && (
+        <button
+          type="button"
+          className="tool stage-follow"
+          aria-label="跟随发言"
+          aria-keyshortcuts="G"
+          title="跟随发言 · G"
+          onClick={tools.onFollow || (() => {
+            tour?.pause()
+            tools.apiRef.current?.follow()
+          })}
+        >
+          <Focus size={16} />
+          <span>跟随</span>
+          <kbd>G</kbd>
+        </button>
+      )}
       {!show ? (
         <Tool icon={Ellipsis} name="展开演示控件" aria-expanded={false} onClick={expand} />
       ) : (
@@ -189,8 +208,8 @@ export function StageControls({
               {tools && (tour || voice) && (
                 <Tool
                   icon={Scan}
-                  name="回到全景"
-                  hint="查看全图 · 0"
+                  name={tools.sections ? '查看本段全图' : '回到全景'}
+                  hint={tools.sections ? '查看本段全图 · 0' : '查看全图 · 0'}
                   onClick={() => tools.apiRef.current?.fit()}
                 />
               )}

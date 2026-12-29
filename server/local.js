@@ -1,4 +1,5 @@
 import { speechHomeFor } from './speechHome.js'
+import { venueHint } from '../src/phonetics.js'
 import { glossary, creditLine } from '../src/terms.js'
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, statfsSync } from 'node:fs'
@@ -89,14 +90,9 @@ export function draftHints(glossary, previous = '', beforePause = '') {
   const text = previous.replace(/[\p{P}\s]/gu, '').slice(-50)
   if (text.length < 2) return ''
   const terms = glossary.split('、').filter(Boolean)
-  // These two partials occurred at the start of the library's name in a
-  // rehearsal. Require the uninterrupted name before another place is spoken.
-  const library = /^(?:月塑区|岳树区)图书馆(?:[跟根和与]|[。！？,.!?])?$/u.exec(previous.trim())
-  if (library && (terms.includes('越秀区') || terms.includes('越秀区图书馆'))) {
-    const competing = terms.some(name => name !== '越秀区' && name !== '越秀区图书馆' &&
-      (name.includes('区') || name.endsWith('图书馆') || library[0].includes(name)))
-    if (!competing) return '越秀区图书馆'
-  }
+  // Require the entire spoken venue and a unique session-supplied place.
+  const venue = venueHint(terms, previous)
+  if (venue) return venue
   const candidates = []
   const recent = previous.slice(-50)
   for (const name of terms) {

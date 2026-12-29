@@ -212,3 +212,127 @@ test('private desk copies are bounded and independent of temporary drawing autho
   ])
     assert.equal(safePresentation(value), undefined)
 })
+
+test('a spoken image cue survives a writer dropping its sentence, and withdrawal clears the original', () => {
+  const cards = [
+    { ...blue, title: '朗读原稿', keywords: '新闻材料，朗读原稿', visibility: 'auto' },
+    { ...green, title: '试用画布', keywords: '画布的右下角，右下角的错误分支', visibility: 'auto' },
+  ]
+  const lines = [
+    '他找了一段新闻材料，在朗读的过程中故意把一句话念反了，然后马上纠正过来。',
+    '但是大家可以看一下画布的右下角。',
+  ]
+  const live = spoken(lines)
+  const first = frame(live, cards)
+  assert.deepEqual(new Set(first.posters.map((p) => p.image)), new Set(cards.map((c) => c.src)))
+  assert.equal(first.graph.activeId, first.posters.find((p) => p.image === green.src).id)
+  assert.equal(first.posters.find((p) => p.image === blue.src).cue, 0)
+  assert.ok(!JSON.stringify(first.graph).includes('朗读原稿'))
+  const hidden = frame(live, [{ ...cards[0], visibility: 'private' }, cards[1]], first.projection)
+  assert.equal(hidden.posters.length, 1)
+  assert.ok(revoked(first.rights, hidden.rights))
+  const withdrawn = frame(
+    { ...live, records: live.records.map((r, i) => ({ ...r, withdrawn: i === 0 })) },
+    cards,
+    first.projection,
+  )
+  assert.equal(withdrawn.posters.length, 1)
+  assert.ok(revoked(first.rights, withdrawn.rights))
+  const revisit = frame(spoken([...lines, '再看朗读原稿。']), cards)
+  assert.equal(revisit.posters.length, 2)
+  assert.equal(revisit.graph.activeId, revisit.posters.find((p) => p.image === blue.src).id)
+})
+
+test('an instruction before a quoted mistake gets its own public original even with no attributed points', () => {
+  const card = { ...green, title: '试用画布', keywords: '画布的右下角，右下角的错误分支', visibility: 'auto' }
+  const instruction =
+    '但是大家可以看一下画布的右下角，前面说错的美方敦促中方居然被单独提炼出来，变成了一条分支，这两个说法的意思是完全相反的。'
+  const lead = '作为听众，我们很容易理解，前面那半句话说反了，后面才是他真正想表达的意思。'
+  for (const text of [instruction, lead + instruction]) {
+    assert.equal(presentationCue(text, [card]), card)
+    const live = {
+      ...spoken([text]),
+      writer: 'deepseek',
+      motionSession: true,
+      speech: 'aliyun',
+      outline: [],
+      sources: {},
+    }
+    const first = frame(live, [card])
+    assert.equal(first.posters.length, 1)
+    assert.equal(first.posters[0].image, card.src)
+    assert.equal(first.graph.activeId, first.posters[0].id)
+    assert.doesNotMatch(JSON.stringify(first.graph), /美方|中方|说错|右下角|试用画布/u)
+    const wrong = '美方敦促中方'
+    const stale = {
+      ...live,
+      outline: identifyTopics([{ label: '意见', points: [wrong, '两者意思相反'], pointSources: [0, 0] }]),
+      sources: { 意见: [0] },
+      spokenEdits: [{ kind: 'direction', before: wrong, after: '中方敦促美方' }],
+    }
+    const corrected = frame(stale, [card])
+    assert.equal(corrected.posters.length, 1)
+    assert.doesNotMatch(JSON.stringify(corrected.graph), /美方敦促中方/u)
+    const removed = frame(
+      { ...live, records: [...live.records, { text: '撤回上一句。', recorded: true }] },
+      [card],
+      first.projection,
+    )
+    assert.equal(removed.posters.length, 0)
+    assert.ok(revoked(first.rights, removed.rights))
+    for (const flag of [
+      'private',
+      'withdrawn',
+      'provisional',
+      'verifiedShort',
+      'speakerReview',
+      'partial',
+      'draft',
+      'final',
+    ]) {
+      const records = live.records.map((r) => ({ ...r, [flag]: flag !== 'final' }))
+      assert.equal(frame({ ...live, records }, [card]).posters.length, 0, flag)
+    }
+  }
+})
+
+test('a different subject and earlier misprint may be shown, but mentions and deferred commands stay private', () => {
+  const command = '请大家看一下蓝色初稿，之前写错的街道名称在这里。'
+  assert.equal(presentationCue(command, doc.cards), blue)
+  assert.equal(presentationCue(command.replace('，', ','), doc.cards), blue)
+  for (const text of [
+    '先别看蓝色初稿，之前写错的街道名称在这里。',
+    '现在不要看蓝色初稿，之前写错的街道名称在这里。',
+    '稍后再看蓝色初稿，之前写错的街道名称在这里。',
+    '他刚才说“' + command + '”',
+    '比如说，' + command,
+    '他说，' + command,
+    command.slice(0, -1) + '，先不要展示。',
+    command.slice(0, -1) + '，请等会再放。',
+    command.slice(0, -1) + '，也看一下绿色终稿。',
+    '请大家看一下蓝色初稿，说错了，请看绿色终稿。',
+    '请大家看一下蓝色初稿，之前写错的街道名称在这里吗？',
+  ])
+    assert.equal(presentationCue(text, doc.cards), null, text)
+})
+
+test('anonymous excerpt bylines do not suppress the verb 记录 or its image, while actual names stay protected', async () => {
+  const text = '我们用 Bird Atlas 记录每次停留的地点。'
+  const cards = [{ ...green, visibility: 'auto', quickGranted: true, cueHints: 'Bird Atlas' }]
+  for (const data of [await paste(text), spoken([text])]) {
+    const live = { ...data, motionSession: true }
+    assert.deepEqual(
+      frame(live, cards).posters.map((p) => p.image),
+      [green.src],
+    )
+    for (const fields of [
+      { speaker: '记录' },
+      { speaker: 'Atlas' },
+      { private: true },
+      { withdrawn: true },
+    ]) {
+      const records = live.records.map((r) => ({ ...r, ...fields }))
+      assert.equal(frame({ ...live, records }, cards).posters.length, 0)
+    }
+  }
+})

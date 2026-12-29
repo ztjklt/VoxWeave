@@ -7,6 +7,14 @@ export const groupSummary =
   'GPT-6 Luna 实时提炼，GPT-6.2 Sol 复核关键事实与分区，Gemini 3.8 Flash 核对关系，DeepSeek Flash 补漏，GPT-6.3 Astra 仲裁争议。'
 export const hasGroup = (status) =>
   !!status?.modelGroups?.includes(group2) && groupProviders.every((id) => status[id] === true)
+// A saved credential is not an instruction to involve another service.
+// The guided local setup stays on the single writer until the speaker
+// selects the group. Keep the route stable across prepare and refresh.
+export function recommendedWriter(status) {
+  if (!status.keyPreparation && hasGroup(status)) return group2
+  return status.deepseek ? 'deepseek' : status.qwen ? 'qwen' : 'excerpt'
+}
+
 export const fieldWriter = (id) => id === 'deepseek' || id === group2
 
 export function liveOptions(writer, enabled, structure = true, relations = true) {

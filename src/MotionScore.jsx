@@ -171,6 +171,26 @@ export function MotionScore({ shot, channel, motion, image }) {
         </span>
       </span>
     )
+  if (shot.naming) {
+    const { label, font, intro, lead } = shot.naming
+    return (
+      <span className="ms-score ms-naming" data-spot={node.id} data-origin={shot.parent.id}
+        style={{ '--size': font + 'px' }} aria-hidden="true">
+        <span className="ms-copy">
+          {intro && <span className="ms-name-lead" style={{ fontSize: lead }}>{intro}</span>}
+          <span className="ms-phrase">
+            <span style={{ '--rank': 0 }}>
+              {label}
+              <svg className="ms-name-stroke" viewBox="0 0 240 12" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M3 7 Q88 0 184 4 L235 7 Q113 3 24 9 Z" fill="currentColor" />
+                <path d="M27 10 Q82 4 168 6" stroke="currentColor" fill="none" />
+              </svg>
+            </span>
+          </span>
+        </span>
+      </span>
+    )
+  }
   const art = fieldIllustrations([node.autoPhoto ? { ...node, image: undefined } : node]).get(node.id)
   const picture = node.autoPhoto && art ? null : image
   // Two independently spoken amounts. No total, relative size or arrow.
@@ -180,7 +200,10 @@ export function MotionScore({ shot, channel, motion, image }) {
     shot.amounts.length === 2 &&
     shot.amounts.every((s) => s.length <= 7) &&
     !picture
-  const composed = !pair && (!!art || !!picture)
+  const longest = Math.max(1, ...parts.map(word =>
+    Array.from(word).reduce((n, c) => n + (/[\x00-\x7f]/u.test(c) ? .64 : 1), 0)))
+  const artWidth = (node.w - 48) * .66 - 16
+  const composed = !pair && (!!picture || (!!art && longest * 25 <= artWidth))
   const wide = node.w >= 540
   const font = pair
     ? width > 28
@@ -209,7 +232,8 @@ export function MotionScore({ shot, channel, motion, image }) {
               : width > 9
                 ? 39
                 : 44
-  const bounded = wide ? font : Math.min(font, width > 24 ? 20 : 24)
+  const available = composed ? artWidth : node.w - 76
+  const bounded = Math.max(25, Math.min(wide ? font : 26, Math.floor(available / longest)))
   const amountFocus = (word, i) =>
     !featured &&
     !pair &&

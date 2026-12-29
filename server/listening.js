@@ -32,11 +32,13 @@ export function listening({
   deferReview = localPreview,
   holdReviewOnPause = () => false,
   finalPending = () => false,
+  restrictDraft,
 }) {
   // 100 ms frames. A local preview still needs four voiced frames below.
   const firstDraft = localPreview ? 5 : 8
   let draft = [],
     generation = 0,
+    aliasGeneration = 0,
     rendering = false,
     continuation,
     voiced = 0,
@@ -100,6 +102,14 @@ export function listening({
     return quiet >= quietFrames || remaining < 8
   }
   return {
+    // A vocabulary change invalidates spelling evidence, not speech.
+    // Preserve this turn's PCM, its ID, privacy decisions and final queue.
+    resetAliases() {
+      aliasGeneration++
+      previous = longest = ''
+      previousFrames = 0
+      if (continuation) continuation.hint = ''
+    },
     // Evidence for a bounded independent re-decode only. Never promote a
     // draft, and never reuse it as a prompt to confirm its own content.
     draftWitness() {
@@ -132,10 +142,10 @@ export function listening({
       // the silence before a final, which uses this same serial worker.
       if (draft.length < next - (early && voice ? 1 : 0) || voiced < 4 || closing() || rendering) return
       rendering = true
-      const id = generation
+      const id = generation, aliases = aliasGeneration
       enqueue(async () => {
         try {
-          if (id !== generation || !active() || closing()) return
+          if (id !== generation || aliases !== aliasGeneration || !active() || closing()) return
           // A long review can occupy the decoder for several seconds.
           // Read the newest audio when it is free. If decoding itself is
           // slow, the very next frame can trigger another attempt.
@@ -157,6 +167,12 @@ export function listening({
           // us nothing about the cost of the next draft.
           const started = localPreview ? performance.now() : 0
           const { text } = await run(pcm, 'draft', prior, hint)
+          if (aliases !== aliasGeneration) {
+            // A withdrawn spelling cannot be shown or reused. An explicit
+            // privacy cue in the same audio must still constrain its final.
+            if (text && active()) restrictDraft?.('local-' + id, text)
+            return
+          }
           if (localPreview) {
             const elapsed = performance.now() - started
             slowDrafts = elapsed > 800 ? Math.min(2, slowDrafts + 1) : 0

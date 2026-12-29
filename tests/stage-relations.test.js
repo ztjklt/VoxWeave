@@ -1,3 +1,4 @@
+import { syntheticMobile } from './fixtures/privacy.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { stageView } from '../src/editorial.js'
@@ -246,10 +247,10 @@ test('Uncertain, withheld, ambiguous or not-yet-introduced statements never crea
     '仅供内部。' + text,
     '请勿展示。' + text,
     { text: '需求分析和方案设计都是为了小孟的账户。', speaker: '小孟' },
-    '需求分析和方案设计都是为了手机号13800000000。',
+    '需求分析和方案设计都是为了手机号' + syntheticMobile + '。',
   )
   assert.deepEqual(result.links, [])
-  assert.doesNotMatch(JSON.stringify(result), /小孟|账户|手机号|13800000000|保密|请勿|仅供内部/u)
+  assert.doesNotMatch(JSON.stringify(result), /小孟|账户|手机号|\d{11}|保密|请勿|仅供内部/u)
   const duplicate = show({
     ...session('先用户访谈，再制作样稿。'),
     outline: [...outline, topic(7, '研究', '用户访谈')],

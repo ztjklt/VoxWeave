@@ -22,6 +22,10 @@ function offlineStyle(path) {
 let html = read('index.html').toString()
 const media = Array.from(html.matchAll(/src="([^"]+\.js)"/g))[0][1]
 let js = read(media).toString()
+// Keep the local OCR worker available to file:// without resolving an
+// external URL. No user content or remote scripts are inlined here.
+js = js.replace(/\/assets\/presentationOcrWorker-[A-Za-z0-9_-]+\.js/g,
+  url => 'data:text/javascript;base64,' + read(url.slice(1)).toString('base64'))
 const assets = ['muse.png', 'lake.png', 'interview.mp3', 'book-fair.mp3', 'wetland-story.mp3', 'celebrate.gif']
 if (motionOnly || js.includes('/art/print-talk.mp3')) assets.push('print-talk.mp3')
 if (js.includes('/art/album-talk.mp3')) assets.push('album-talk.mp3')
@@ -48,6 +52,12 @@ if (!html.includes('data:font/woff2;base64,') || /url\(['"]?\/assets\//.test(htm
 const notices = [
   '../src/fonts/OFL.txt',
   '../node_modules/lucide-react/LICENSE',
+  '../node_modules/@xmldom/xmldom/LICENSE',
+  '../node_modules/fflate/LICENSE',
+  '../node_modules/opencc-js/LICENSE',
+  '../node_modules/opencc-js/THIRD_PARTY_LICENSES.md',
+  '../node_modules/pdfjs-dist/LICENSE',
+  '../node_modules/tesseract.js-core/LICENSE',
   '../node_modules/katex/LICENSE',
   '../node_modules/decimal.js/LICENCE.md',
 ]

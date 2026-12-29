@@ -132,6 +132,45 @@
 .ms-phrase > span[data-em] {
   color: #b14427;
 }
+.ms-score.ms-naming {
+  padding: 15px 28px;
+}
+.ms-naming .ms-name-lead {
+  font-family: inherit;
+  line-height: 1.35;
+  color: var(--f-ink);
+  margin-bottom: 6px;
+}
+.ms-naming .ms-phrase {
+  line-height: 1.26;
+  font-weight: 780;
+  color: var(--ms-aqua, currentColor);
+  overflow-wrap: anywhere;
+}
+.ms-name-stroke {
+  display: none;
+}
+.field-layer[data-reading-page] .ms-naming .ms-copy {
+  align-items: center;
+  text-align: center;
+}
+.field-layer[data-reading-page] .ms-naming .ms-name-lead {
+  color: var(--ms-aqua, currentColor);
+  font-weight: 500;
+}
+.field-layer[data-reading-page] .ms-naming .ms-phrase {
+  color: var(--ms-cream, currentColor);
+}
+.field-layer[data-reading-page] .ms-name-stroke {
+  display: block;
+  width: 96%;
+  height: 0.23em;
+  position: absolute;
+  left: 2%;
+  bottom: -0.19em;
+  color: var(--ms-copper, currentColor);
+  opacity: 0.8;
+}
 .ms-underline {
   position: absolute;
   left: 0;
@@ -502,6 +541,24 @@
 .field-root[data-motion='true'][data-narration] .ms-hub .ms-wave i {
   animation: none;
 }
+/* A serial locates a passage. Keep the number, button and camera footprint;
+   leave subject titles, bridge captions and keyboard focus alone. */
+.field-root.field-v2[data-narration] .field-layer .field-core.is-excerpt[data-motion-hub] {
+  & .ms-hub {
+    color: #496356;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  & .ms-hub .ms-wave {
+    display: none;
+  }
+}
+.field-root.field-v2[data-narration] .field-layer:not([data-bridge])
+  .field-core.is-excerpt[data-motion-hub] .field-piece:not(:hover, :focus-visible, [aria-pressed='true']) {
+  background: #f8f6ec;
+  border-color: #828f83;
+  box-shadow: none;
+}
 .field-root[data-narration] .field-wires [data-kind='timeline'] {
   opacity: 0.72;
 }
@@ -634,7 +691,7 @@
 }
 .ms-score[data-contrast] .ms-copy .ms-phrase [data-setup] {
   color: #46695f;
-  font-size: 21px;
+  font-size: 25px;
   font-weight: 500;
 }
 .ms-score[data-contrast] .ms-copy .ms-phrase [data-em] {

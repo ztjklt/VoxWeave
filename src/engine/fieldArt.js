@@ -1,6 +1,8 @@
-import { artLimits, planArtwork } from '../artPlan.js'
+import { planArtwork } from '../artPlan.js'
+import { remainingImages } from '../imageLimits.js'
+import { grantedProvider, imageProviderName, isImageProvider } from '../artProvider.js'
 import { hasResource } from './enrichment.js'
-import { excerptHeading } from '../publicMap.js'
+import { excerptHeading, excerptOffset } from '../publicMap.js'
 
 // Material requests are owned by the live presenter. A history preview,
 // audience, manual crop or a camera in flight can never authorize one.
@@ -63,9 +65,10 @@ export function fieldArtView(graph, viewport, interaction = {}) {
 }
 
 function match(stage, { label, text }) {
+  const offset = excerptOffset(stage.outline)
   const matches = stage.outline.filter(
     (b, i) =>
-      (label === b.label || (label === excerptHeading(b, i) && (b.from || /·\d+$/u.test(b.label)))) &&
+      (label === b.label || (label === excerptHeading(b, i, offset) && (b.from || /·\d+$/u.test(b.label)))) &&
       b.points.filter((t) => t === text).length === 1,
   )
   return matches.length === 1 ? matches[0] : null
@@ -81,7 +84,7 @@ function localReason(stage, field) {
   if (photo === null) return '讲者已取消这个话题的配图'
   if (photo?.src) {
     if (!photo.automatic) return '沿用讲者指定的图片'
-    if (photo.generatedBy === 'openai') return '复用已有的 GPT 示意图'
+    if (isImageProvider(photo.generatedBy)) return '复用已有的 ' + imageProviderName(photo.generatedBy) + ' 示意图'
     if (photo.generatedBy === 'local') return '用本地符号说明位置'
     return '已从素材库找到合适的图片'
   }
@@ -91,7 +94,7 @@ function localReason(stage, field) {
 export function fieldArtStage(stage, field) {
   if (!stage || field === undefined) return stage
   const attempts = stage.artJobs?.length || 0
-  const remaining = artLimits.includes(stage.artLimit) ? Math.max(0, stage.artLimit - attempts) : 0
+  const remaining = grantedProvider(stage) ? remainingImages(stage.artLimit, attempts) : 0
   function empty(reason) {
     return { ...stage, artPlan: { gaps: [], icons: [], target: null, next: null, remaining, reason } }
   }
@@ -117,7 +120,7 @@ export function fieldArtStage(stage, field) {
   const reason = !remaining
     ? stage.artLimit
       ? '本场补图次数已用完'
-      : '本场未开启 GPT 补图'
+      : '本场未开启云端补图'
     : plan.next
       ? '当前可见主体缺少合适素材'
       : '这个画面已申请过补图'

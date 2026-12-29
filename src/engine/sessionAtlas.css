@@ -1,0 +1,315 @@
+.app .session-origin.dock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 7px;
+  min-width: 34px;
+  min-height: 36px;
+  color: var(--chrome-text, #34453e);
+  border-radius: 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.app .stage-controls .session-origin { background: transparent; box-shadow: none }
+.app .session-origin.dock:enabled:hover { color: #195744; background: #e1f2e5 }
+.session-directory .session-preview { background: #dceae0 }
+@media (max-width: 1280px) {
+  .app .session-origin.dock span { display: none }
+}
+.atlas-modal :is(.atlas-preview,.atlas-proof) {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(920px, calc(100vw - 28px));
+  max-height: 94dvh;
+  background: #fffefa;
+  color: #203e31;
+  text-align: left;
+  padding: 16px 20px;
+  border-radius: 22px;
+  box-shadow: 0 14px 44px #12372d28;
+}
+.atlas-modal .atlas-proof { width: min(640px, calc(100vw - 26px)) }
+.atlas-modal :is(.atlas-preview,.atlas-proof)>header,
+.atlas-modal :is(.atlas-preview,.atlas-proof)>header button,
+.atlas-actions,
+.atlas-actions>button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.atlas-modal :is(.atlas-preview,.atlas-proof)>header,
+.atlas-actions {
+  justify-content: space-between;
+  font-size: 13px;
+  color: #486257;
+}
+.atlas-modal :is(.atlas-preview,.atlas-proof)>header h2 {
+  margin: 0 auto 0 0;
+  font-size: 20px;
+  color: #233c31;
+}
+.atlas-modal :is(.atlas-preview,.atlas-proof)>header button,
+.atlas-actions>button {
+  justify-content: center;
+  border-radius: 10px;
+  font-weight: 550;
+  font-size: 14px;
+  color: #285140;
+  padding: 6px 12px;
+  min-height: 36px;
+  background: #edf1eb;
+}
+.atlas-modal button:enabled:hover, .atlas-actions>button:enabled:hover { background: #e0ebdf }
+.atlas-actions>button.atlas-send { background: #276449; color: white }
+.atlas-actions>button.atlas-send:enabled:hover { background: #1d513b }
+.atlas-modal button:focus-visible, .atlas-actions>button:focus-visible {
+  outline: 2px solid #398166;
+  outline-offset: 2px;
+}
+.atlas-actions kbd {
+  letter-spacing: normal;
+  font: 550 12px/1.2 system-ui;
+  border: 1px solid #b5ccc0;
+  border-radius: 5px;
+  padding: 3px 5px;
+}
+.atlas-modal :is(.atlas-preview,.atlas-proof)>p,
+.atlas-source {
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 0;
+  color: #445b50;
+}
+.atlas-proof blockquote {
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+  font-size: 19px;
+  border-left: 4px solid #397357;
+  padding: 14px 20px;
+  margin: 2px auto;
+  width: 100%;
+  background: #f1f5f1;
+  overflow-y: auto;
+}
+.atlas-showing {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  background: #f6f4ec;
+  color: #1d3b31;
+  text-align: left;
+  padding: 2% 3.2%;
+  line-height: 1.25;
+}
+.infinite-space:has(.map-join) .atlas-showing {
+  padding-right: calc(clamp(110px, 10.8vw, 240px) + 3vw + 30px);
+}
+.atlas-showing .atlas-actions { justify-content: center; flex-wrap: wrap; padding-top: 10px }
+.atlas-area { container: atlas / size; width: 100%; min-height: 0; flex: 1 }
+.atlas-preview .atlas-area {
+  flex: 1 1 min(55vh, 510px);
+  border-radius: 14px;
+  padding: 12px;
+  background: #f6f4ec;
+}
+.atlas-paper,
+.atlas-paper * { box-sizing: border-box }
+.atlas-paper {
+  height: 100%;
+  margin: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0,1fr) auto;
+  gap: 3.3cqh;
+  --unit: max(16px, min(1.87cqw, 4.12cqh));
+  font-size: var(--unit);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  text-align: left;
+  color: #203e32;
+  letter-spacing: normal;
+  line-height: 1.32;
+}
+.atlas-paper header,
+.atlas-paper header em,
+.atlas-paper li div {
+  display: flex;
+  align-items: center;
+  gap: .62em;
+}
+.atlas-paper header { border-bottom: .06em solid #c8cfc4; padding-bottom: .54em; color: #425349 }
+.atlas-paper header h2 { font-size: 1.46em; line-height: 1.2; margin: 0; color: #1a3a30; font-weight: 660 }
+.atlas-paper header em { margin-left: auto; font-style: normal; color: #226144; font-weight: 600; gap: .3em }
+.atlas-paper ol {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  grid-auto-rows: minmax(0,1fr);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: min(2cqh,1.4cqw);
+}
+.atlas-paper ol:is([data-pages="2"],[data-pages="4"]) {
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.atlas-paper li {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: min(.38em,1cqh);
+  font: inherit;
+  margin: 0;
+  padding: .22em .81em;
+  background: #fffefb;
+  border: .064em solid #c3cfc2;
+  border-radius: .66em;
+  overflow-wrap: anywhere;
+}
+.atlas-paper li[data-prior] { border-color: #ac6c27; background: #fff9e8 }
+.atlas-paper li[data-current] { border-color: #2c7656; background: #e7f3e9 }
+.atlas-paper li b { font-size: 1.04em; font-weight: 640 }
+.atlas-paper li div { gap: .38em; flex-wrap: wrap }
+.atlas-paper li div span {
+  font-size: max(12px, .9em);
+  padding: .04em .34em;
+  border-radius: .32em;
+  font-weight: 600;
+  color: #784715;
+  background: #f8e1bc;
+}
+.atlas-paper li[data-current] div span:first-of-type {
+  color: #fff;
+  background: #1e6343;
+}
+.atlas-paper li strong { font-weight: 520 }
+.atlas-paper small { font-size: max(12px,.94em); color: #46584e }
+.atlas-paper footer { display: flex; gap: 2cqw }
+.atlas-spot {
+  flex: 1;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: .62em;
+  align-items: center;
+  border-left: .18em solid #2c7758;
+  padding-left: .64em;
+  min-width: 0;
+}
+.atlas-spot + .atlas-spot { border-color: #ae722d }
+.atlas-spot small { grid-row: span 2; font-weight: 600; color: #16593c }
+.atlas-spot + .atlas-spot small { color: #764616 }
+.atlas-spot strong { font-weight: 650; font-size: 1.07em; overflow-wrap: anywhere }
+.atlas-spot span { color: #475a4f; font-size: max(12px,.94em) }
+@container atlas (aspect-ratio < 1.28) {
+  .atlas-paper ol { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .atlas-paper { --unit:max(12px,min(2.65cqw,3.12cqh)) }
+}
+@container atlas (width < 540px) {
+  .atlas-paper { gap: 1.8cqh; --unit: max(12px,min(3.2cqw,2.9cqh)) }
+  .atlas-paper header h2 { font-size: 1.25em }
+  .atlas-paper li { padding: .14em .4em }
+  .atlas-paper li div { gap: .26em }
+  .atlas-spot { column-gap: .31em; padding-left: .28em }
+}
+@media (max-width: 580px) {
+  .atlas-modal :is(.atlas-preview,.atlas-proof) { padding: 12px; gap: 8px }
+  .atlas-modal :is(.atlas-preview,.atlas-proof)>header h2 { font-size: 17px }
+  .atlas-actions>button { padding: 5px; gap: 3px; font-size: 13px }
+  .atlas-preview .atlas-area { padding: 6px }
+  .atlas-proof blockquote { padding: 8px 9px; font-size: 16px }
+}
+
+/* The stage dock floats over a local display. Reserve its control strip even
+   at narrow widths and enlarged zoom. Never pad the audience for those tools. */
+.app.presenting .atlas-showing[data-local]:not([data-captions]) {
+  padding-bottom: max(70px, env(safe-area-inset-bottom), var(--atlas-control-clearance, 0px));
+}
+.atlas-paper li { --rail: #608375 }
+.atlas-paper li[data-prior] { --rail: #af7231 }
+.atlas-paper li[data-current] { --rail: #287452 }
+.atlas-paper li small::after {
+  content: '';
+  display: block;
+  width: 100%;
+  height: .17em;
+  margin-top: .35em;
+  border-radius: 1em;
+  background: linear-gradient(to right, var(--rail) var(--topic-share), #9cada547 var(--topic-share));
+}
+.atlas-paper ol[data-pages="2"] li {
+  padding: 1.2em;
+  justify-content: space-between;
+}
+.atlas-paper ol[data-pages="2"] li strong {
+  font-size: 1.55em;
+  font-weight: 680;
+  text-wrap: balance;
+}
+.session-directory .session-preview, .atlas-actions button, .atlas-modal button,
+.app button.session-origin, .app button.session-select { touch-action: manipulation }
+@container atlas (height < 510px) {
+  .atlas-paper li small::after { margin-top: .2em; height: .13em }
+  .atlas-paper ol[data-pages="2"] li { padding: .6em; justify-content: center }
+  .atlas-paper ol[data-pages="2"] li strong { font-size: 1.25em }
+}
+@container atlas (width < 540px) {
+  .atlas-paper ol[data-pages="2"] li { padding: .7em }
+  .atlas-paper ol[data-pages="2"] li strong { font-size: 1.18em }
+}
+
+/* A short presenter viewport can lose a row to its own controls.
+   Preserve every label, marker and count at the existing minimum type size. */
+@container atlas (width < 540px) and (height < 286px) {
+  .atlas-paper { gap: 3px; line-height: 1.18 }
+  .atlas-paper header { padding-bottom: .24em }
+  .atlas-paper ol { row-gap: 3px }
+  .atlas-paper li { gap: 0; padding-block: .08em }
+  .atlas-paper li div span { padding-block: 0 }
+  .atlas-paper li small::after { margin-top: .06em }
+}
+
+/* Keep one live, authorized caption above the page. The graph can scroll
+   behind it without placing its own landmarks in the reader's way. */
+.atlas-showing[data-captions] {
+  padding-bottom: max(5px, env(safe-area-inset-bottom), var(--atlas-control-clearance, 0px));
+}
+.atlas-showing[data-captions] .atlas-actions { padding-top: 4px }
+.atlas-voice-lane {
+  position: relative;
+  flex: 0 0 clamp(62px, 12.4vh, 128px);
+  width: 100%;
+  min-width: 0;
+  pointer-events: none;
+  --f-paper: #f6f4ec;
+  --f-ink: #1d3b31;
+}
+.atlas-voice-lane .voice-caption { justify-content: center }
+.atlas-voice-lane .voice-phrase { text-align: center }
+@container atlas (min-width: 1240px) and (min-height: 540px) {
+  .atlas-showing[data-captions] .atlas-paper {
+    --unit: max(1.52vw, min(1.87cqw, 4.12cqh));
+  }
+}
+@media (max-height: 680px) {
+  .atlas-voice-lane { flex-basis: 62px }
+}
+@media (max-height: 720px) and (max-width: 479px) {
+  /* A small presenter display needs both the controls and an extra line.
+     Keep all controls available without a second row of map actions. */
+  .app .infinite-work:has(.atlas-showing[data-local][data-captions]) .infinite-dock {
+    padding: 2px 4px max(2px, env(safe-area-inset-bottom));
+    gap: 2px;
+  }
+  .app .infinite-work:has(.atlas-showing[data-local][data-captions]) .infinite-dock .infinite-tools {
+    padding: 2px;
+    gap: 1px;
+  }
+  .app .infinite-work:has(.atlas-showing[data-local][data-captions]) .infinite-dock .infinite-tools button {
+    width: clamp(27px, 9.6vw, 34px);
+    min-width: 27px;
+    min-height: 32px;
+    height: 32px;
+  }
+}

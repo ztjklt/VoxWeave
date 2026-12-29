@@ -1,5 +1,7 @@
 import { isDesktop } from './ai.js'
-import { isOutdated, sceneModes } from './playbook.js'
+import { sceneModes } from './playbook.js'
+import { legacyProjection } from './legacyPublication.js'
+import { publicHistory } from './publicHistory.js'
 import { roundtable } from './roundtable.js'
 import { deskData, loadSession } from './sessions.js'
 
@@ -41,7 +43,7 @@ export async function resumeDesk(mark) {
   if (typeof mark.id === 'string') {
     const canvas = await loadSession(mark.id)
     const shot = canvas.desk.history?.findLast((item) => item.at === mark.shot)
-    const current = shot && !canvas.needsReview && !isOutdated(shot, canvas.records, canvas.outline)
+    const current = shot && !canvas.needsReview && publicHistory(legacyProjection(canvas), [shot]).length
     return { canvas, scene: current ? { ...shot.scene, revision: shot.at } : null }
   }
   // Temporary examples are regenerated from their public fixtures alone.

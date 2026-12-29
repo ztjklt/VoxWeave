@@ -2,6 +2,7 @@ import { validRef, evidenceIndex } from './evidence.js'
 import { validateProposals, proposalRef } from './proposals.js'
 import { packArrangement, readArrangement } from './arrangementStorage.js'
 import { validBonds } from './connections.js'
+import { collectionHints, orderKey, packCollections } from './collectionMemory.js'
 
 // A corruption/staleness check for local IndexedDB. This is not authentication.
 // A copy or a rename preserves the links. An edit, reordering or permission change does not.
@@ -21,14 +22,7 @@ function checksum(data, payload) {
     !!data.desk?.hideNames,
     payload,
   ])
-  let a = 0x811c9dc5,
-    b = 0x1b873593
-  for (let i = 0; i < body.length; i++) {
-    const code = body.charCodeAt(i)
-    a = Math.imul(a ^ code, 16777619)
-    b = Math.imul(b ^ code, 0x5bd1e995)
-  }
-  return (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36)
+  return orderKey(body)
 }
 const handle = (v) => typeof v === 'string' && /^[a-zA-Z0-9_:@.%/|>~-]{1,180}$/.test(v)
 const refOnly = ({ sourceId, revision, start, end }) => ({ sourceId, revision, start, end })
@@ -88,6 +82,7 @@ export function unpackProposals(snapshot, rows) {
 }
 export function snapshotFor(data, adapter, actions = [], proposals = [], projection) {
   const ids = data.outline.map((b) => b.topicId)
+  const known = new Set(ids)
   const rows = adapter.rows
   const index = evidenceIndex(rows)
   const payload = {
@@ -96,7 +91,7 @@ export function snapshotFor(data, adapter, actions = [], proposals = [], project
     sources: rows.map((r) => [
       r.sourceId,
       r.revision,
-      r.topics.map((t) => t.id).filter((id) => ids.includes(id)),
+      r.topics.map((t) => t.id).filter((id) => known.has(id)),
     ]),
     actions: actions.map((a) => actionOnly(a, index)).filter(Boolean),
     candidates: packProposals(proposals, rows, ids),
@@ -104,7 +99,12 @@ export function snapshotFor(data, adapter, actions = [], proposals = [], project
   const arrangement = packArrangement(data, projection)
   if (arrangement && readArrangement(data, payload.sources, arrangement)) payload.arrangement = arrangement
   if (projection?.bonds?.length && validBonds(projection.bonds)) payload.bonds = projection.bonds
-  return { ...payload, checksum: checksum(data, payload) }
+  const snapshot = { ...payload, checksum: checksum(data, payload) }
+  // Optional, separately bound order hints leave a v2 snapshot readable
+  // by an older application and an older checksum valid here.
+  const collections = packCollections(data, snapshot, projection)
+  if (collections) snapshot.collections = collections
+  return snapshot
 }
 export function readSnapshot(data, snapshot) {
   try {
@@ -122,6 +122,7 @@ export function readSnapshot(data, snapshot) {
     )
       return null
     const ids = data.outline.map((b) => b.topicId)
+    const topics = new Map(ids.map((id) => [id, { id }]))
     const seen = new Set()
     const rows = snapshot.sources.map(([sourceId, revision, context], i) => {
       if (
@@ -134,11 +135,11 @@ export function readSnapshot(data, snapshot) {
         revision > 1e9 ||
         !Array.isArray(context) ||
         context.length > ids.length ||
-        !context.every((id) => ids.includes(id))
+        !context.every((id) => topics.has(id))
       )
         throw Error('invalid source')
       seen.add(sourceId)
-      return { ...data.records[i], sourceId, revision, topics: context.map((id) => ({ id })) }
+      return { ...data.records[i], sourceId, revision, topics: context.map((id) => topics.get(id)) }
     })
     const clean = snapshotFor(
       data,
@@ -164,6 +165,10 @@ export function readSnapshot(data, snapshot) {
       clean.candidates.length !== snapshot.candidates.length
     )
       return null
+    if (collectionHints(data, snapshot)) {
+      const { groups, digest } = snapshot.collections
+      clean.collections = { groups: groups.map(g => [...g]), digest }
+    }
     return clean
   } catch {
     return null

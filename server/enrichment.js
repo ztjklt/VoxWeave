@@ -125,6 +125,7 @@ function officialFinding(entry, results, time) {
 }
 
 async function search(env, entry, request, time, signal) {
+  env.checkAccount?.()
   const domain = entry.id === 'discover' ? 'edu.cn' : new URL(entry.source?.url || entry.url).hostname
   const query =
     entry.name + ' ' + (entry.kind === 'institution' ? '学校简介' : entry.fullName) + ' site:' + domain

@@ -1,6 +1,25 @@
 import { hiddenSpeech } from '../speechRelations.js'
 import { interpret } from './discourse.js'
 
+// A transcript correction can introduce a reference to any earlier topic,
+// including an ambiguous one. Retain the full ordered context for each turn,
+// reusing only identical, immutable neighbours from this same journal.
+function topicContext(topics, previous) {
+  const items = []
+  let same = true
+  for (const t of topics) {
+    if (!t.id || !t.label) continue
+    const prior = previous?.[items.length]
+    if (prior && prior.id === t.id && prior.label === t.label) {
+      items.push(prior)
+    } else if (!hiddenSpeech(t.label)) {
+      items.push(Object.freeze({ id: t.id, label: t.label }))
+      same = false
+    }
+  }
+  return same && previous?.length === items.length ? previous : Object.freeze(items)
+}
+
 // One ordered, private journal per meeting. Only the changed suffix needs to
 // be interpreted again. Source identities do not depend on array positions.
 export function createJournal(sessionId) {
@@ -83,11 +102,7 @@ export function createJournal(sessionId) {
         speaker: excluded ? '' : event.speaker || '',
         ...(Number.isFinite(event.beginMs) ? { beginMs: event.beginMs } : {}),
         ...(Number.isFinite(event.endMs) ? { endMs: event.endMs } : {}),
-        topics: excluded
-          ? []
-          : (event.topics || [])
-              .filter((t) => t.id && t.label && !hiddenSpeech(t.label))
-              .map(({ id, label }) => ({ id, label })),
+        topics: topicContext(excluded ? [] : event.topics || [], rows[pos - 1]?.topics),
       }
       rows.splice(pos, old ? 1 : 0, row)
       active.set(id, row)

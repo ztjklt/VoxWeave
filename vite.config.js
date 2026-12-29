@@ -9,7 +9,11 @@ export default defineConfig(({ mode }) => {
       {
         name: 'forma-local-ai',
         async configureServer(server) {
-          const api = await createBackend(server.httpServer, { base, test: mode === 'test' })
+          // A dev server restart must not request every saved password.
+          const mac = process.platform === 'darwin' && mode !== 'test'
+          const api = await createBackend(server.httpServer, {
+            base, test: mode === 'test', lazy: mac, prepareKeys: mac && 'localWeb',
+          })
           server.middlewares.use('/api/forma', api)
         },
       },

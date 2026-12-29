@@ -192,7 +192,7 @@ function info(same = false) {
     for (const l of related) {
       const other = items.get(l.from === n.id ? l.to : l.from)
       if (!other) continue
-      const arrow = l.kind === 'reference' ? '' : l.from === n.id ? '→ ' : '← '
+      const arrow = !directional.has(l.kind) ? '' : l.from === n.id ? '→ ' : '← '
       const b = button(arrow + (l.label ? l.label + ' · ' : '') + other.label, () => pick(other.id))
       b.className = 'near'
       box.append(b)

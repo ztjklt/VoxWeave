@@ -89,3 +89,84 @@
     background-size: 0% 0.28em;
   }
 }
+
+/* Keep type, numbers and source images at full contrast. Only the new
+   connection and its supporting illustration share the entrance clock. */
+.field-root[data-simple-motion] .field-layer :is(.field-node, .field-node *, .field-wires *),
+.field-root[data-simple-motion] .field-layer :is(.field-node, .field-node *)::before,
+.field-root[data-simple-motion] .field-layer :is(.field-node, .field-node *)::after {
+  animation: none !important;
+}
+.field-root[data-simple-motion] .field-layer :is(.ms-phrase, .ms-amount, .ms-art) {
+  opacity: 1 !important;
+  translate: none !important;
+  transition: none !important;
+}
+.field-root[data-simple-motion] .field-layer .ms-circuit {
+  opacity: 0.5;
+}
+.field-root[data-simple-motion] .field-layer .ms-object {
+  filter: drop-shadow(2px 6px 5px #4c37231c);
+}
+.field-root[data-simple-motion] .field-layer[data-following] .field-node.is-near .ms-etch {
+  opacity: 0.18;
+}
+.field-root[data-simple-motion] .field-layer .field-wires [data-traced] {
+  opacity: 0.92;
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .field-root[data-simple-motion][data-motion='true'] [data-growing='wait'],
+  .field-root[data-simple-motion][data-motion='true'] [data-drawing='wait'] [data-sketch] {
+    visibility: hidden;
+  }
+  .field-root[data-simple-motion][data-motion='true'] [data-growing='play'] {
+    mask: var(--trace-mask);
+  }
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-wires .talk-stroke {
+    stroke-dasharray: 1 2;
+    animation: field-symbol var(--trace-duration) cubic-bezier(0.28, 0.04, 0.22, 1) backwards !important;
+  }
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-drawing='play'] {
+    & .field-contour {
+      animation: field-contour min(180ms, calc(var(--pen-span) * 0.29)) min(345ms, calc(var(--pen-at) * 0.21))
+        linear backwards !important;
+    }
+    & .field-pen {
+      animation: field-pen min(180ms, calc(var(--pen-span) * 0.29)) min(345ms, calc(var(--pen-at) * 0.21))
+        ease-in-out backwards !important;
+    }
+    & :is(.field-wash, .field-route-dash) {
+      animation: field-wash 120ms min(405ms, calc(var(--pen-at) * 0.23)) ease-out backwards !important;
+    }
+    & :is(.field-print, .reaction) {
+      animation: field-pigment 230ms ease-out backwards !important;
+    }
+    & .field-print-symbol :is(path, line, circle, rect, polygon, polyline) {
+      animation: field-symbol 415ms ease-in-out backwards !important;
+    }
+    & .field-print-symbol > :nth-child(even) {
+      animation-delay: 86ms !important;
+    }
+  }
+}
+
+/* A distant transfer swaps the entire group in one frame. A second fade
+   on the incoming nodes would leave the stage empty after the swap.
+   Apply the same rule to a newly complete item on a short automatic pan.
+   Resizing the stage can settle directly, clearing both arrival flags in
+   the same frame. Give complete items their final opacity then,
+   while clipped neighbours still leave normally. Keep inner strokes live. */
+.field-root[data-simple-motion][data-motion='true']
+  .field-layer[data-following]:not([data-bridge])
+  :is(.field-node, [data-caption], [data-path]):not([data-edge]),
+.field-root[data-simple-motion] .field-layer[data-following] [data-arrived],
+.field-root[data-simple-motion] .field-layer[data-transfer] :is(.field-node, [data-caption], [data-path]) {
+  transition: none !important;
+}
+/* A new panel or a wire with a clipped endpoint waits for the whole box. */
+.field-v2[data-motion=true] .field-layer [data-arriving]:not(:focus-within) {
+  visibility: hidden;
+  opacity: 0 !important;
+  pointer-events: none;
+  transition: none !important;
+}

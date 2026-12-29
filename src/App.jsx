@@ -1,3 +1,4 @@
+import { accountProviders } from './accountScope.js'
 import { useArtMist } from './useArtMist.js'
 import { mapSetting, topicTiming } from './stageMotion.js'
 import { InkStage } from './InkStage.jsx'
@@ -20,19 +21,28 @@ import {
 } from './topicRehearsal.js'
 import { styleTokens } from './visualSystem.js'
 import React, { useState, useRef, useMemo, useEffect, useLayoutEffect, useCallback } from 'react'
+import { flushSync } from 'react-dom'
 import { Captions, ArrowLeft, Play, Scan, Focus, Minus, Plus, Trash2 } from 'lucide-react'
 import { AiSettings, Minutes } from './AiPanel'
-import { reportSource, serverAvailable, isDesktop } from './ai'
+import { reportSource, currentReport, serverAvailable, isDesktop } from './ai'
 import { savePoster } from './Poster'
 import { useRemote } from './Remote'
 import { useMapRoom, MapBadge } from './MapRoom.jsx'
 import { StudioSetup, useStudio } from './Studio.jsx'
-import { publicMap } from './publicMap.js'
+import { missingImageCredit, publicMap } from './publicMap.js'
 import { publicStageGraph } from './stageGraph.js'
 import { placeCores, stabilizeField } from './fieldLayout.js'
+import { bookmarkTarget, editingText, followShortcut, layoutLocks } from './fieldCamera.js'
+import { fieldVisit, restoreFieldBookmark, restoreSectionVisit, selectedSection } from './fieldBookmark.js'
+import { SessionSections } from './engine/SessionSections.jsx'
+import { ProjectedAtlas } from './engine/SessionAtlas.jsx'
+import { useSessionAtlas } from './engine/useSessionAtlas.js'
+import { readAtlas } from './engine/sessionAtlas.js'
 import { useFieldPlan } from './engine/useFieldPlan.js'
-import { publicationRights, revoked, publisher, subscriber } from './engine/publication.js'
-import { InfiniteStage, CanvasTools, saveInfinitePoster } from './InfiniteStage.jsx'
+import { fieldPaused } from './engine/plan.js'
+import { publicationRights, revoked, priorCaptionEdit, publisher, subscriber } from './engine/publication.js'
+import { sceneAllowed } from './publicHistory.js'
+import { InfiniteStage, CanvasTools, saveInfinitePoster, saveSessionPoster } from './InfiniteStage.jsx'
 import { liveMap, liveMarkdown } from './live'
 import { Board, Spotlight } from './Board'
 import { visualSettings, visualKey } from './visuals'
@@ -93,7 +103,7 @@ const relay =
   location.protocol !== 'file:' && typeof BroadcastChannel !== 'undefined'
     ? new BroadcastChannel(channelId)
     : null
-const yes = (e) => e.target.closest('input,select,textarea,[contenteditable=true]')
+const canvasHelp = '0 全图，M 切换完整画布和分栏阅读，Esc 返回，G 跟随发言，S 框选，空格播放或暂停，T 转写，F 全屏'
 // Return pointer clicks on playback controls to the canvas shortcuts.
 // Keyboard and assistive-technology activations keep their button focus.
 function releasePointerFocus(e) {
@@ -145,15 +155,17 @@ export default function App() {
     try {
       localStorage.setItem(visualKey, JSON.stringify({ ...next, theme: preferredTheme.current }))
       const url = new URL(location.href)
-      if (patch.theme && url.searchParams.has('style')) {
-        url.searchParams.delete('style')
+      if ((patch.theme && url.searchParams.has('style')) || (patch.canvasMotion && url.searchParams.has('canvasMotion'))) {
+        if (patch.theme) url.searchParams.delete('style')
+        if (patch.canvasMotion) url.searchParams.delete('canvasMotion')
         history.replaceState(history.state, '', url.href)
       }
     } catch {
       say('当前视觉偏好仅在本页生效')
     }
   }
-  const [doc, change] = useState(loadDoc)
+  // Projection windows never need this device's saved interview draft.
+  const [doc, change] = useState(isAudience ? fresh : loadDoc)
   const [saved, setSaved] = useState(true)
   const [menu, setMenu] = useState('')
   const [modal, setModal] = useState(() =>
@@ -206,8 +218,12 @@ export default function App() {
   const [publishedCanvas, setPublishedCanvas] = useState(null)
   const canvasRef = useRef(null)
   const previousGraph = useRef(null)
+  const previousSession = useRef(null)
+  const fieldPosition = useRef(null)
+  const sectionViews = useRef(new Map())
   const legacyGraph = useRef(null)
   const rights = useRef(null)
+  const posterRevision = useRef(0)
   const [wire] = useState(publisher)
   const [receiver] = useState(() => subscriber(crypto.randomUUID()))
   const [fieldArt, setFieldArt] = useState(null)
@@ -272,6 +288,7 @@ export default function App() {
     narrating,
     fieldArt,
     canvasView,
+    fieldPosition,
     fieldDecision,
     artBlocked: !!(held || blackout || isAudience),
     resetField: (preserveHold) => {
@@ -286,6 +303,7 @@ export default function App() {
     paused: !!(infinite || isAudience || quote || modal || blackout || held || home),
     followPage: !infinite && !manual && focus === 'root',
     say,
+    dismissNotice: message => notify(old => old === message ? '' : old),
     openPanel: toggleSide,
     panelOpen: sidebar,
     openMinutes: serverAvailable ? () => openModal('minutes') : undefined,
@@ -302,7 +320,9 @@ export default function App() {
     if (savedRepair && !pendingRepair) rememberRepair(null)
   }, [savedRepair, pendingRepair])
   const hidden = !!studio.desk.hideNames
-  const safeLive = studio.projection?.fallback || live
+  const deskView = studio.projection?.editor || studio.projection
+  const safeLive = deskView?.fallback || live
+  const deskSource = deskView?.fallback
   const displayMap = useMemo(
     () => (isAudience ? projected : publicMap(safeLive, hidden)),
     [projected, safeLive, hidden],
@@ -323,11 +343,31 @@ export default function App() {
     !isAudience && infinite && (previewOnly || studio.mode === 'on')
       ? excerpt?.graphAt(live.topicStep, visuals.reactions) || studio.fieldGraph
       : null
-  const planned = useFieldPlan(rawGraph, {
-    manual: !!canvasView,
+  const section = rawGraph && !previewOnly && !excerpt ? studio.section : null
+  const sectionIndex = section?.index ?? 0
+  const sectionAnchor = section?.anchor
+  const reviewingSection = !!section?.manual
+  const fieldHelp = section
+    ? 'O 打开整场目录，[ 和 ] 换段，R 查原话，0 看本段全图，M 切换完整画布和分栏阅读，Esc 返回，G 跟随现场，S 框选，空格播放或暂停，T 转写，F 全屏'
+    : canvasHelp
+  const rightsGraph = studio.sessionGraph ?? studio.fieldGraph
+  const permission = useMemo(
+    () => publicationRights(live, studio.projection,
+      studio.projection?.legacyRows || studio.shadow.current?.rows, hidden, rightsGraph),
+    [live, studio.projection, hidden, rightsGraph],
+  )
+  const manualPoster = !isAudience && (held?.quote?.poster || quote?.poster)
+  const invalid = revoked(rights.current, permission) || !!(manualPoster &&
+    !activePresentation(studio.desk)?.cards.some(card => card.src === manualPoster && card.visibility !== 'private'))
+  const cameraPolicy = {
     held: !!held,
     blackout,
-    paused: !!modal,
+    paused: !!(modal || studio.playingOriginal),
+  }
+  const cameraHeld = fieldPaused(cameraPolicy) || (reviewingSection && !canvasView)
+  const planned = useFieldPlan(rawGraph, {
+    manual: !!canvasView || reviewingSection,
+    ...cameraPolicy,
     preview: previewOnly,
     // A deliberate jump starts a new reading interval. Natural playback
     // continues to use the existing minimum hold for each card.
@@ -335,29 +375,41 @@ export default function App() {
     setFieldArt,
   })
   fieldDecision.current = planned.plan?.reason
+  const priorPosition = fieldPosition.current
+  const crossing = priorPosition && priorPosition.projection.sessionId === live?.id &&
+    (priorPosition.graph.sessionSection ?? 0) !== sectionIndex
+  const reopened = useMemo(() => {
+    if (isAudience || previewOnly || !rawGraph || invalid) return null
+    if (studio.fieldResume.current)
+      return restoreFieldBookmark(section?.recovered || studio.fieldResume.current, studio.projection, planned.graph)
+    const local = sectionAnchor && sectionViews.current.get(sectionAnchor)
+    return restoreSectionVisit(priorPosition, canvasView, local, studio.projection, planned.graph)
+  }, [rawGraph, planned.graph, studio.projection, previewOnly, invalid, sectionIndex, sectionAnchor, live?.id])
+  const carry = crossing && canvasView && !invalid
+  const resume = (studio.fieldResume.current || (crossing && reviewingSection)) && reopened?.view
+  const screenView = carry ? reopened?.view || { fit: true } : canvasView || resume || null
   const positionedGraph = useMemo(() => {
     if (isAudience) return publishedCanvas?.graph
     if (!rawGraph || !planned.graph) return legacyCanvas
+    const sameSession = live?.id && previousSession.current === live.id &&
+      (previousGraph.current?.sessionSection ?? 0) === sectionIndex
+    const previous = sameSession && previousGraph.current?.engineVersion === 2 ? previousGraph.current : null
+    const first = !previous && reopened
+    // Read the current lock when placing new content. A view change alone
+    // must leave the public coordinates untouched on both displays.
     return stabilizeField(
-      planned.graph,
-      previousGraph.current?.engineVersion === 2 ? previousGraph.current : null,
-      { lockedIds: canvasView?.anchor?.ids || [canvasView?.focusId].filter(Boolean) },
+      first ? { ...planned.graph, slots: first.slots, placements: first.placements } : planned.graph,
+      previous,
+      layoutLocks(screenView, sameSession ? canvasRef.current?.current : null),
     )
-  }, [publishedCanvas?.graph, rawGraph, planned.graph, legacyCanvas, canvasView?.anchor, canvasView?.focusId])
+  }, [publishedCanvas?.graph, rawGraph, planned.graph, legacyCanvas, live?.id, reopened, sectionIndex])
   const canvasGraph = useMemo(
     () =>
-      !isAudience && studio.quickFocus && positionedGraph
+      !isAudience && !reviewingSection && studio.quickFocus && positionedGraph
         ? { ...positionedGraph, shortFocus: studio.quickFocus, shortLabel: studio.quickLabel }
         : positionedGraph,
-    [positionedGraph, studio.quickFocus, studio.quickLabel],
+    [positionedGraph, studio.quickFocus, studio.quickLabel, reviewingSection],
   )
-  const permission = useMemo(
-    () => publicationRights(live, studio.projection, studio.shadow.current?.rows, hidden),
-    [live, studio.projection, hidden],
-  )
-  const manualPoster = !isAudience && (held?.quote?.poster || quote?.poster)
-  const invalid = revoked(rights.current, permission) || !!(manualPoster &&
-    !activePresentation(studio.desk)?.cards.some(card => card.src === manualPoster))
   const demoVoice = !isAudience && live?.voiceDemo && live.showcase && live.speech === 'local'
   const captionKey = live && live.id + '/' + studio.mode
   const canCaption = !!(!isAudience && infinite && live && (demoVoice || live.speech !== 'local'))
@@ -406,12 +458,16 @@ export default function App() {
   )
   useLayoutEffect(() => {
     previousGraph.current = positionedGraph
+    previousSession.current = live?.id
     legacyGraph.current = legacyCanvas
+    const before = rights.current
     rights.current = permission
     if (invalid && !isAudience) {
-      // Revocation is a transition. Retire the current utterance immediately,
-      // without requiring a later render to unlock the next utterance.
-      voice.clear()
+      posterRevision.current++
+      const prior = !suspended && captionsOn && !manualPoster && !previewOnly &&
+        priorCaptionEdit(before, permission, live, studio.shadow.current?.rows)
+      if (prior) voice.retirePrevious(prior)
+      else voice.clear('revoked')
       hold(null)
       setQuote(null)
       setFieldArt(null)
@@ -420,7 +476,38 @@ export default function App() {
         say('原文或可见范围已更改，投影已黑屏。核对后可恢复。')
       }
     }
-  }, [canvasGraph, legacyCanvas, permission, invalid])
+  }, [canvasGraph, legacyCanvas, permission, invalid, live?.id])
+  useLayoutEffect(() => {
+    if (isAudience || previewOnly || !positionedGraph || invalid || !studio.projection?.publicIds) {
+      fieldPosition.current = null
+      sectionViews.current.clear()
+      return
+    }
+    const before = priorPosition?.graph.sessionSection ?? 0
+    if (!sectionAnchor || priorPosition?.projection.sessionId !== studio.projection.sessionId)
+      sectionViews.current.clear()
+    if (crossing && sectionAnchor) {
+      // The previously unsplit canvas belongs to the first section. Store
+      // structural coordinates only, never the previous graph or captions.
+      const entry = priorPosition.cursor || section.pages[before]?.anchor
+      const visit = entry && fieldVisit({ ...priorPosition, section: entry })
+      if (visit?.section) sectionViews.current.set(visit.section, visit)
+    }
+    // A deliberate return can restore a crop. Following speech restores
+    // geometry only, so an old manual crop cannot pin the latest speaker.
+    studio.fieldResume.current = null
+    if (carry) setCanvasView(screenView)
+    else if (resume && !canvasView) setCanvasView(resume)
+    const view = screenView || resume || null
+    const current = canvasRef.current?.current
+    fieldPosition.current = {
+      graph: positionedGraph, projection: studio.projection, view,
+      primary: bookmarkTarget(view, current),
+      cursor: sectionAnchor,
+      section: selectedSection(section, view),
+    }
+  }, [positionedGraph, studio.projection, canvasView, reopened, previewOnly, invalid,
+    sectionIndex, sectionAnchor, reviewingSection])
   const displayQuote = useMemo(() => {
     if (!infinite && !quote && !isAudience && studio.guide.card)
       return {
@@ -437,14 +524,46 @@ export default function App() {
     const removeName = (line) => (line ? { text: line.text, at: line.at } : null)
     return { answer: removeName(quote.answer), prompt: removeName(quote.prompt) }
   }, [hidden, quote, studio.guide.card, studio.guide.revision, visuals.theme, infinite])
+  const atlas = useSessionAtlas({
+    session: live,
+    projection: studio.projection,
+    rows: studio.shadow.current?.rows,
+    section,
+    graph: studio.sessionGraph,
+    visible: canvasGraph,
+    view: screenView,
+    enabled: !!(section && live && canvasGraph && !isAudience && !displayQuote && !modal &&
+      !pendingRepair && !invalid && !permission?.failed && !studio.picture && !canvasGraph.closing),
+    locked: !!(blackout || held || studio.playingOriginal),
+    stage,
+    connected: audienceConnected,
+    permission,
+  })
+  const sentAtlas = useRef(null)
+  const atlasVisible = isAudience ? readAtlas(publishedCanvas?.atlas) : atlas.card
   const tour = useCanvasTour({
     apiRef: canvasRef,
     graph: canvasGraph,
     view: canvasView,
-    sessionId: live?.id,
+    sessionId: sectionIndex ? JSON.stringify([live?.id, sectionIndex]) : live?.id,
     enabled: !isAudience && !demoVoice && !studio.state && !displayQuote,
-    paused: !!(modal || studio.picture || studio.playingOriginal || blackout),
+    paused: !!(modal || studio.picture || studio.playingOriginal || blackout || atlas.mode),
   })
+  function followSpeech() {
+    atlas.close()
+    tour?.pause()
+    if (menu === 'presenter') setMenu('')
+    section?.follow()
+    canvasRef.current?.follow()
+  }
+  function visitSection(index) {
+    if (!section?.pages[index]) return
+    atlas.close()
+    tour?.pause()
+    if (menu === 'presenter') setMenu('')
+    if (index !== section.index) setCanvasView(null)
+    section.go(index)
+  }
   function toggleTranscript() {
     setMenu('')
     if (sidebar) toggleSide(false)
@@ -521,7 +640,7 @@ export default function App() {
   const topicKey = (id) => {
     const key = nodes.find((n) => n.id === id)?.label || titles[id]
     const slot = displayMap?.outline.findIndex((b) => b.label === key)
-    return slot >= 0 ? live.outline[slot].label : key
+    return slot >= 0 ? safeLive.outline[slot].label : key
   }
   const labelOf = (id) => nodes.find((n) => n.id === id)?.headline || topicKey(id)
   const group = parentOf(nodes, focus)
@@ -664,6 +783,13 @@ export default function App() {
     if (next) go(replay ? parentOf(nodes, line.node) : 'root', false)
   }
   const savedReport = live ? live.aiReport : demoReport
+  const activeMinutes = useRef(null)
+  const allowedMinutes = useMemo(() => modal === 'minutes' && !isAudience &&
+    currentReport(minutesSource, reportSource(live, transcript)), [minutesSource, live, transcript, modal, isAudience])
+  activeMinutes.current = allowedMinutes ? minutesSource : null
+  useEffect(() => {
+    if (minutesSource && modal !== 'minutes' && !(modal === 'ai' && aiHome)) setMinutesSource(null)
+  }, [modal, aiHome, minutesSource])
   function closeModal() {
     if (modal === 'director') setBookmark(null)
     if (modal === 'director' && !audienceConnected && !blackout) hold(null)
@@ -724,25 +850,39 @@ export default function App() {
     const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = (live?.title || doc.name) + '.md'
+    link.download = (live ? reportSource(live).title : doc.name) + '.md'
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 5000)
     setMenu('')
-    say('已导出 Markdown 纪要')
+    say(missingImageCredit(live) ? '已导出纪要。有图片的来源或许可无法核对，已略过该图及其署名。' : '已导出 Markdown 纪要')
   }
   async function poster() {
     setMenu('')
     say('正在绘制全景图…')
+    const omitted = missingImageCredit(live) ? '。有图片的来源或许可无法核对，已隐藏该图。请在配图中重新选择。' : ''
+    const revision = posterRevision.current
+    const signal = canvasRef.current?.exportSignal
     try {
       if (canvasGraph) {
-        await saveInfinitePoster(canvasGraph, canvasRef.current)
-        say('已导出完整画布')
+        if (section) await saveSessionPoster(studio.sessionGraph, canvasRef.current, visuals)
+        else await saveInfinitePoster(canvasGraph, canvasRef.current)
+        say('已导出完整画布' + omitted)
         return
       }
       const raw = live ? liveMap(displayMap, positions) : createMap(doc.positions, doc.extras)
-      await savePoster(raw, live ? live.title + '-' + (live.page + 1) : doc.name, visuals)
-      say('已导出当前页全景图')
+      const saved = await savePoster(raw, live ? displayMap.title + '-' + (live.page + 1) : doc.name,
+        visuals, () => !live || (revision === posterRevision.current && !revoked(permission, rights.current)))
+      if (!saved) return say('导出时原文或公开范围已变更，未保存图片')
+      say('已导出当前页全景图' + omitted)
     } catch {
+      if (permission?.id !== rights.current?.id) return
+      if (revision !== posterRevision.current || revoked(permission, rights.current)) {
+        // A revocation can black out the audience during rendering. Keep
+        // that warning visible before offering to retry another export.
+        if (audienceConnected && (held || quote || !infinite)) return
+        return say('原文或公开范围已更改，未保存旧画面')
+      }
+      if (canvasGraph && signal?.aborted) return say('画布已更新，请重新导出当前内容')
       say('图片导出失败，请检查配图并重试')
     }
   }
@@ -798,7 +938,8 @@ export default function App() {
     // The optional probe is independent of content and the session. Neither
     // transcript identifiers nor the shadow journal cross the window boundary.
     const probe =
-      data.type === 'show' && data.data?.infinite && frameProbes.current.get(data.data.infinite.graph)
+      data.type === 'show' && data.data?.infinite && !data.data.infinite.atlas &&
+      frameProbes.current.get(data.data.infinite.graph)
     if (probe) data = { ...data, probe }
     data = wire.issue(data)
     if (!data) return
@@ -841,7 +982,7 @@ export default function App() {
       return
     }
     if (live) {
-      document.title = live.title + ' · ' + brand
+      document.title = (displayMap?.title || '现场记录') + ' · ' + brand
       return
     }
     try {
@@ -852,7 +993,7 @@ export default function App() {
       say('本机可用空间不足，新增内容仅保存在当前窗口')
     }
     document.title = doc.name + ' · ' + brand
-  }, [doc, live, say, home])
+  }, [doc, live, displayMap?.title, say, home])
   useEffect(() => {
     const close = () => {
       if (!document.fullscreenElement && !isAudience) {
@@ -903,8 +1044,9 @@ export default function App() {
       ? {
           infinite: {
             graph: previewOnly ? legacyCanvas : canvasGraph,
-            view: previewOnly ? null : canvasView,
+            view: previewOnly ? null : screenView,
             captionSpace: captionsOn && !previewOnly,
+            canvasMotion: visuals.canvasMotion,
           },
           visuals,
         }
@@ -928,18 +1070,28 @@ export default function App() {
     pendingRepair || blackout || permission?.failed || (invalid && (held || quote || !infinite))
       ? { blackout: true }
       : held || frame
-  if (room.qr && latest.current.infinite) {
-    latest.current = { ...latest.current, infinite: { ...latest.current.infinite, joinQR: room.qr } }
+  if ((room.qr || cameraHeld) && latest.current.infinite) {
+    latest.current = {
+      ...latest.current,
+      infinite: { ...latest.current.infinite, ...(room.qr && { joinQR: room.qr }), ...(cameraHeld && { held: true }) },
+    }
   }
   useLayoutEffect(() => {
     if (!isAudience) room.publish(latest.current)
   })
   useEffect(() => {
-    if (isAudience || !audienceConnected || sent.current === latest.current) return
+    if (isAudience || !audienceConnected) return
+    // Approval is scoped to this connected projector. Never store the index in
+    // latest, which is also used by the phone room, frozen frames and reconnect.
+    const activeAtlas = atlas.card && atlas.token.current === atlas.card && latest.current.infinite &&
+      !held && !blackout && !invalid ? atlas.card : null
+    const sameAtlas = sentAtlas.current === activeAtlas
+    if (sameAtlas && sent.current === latest.current) return
     const old = sent.current
     sent.current = latest.current
+    sentAtlas.current = activeAtlas
     if (
-      studio.shadow.current &&
+      !activeAtlas && studio.shadow.current &&
       !held &&
       frame.infinite &&
       latest.current.infinite?.graph === frame.infinite.graph
@@ -952,7 +1104,8 @@ export default function App() {
     }
     // During a gesture only the centre and zoom need to cross windows.
     if (
-      old?.infinite &&
+      sameAtlas && old?.infinite &&
+      old.infinite.held === latest.current.infinite?.held &&
       old.infinite.joinQR === latest.current.infinite?.joinQR &&
       old.infinite.captionSpace === latest.current.infinite?.captionSpace &&
       old.infinite.graph === latest.current.infinite?.graph &&
@@ -962,8 +1115,12 @@ export default function App() {
         sendAudience({ type: 'canvas-view', data: latest.current.infinite.view })
       return
     }
-    sendAudience({ type: 'show', data: latest.current })
+    const next = activeAtlas
+      ? { ...latest.current, infinite: { ...latest.current.infinite, atlas: activeAtlas } }
+      : latest.current
+    sendAudience({ type: 'show', data: next })
   }, [
+    atlas.card,
     audienceConnected,
     room.qr,
     blackout,
@@ -974,6 +1131,7 @@ export default function App() {
     captionsOn,
     previewOnly,
     held,
+    cameraHeld,
     visuals,
     doc,
     live,
@@ -990,7 +1148,40 @@ export default function App() {
     instant,
   ])
   useEffect(() => {
+    let sleeping = false
+    let projectionLost = false
+    function disconnected() {
+      sentAtlas.current = null
+      atlas.reset.current?.()
+      voice.connect(false)
+      setAudienceConnected(false)
+      directPort.current?.close()
+      directPort.current = null
+      sent.current = null
+      if (!projectionLost) say('投影已断开，讲者画布已保留。可重新打开投影。')
+      projectionLost = true
+    }
+    function clearProjectedBoard() {
+      change(fresh)
+      reposition(fresh.positions)
+      setFocus('root')
+      setSelection(null)
+      setProjected(null)
+      setRemote(null)
+      setPreview(true)
+      setPlaying(false)
+    }
+    function clearScreen() {
+      voice.receive({ clear: true })
+      darken(true)
+      markReady(false)
+      setPublishedCanvas(null)
+      clearProjectedBoard()
+      setQuote(null)
+      pendingPaint.current = null
+    }
     function handle(e) {
+      if (sleeping) return
       if (
         e.target !== relay &&
         e.target !== direct?.port1 &&
@@ -1001,36 +1192,32 @@ export default function App() {
       if (isAudience && !receiver.accept(e.data)) return
       if (!isAudience && type === 'paintAck') studio.shadow.current?.painted(e.data.probe)
       if (type === 'hello' && !isAudience) {
-        wire.connect(e.data.challenge)
+        if ((!relay && !e.ports?.[0]) || !wire.connect(e.data.challenge)) return
+        sentAtlas.current = null
+        atlas.reset.current?.()
         voice.connect(true)
         if (!relay) {
-          if (!e.ports?.[0]) return
           directPort.current?.close()
           directPort.current = e.ports[0]
         }
         setAudienceConnected(true)
+        if (projectionLost) say('投影已重新连接')
+        projectionLost = false
         sendAudience({ type: 'show', data: latest.current })
         narration.current?.attachProjection?.()
       }
-      if (type === 'gone' && !isAudience) {
-        voice.connect(false)
-        setAudienceConnected(false)
-      }
+      if (type === 'gone' && !isAudience && wire.disconnect(e.data.challenge)) disconnected()
       if (type === 'caption' && isAudience) voice.receive(data)
       if (type === 'canvas-view' && isAudience) setPublishedCanvas((old) => old && { ...old, view: data })
-      if (type === 'show' && isAudience) {
+      if (type === 'show' && isAudience) flushSync(() => {
+        if (data.blackout) return clearScreen()
         pendingPaint.current =
-          data.infinite && e.data.probe ? { graph: data.infinite.graph, probe: e.data.probe } : null
-        if (data.blackout || !data.infinite) voice.receive({ clear: true })
-        darken(!!data.blackout)
-        if (data.blackout) {
-          setQuote(null)
-          setProjected(null)
-          setPublishedCanvas(null)
-          setRemote(null)
-          return
-        }
+          data.infinite && !data.infinite.atlas && e.data.probe ? { graph: data.infinite.graph, probe: e.data.probe } : null
+        if (!data.infinite) voice.receive({ clear: true })
+        darken(false)
+        if (data.quote || data.infinite) clearProjectedBoard()
         setQuote(data.quote || null)
+        setPublishedCanvas(data.infinite || null)
         markReady(true)
         if (data.quote) {
           if (typeof data.motion === 'boolean')
@@ -1038,7 +1225,6 @@ export default function App() {
           return
         }
         if (data.visuals) applyVisuals(data.visuals)
-        setPublishedCanvas(data.infinite || null)
         if (data.infinite) return
         change(data.doc)
         setProjected(data.live)
@@ -1050,7 +1236,7 @@ export default function App() {
         setTime(data.ended ? duration : transcript[data.index].at)
         setRemote(data.manual)
         setInstant(data.instant)
-      }
+      })
     }
     // file: windows may have opaque origins. Only exchange a port in the
     // handshake. Actual frames are sent to that port, including after reload.
@@ -1062,31 +1248,44 @@ export default function App() {
       else
         window.opener?.postMessage({ ...message, id: channelId }, '*', type === 'hello' ? [direct.port2] : [])
     }
-    const bye = () => signal('gone')
+    function sleep() {
+      if (sleeping) return
+      sleeping = true
+      // Clear synchronously before a page is frozen. A restored page may
+      // paint before its first heartbeat, even when the lease is still valid.
+      flushSync(clearScreen)
+      direct?.port1.close()
+      signal('gone')
+    }
+    function resume() {
+      if (!sleeping) return
+      receiver.renew(crypto.randomUUID())
+      if (direct) {
+        direct = new MessageChannel()
+        direct.port1.onmessage = handle
+      }
+      sleeping = false
+      signal('hello')
+    }
     if (relay) relay.onmessage = handle
     window.addEventListener('message', handle)
     if (isAudience) {
       signal('hello')
-      window.addEventListener('pagehide', bye)
+      window.addEventListener('pagehide', sleep)
+      window.addEventListener('pageshow', resume)
+      document.addEventListener('freeze', sleep)
+      document.addEventListener('resume', resume)
     }
     const ping = setInterval(() => {
       if (!isAudience) {
-        if (audienceWindow.current && !audienceWindow.current.closed) sendAudience({ type: 'pulse' })
-      } else if (receiver.expired()) {
-        voice.receive({ clear: true })
-        darken(true)
-        markReady(false)
-        setPublishedCanvas(null)
-        setProjected(null)
-        setQuote(null)
-        pendingPaint.current = null
-        receiver.renew(crypto.randomUUID())
-        if (direct) {
-          direct.port1.close()
-          direct = new MessageChannel()
-          direct.port1.onmessage = handle
-        }
-        signal('hello')
+        if (audienceWindow.current?.closed) {
+          audienceWindow.current = null
+          wire.endSession()
+          disconnected()
+        } else if (audienceWindow.current) sendAudience({ type: 'pulse' })
+      } else if (!sleeping && receiver.expired()) {
+        sleep()
+        resume()
       }
     }, 1200)
     return () => {
@@ -1094,7 +1293,10 @@ export default function App() {
       direct?.port1.close()
       directPort.current?.close()
       window.removeEventListener('message', handle)
-      window.removeEventListener('pagehide', bye)
+      window.removeEventListener('pagehide', sleep)
+      window.removeEventListener('pageshow', resume)
+      document.removeEventListener('freeze', sleep)
+      document.removeEventListener('resume', resume)
     }
   }, [])
   // A frame acknowledgement is a rendering proxy, not proof that a specific
@@ -1225,7 +1427,7 @@ export default function App() {
         !modal &&
         !menu &&
         !studio.picture &&
-        !yes(e) &&
+        !editingText(e) &&
         !e.repeat &&
         !e.isComposing &&
         !e.altKey &&
@@ -1240,7 +1442,25 @@ export default function App() {
         if (e.key === 'Escape') studio.hidePicture()
         return
       }
-      if (!modal && !yes(e) && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (atlas.enabled && (!menu || menu === 'presenter') && !editingText(e) &&
+        !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing && !e.repeat) {
+        const shortcut = e.key.toLowerCase()
+        const action = shortcut === 'o' ? () => atlas.open('directory')
+          : atlas.locked ? null
+          : shortcut === 'r' ? () => atlas.open('evidence')
+          : shortcut === '[' ? () => visitSection(sectionIndex - 1)
+          : shortcut === ']' ? () => visitSection(sectionIndex + 1)
+          : atlas.card && shortcut === 'escape' ? atlas.close
+          : atlas.card && shortcut === 'g' ? followSpeech
+          : atlas.card && shortcut === '0' ? () => { atlas.close(); all() }
+          : null
+        if (action) {
+          e.preventDefault()
+          action()
+          return
+        }
+      }
+      if (!modal && !editingText(e) && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         openModal('ai')
         return
@@ -1271,8 +1491,19 @@ export default function App() {
         return
       }
       if (displayQuote && !['f', 't'].includes(e.key.toLowerCase())) return
-      if (home || modal || yes(e) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      if (home || modal || editingText(e) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
       const key = e.key.toLowerCase()
+      if (key === 'm' && screenView?.fit && canvasGraph?.engineVersion === 2 && !canvasGraph.closing &&
+        !atlas.card && !e.shiftKey && !e.repeat && !displayQuote && (!menu || menu === 'presenter')) {
+        e.preventDefault()
+        canvasRef.current?.switchOverview()
+        return
+      }
+      if (canvasGraph && (!menu || menu === 'presenter') && followShortcut(e, canvasView || reviewingSection)) {
+        e.preventDefault()
+        followSpeech()
+        return
+      }
       if (canvasGraph && key === 's') {
         e.preventDefault()
         tour?.pause()
@@ -1299,7 +1530,8 @@ export default function App() {
         '-': () => zoomTo(1 / 1.2),
         t: toggleTranscript,
         '?': () => {
-          if (!live) openModal('help')
+          if (canvasGraph) say(fieldHelp)
+          else if (!live) openModal('help')
         },
       }[key]
       if (action) {
@@ -1314,7 +1546,7 @@ export default function App() {
   const handset = useRemote({
     nodes,
     focus,
-    title: live?.title || doc.name,
+    title: displayMap?.title || (live ? '现场记录' : doc.name),
     demo: !live || !!(demoVoice || tour),
     playing: demoVoice ? narrating : tour ? tour.playing : playing,
     command: ({ command, id }) => {
@@ -1346,7 +1578,10 @@ export default function App() {
   }
   function returnHome() {
     if (live && !studio.exit()) return
+    sectionViews.current.clear()
     voice.connect(false)
+    if (audienceWindow.current) sendAudience({ type: 'show', data: { blackout: true } })
+    wire.endSession()
     setCaptionSession(null)
     studio.clearDesk()
     setInfinite(false)
@@ -1377,6 +1612,9 @@ export default function App() {
     setCaptionSession(null)
   }
   function startCanvas(data) {
+    previousSession.current = null
+    fieldPosition.current = null
+    sectionViews.current.clear()
     resetPlayback()
     if (data && (activePresentation(data.desk) || (data.id && data.engineV2)))
       data = { ...data, startExploring: true }
@@ -1397,9 +1635,15 @@ export default function App() {
         setModal('director')
     }
   }
-  function runCommand(command) {
+  function runCommand(command, provider) {
     if (isAudience || modal || studio.picture) return
     setMenu('')
+    if (home && command === 'review-key' && accountProviders.includes(provider)) {
+      openModal('ai')
+      setInitialVendor(provider)
+      setAiTab('keys')
+      return
+    }
     if (home && command === 'session') {
       openModal('ai')
       setAiTab('session')
@@ -1424,10 +1668,9 @@ export default function App() {
       return
     }
     if (command === 'record') return toggleTranscript()
+    if (command === 'help' && canvasGraph) return say(fieldHelp)
     if (stage && !['ai', 'usage', 'minutes'].includes(command)) return say('请先退出全屏演示')
 
-    if (command === 'help' && canvasGraph)
-      return say('空格播放或暂停，S 框选，0 查看全图，T 转写，F 全屏演示')
     if (command === 'help' && live) return say('按方向键切换话题，按 F 全屏演示，按 T 查看记录')
     if (command === 'audience') return openAudience()
     if (command === 'materials') return materials()
@@ -1454,6 +1697,21 @@ export default function App() {
     graph: canvasGraph,
     apiRef: canvasRef,
     view: canvasView,
+    sectionManual: reviewingSection,
+    onFollow: followSpeech,
+    sections: section && !displayQuote && (
+      <SessionSections
+        access={atlas.enabled ? atlas : undefined}
+        blocked={!!(invalid || permission?.failed || modal || atlas.locked)}
+        section={{
+          ...section,
+          go: visitSection,
+          previous: () => visitSection(sectionIndex - 1),
+          next: () => visitSection(sectionIndex + 1),
+          follow: followSpeech,
+        }}
+      />
+    ),
     captions: captionSwitch,
     share: room.trigger,
   }
@@ -1679,22 +1937,32 @@ export default function App() {
                 <div className="infinite-work">
                   <div className="infinite-space">
                     <InfiniteStage
+                      overviewMode="reading"
                       voiceChannel={voice}
+                      canvasMotion={visuals.canvasMotion}
+                      held={isAudience ? publishedCanvas?.held : cameraHeld}
                       captionSpace={isAudience ? publishedCanvas?.captionSpace : captionsOn}
                       scenes={visuals.scenes !== false}
                       graph={canvasGraph}
                       onAudio={rawGraph && !isAudience && !excerpt ? studio.playOriginal : undefined}
                       playing={rawGraph && !isAudience ? studio.playingOriginal : undefined}
                       onSettled={!isAudience && rawGraph ? planned.onSettled : undefined}
-                      view={isAudience ? publishedCanvas.view : canvasView}
+                      view={isAudience ? publishedCanvas.view : screenView}
+                      exportRevoked={invalid}
+                      exportRevision={section ? studio.sessionGraph : undefined}
                       motion={visuals.motion}
                       apiRef={canvasRef}
                       onViewChange={isAudience ? undefined : setCanvasView}
                     />
+                    {atlasVisible && (
+                      <ProjectedAtlas card={atlasVisible} audience={isAudience} close={atlas.close}
+                        follow={followSpeech} captions={isAudience ? publishedCanvas?.captionSpace : captionsOn} />
+                    )}
                     <MapBadge qr={isAudience ? publishedCanvas?.joinQR : room.qr} />
                   </div>
                   {!stage && !isAudience && (
                     <div className="infinite-dock">
+                      {cameraTools.sections}
                       <div className="dock">
                         <CanvasTools {...cameraTools} exit={toggleInfinite} tour={tour} />
                       </div>
@@ -1967,6 +2235,8 @@ export default function App() {
       {!isAudience && modal === 'minutes' && minutesSource && (
         <Minutes
           source={minutesSource}
+          permitted={() => activeMinutes.current === minutesSource}
+          refresh={() => setMinutesSource(reportSource(live, transcript))}
           live={live}
           recording={!!studio.state}
           suggested={aiHome}
@@ -1976,6 +2246,7 @@ export default function App() {
             setModal('ai')
           }}
           commit={(result) => {
+            if (activeMinutes.current !== minutesSource) return
             const report = { ...result, stamp: minutesSource.stamp }
             if (live) studio.saveReport(report)
             else setDemoReport(report)
@@ -1987,13 +2258,14 @@ export default function App() {
         <InterviewPicker
           visuals={visuals}
           initialNames={!hidden}
-          records={live ? live.records : sampleRows}
+          records={live ? deskSource.records : sampleRows}
           demo={!live}
-          initial={live ? live.records.length - 1 : index || 1}
+          initial={live ? deskSource.records.findLastIndex(r => r.text) : index || 1}
           connected={audienceConnected}
           held={held}
           close={closeModal}
           commit={(card, names) => {
+            if (deskView?.failed) return say('原文暂不可核对，未发送')
             studio.setDesk((old) => ({ ...old, hideNames: !names }))
             setQuote(card)
             closeModal()
@@ -2007,7 +2279,9 @@ export default function App() {
           infinite={infinite}
           restoreSample={(scene) => setQuote({ scene })}
           handset={handset}
+          deskView={deskView}
           repair={{
+            original: live,
             projection: studio.projection,
             rows: studio.shadow.current?.rows || [],
             origins: sceneOrigins.current,
@@ -2023,6 +2297,7 @@ export default function App() {
               return next
             },
             send: (scene, index) => {
+              if (!sceneAllowed(deskView, scene, [index])) return say('原话已变更或未公开，未发送')
               const next = { scene: { ...scene, revision: Date.now() } }
               if (!audienceConnected || !audienceWindow.current || audienceWindow.current.closed) {
                 say('投影已断开，请重新连接后确认')
@@ -2050,8 +2325,8 @@ export default function App() {
           saveState={
             !live?.saving ? '本场暂存' : studio.saveError ? '保存失败' : studio.saved ? '已存本机' : '保存中'
           }
-          records={live ? live.records : sampleRows}
-          live={live}
+          records={live ? deskSource.records : sampleRows}
+          live={deskSource}
           demo={!live}
           frame={audienceConnected || blackout ? held || frame : frame}
           blackout={blackout}
@@ -2064,6 +2339,7 @@ export default function App() {
           warning={studio.warning}
           stop={studio.toggle}
           publish={(slide, revision = Date.now(), indices = []) => {
+            if (!sceneAllowed(deskView, slide, indices)) return say('原话已变更或未公开，未发送')
             const next = { scene: { ...slide, revision } }
             if (live && indices.length) sceneOrigins.current.set(next.scene, indices.map(i => live.records[i]))
             setQuote(next)

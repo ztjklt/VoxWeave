@@ -2,9 +2,19 @@
 # Build an isolated upload directory. Runtime credentials stay on Railway.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Include a standalone presentation only when explicitly requested.
+if (( $# )); then
+  if [[ $# != 2 || "$1" != "--talk" || "$2" != *.html || ! -s "$2" || ! -f "$2" ]]; then
+    echo 'Usage: bash scripts/railway-build.sh [--talk path/to/standalone.html]' >&2
+    exit 2
+  fi
+fi
 out=$(mktemp -d)
 mkdir -p "$out"/{server,vendor}
 node_modules/.bin/vite build --mode railway --outDir "$out/dist" --emptyOutDir
+if (( $# )); then
+  cp "$2" "$out/dist/talk.html"
+fi
 cp server/*.{js,html} "$out/server/"
 # The backend imports nested engine and animation modules. Keep the same
 # source allowlist as the desktop bundle, excluding all Electron code.

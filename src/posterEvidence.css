@@ -1,0 +1,280 @@
+/* The canvas and projection use the same measured frame, including for a
+   zoomed detail. Controls and a pending drag belong to the presenter only. */
+.field-root.field-v2 .field-layer .field-node[data-evidence] .field-piece {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.field-root.field-v2
+  .field-layer[data-following]:has(.is-near[data-evidence])
+  [data-edge]:not(:focus-within) {
+  visibility: hidden;
+}
+.field-node:has(.evidence-board:not([data-zoomable])) .evidence-toggle {
+  display: none;
+}
+.evidence-board {
+  --evidence-ink: var(--f-ink, #163f38);
+  --evidence-accent: var(--f-color, #155f55);
+  box-sizing: border-box;
+  display: grid;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  padding: 12px 16px 16px;
+  grid-template-areas: 'heading heading' 'overview overview';
+  grid-template-columns: 1fr 2fr;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px 22px;
+  color: var(--evidence-ink);
+  font-family: var(--vs-face, inherit);
+  text-align: left;
+}
+.evidence-board[data-caution] {
+  --evidence-accent: #a13c21;
+}
+.field-dark .evidence-board[data-caution] {
+  --evidence-accent: #ffac87;
+}
+.evidence-heading {
+  grid-area: heading;
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  gap: 10px;
+  max-width: 440px;
+  overflow-wrap: anywhere;
+}
+.evidence-title {
+  font: 650 var(--f-type)/1.24 var(--vs-face, inherit);
+  text-wrap: pretty;
+}
+.evidence-kind,
+.evidence-position {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--evidence-accent);
+  font:
+    600 19px/1.35 system-ui,
+    sans-serif;
+}
+.evidence-kind::before {
+  content: '';
+  width: 34px;
+  height: 3px;
+  background: currentColor;
+}
+.evidence-board[data-caution] .evidence-kind {
+  border: 1.5px solid currentColor;
+  border-radius: 5px;
+  padding: 3px 10px;
+}
+.evidence-board[data-caution] .evidence-kind::before {
+  display: none;
+}
+.evidence-position {
+  grid-area: position;
+  justify-self: center;
+}
+.evidence-overview,
+.evidence-detail {
+  container-type: size;
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+}
+.evidence-overview {
+  grid-area: overview;
+}
+.evidence-detail {
+  grid-area: detail;
+}
+.evidence-paper {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  width: min(100cqw, calc(100cqh * var(--shape)));
+  aspect-ratio: var(--shape);
+  background: #fffcf4;
+  border-radius: 4px;
+  outline: 1px solid color-mix(in srgb, var(--evidence-ink) 16%, transparent);
+  box-shadow: 0 5px 12px #163e3510;
+}
+.field-root.field-v2
+  .field-node
+  .evidence-paper
+  :is(img.field-poster, img.album-original, img.evidence-detail-image) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+  pointer-events: none;
+  user-select: none;
+}
+.evidence-crop,
+.evidence-locator {
+  display: block;
+  position: absolute;
+}
+.evidence-locator {
+  box-sizing: border-box;
+  border: 2.5px solid var(--evidence-accent);
+  box-shadow:
+    0 0 0 1.5px #fff,
+    0 0 0 900px #17292349;
+}
+.evidence-board[data-layout='side'],
+.evidence-board[data-layout='column'] {
+  grid-template-areas: 'heading heading' 'overview detail' 'position detail';
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.evidence-board[data-layout='side'] {
+  grid-template-columns: 240px minmax(0, 1fr);
+}
+.evidence-board[data-layout='column'] {
+  grid-template-columns: minmax(0, 1fr) 274px;
+}
+.evidence-board:is([data-layout='side'], [data-layout='column']) .evidence-overview {
+  align-self: end;
+  height: 90%;
+}
+.evidence-board[data-layout='side'] .evidence-position {
+  margin-bottom: 72px;
+}
+.evidence-board[data-layout='strip'] {
+  grid-template-areas: 'heading overview' 'position overview' 'detail detail';
+  grid-template-columns: minmax(0, 1fr) 314px;
+  grid-template-rows: minmax(min-content, 122px) 42px minmax(0, 1fr);
+}
+.evidence-board[data-layout='strip'] .evidence-position {
+  justify-self: start;
+  align-self: start;
+}
+.evidence-board[data-layout='strip'] .evidence-heading {
+  align-self: end;
+}
+.evidence-board[data-layout='strip'] .evidence-overview {
+  margin-top: 40px;
+}
+.field-root.is-readonly .evidence-board[data-layout='strip'] .evidence-overview {
+  margin-top: 6px;
+}
+.evidence-board[data-caution] .evidence-detail .evidence-paper {
+  outline: 1.75px solid var(--evidence-accent);
+}
+.evidence-tools {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.evidence-actions {
+  position: absolute;
+  right: 56px;
+  top: 9px;
+  display: flex;
+  gap: 5px;
+  pointer-events: auto;
+}
+.evidence-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid color-mix(in srgb, var(--f-ink) 22%, transparent);
+  border-radius: 7px;
+  background: var(--f-surface);
+  color: var(--f-ink);
+  padding: 6px 8px;
+  font:
+    550 15px/1.4 system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+.evidence-actions button:hover,
+.evidence-actions button:focus-visible {
+  background: var(--f-color);
+  color: var(--f-surface);
+}
+.evidence-select {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+.evidence-select > span {
+  pointer-events: none;
+  position: absolute;
+  border: 2px solid #166556;
+  background: #16655622;
+  outline: 1px solid #fff;
+}
+
+/* Unavailable on ambiguous images, in overview, and while an image loads. */
+.field-node[data-evidence]:not(:has(.evidence-board[data-parts])) .evidence-reader:not([aria-pressed='true']) {
+  display: none;
+}
+.evidence-actions .evidence-reader[aria-pressed='true'] {
+  border-color: currentColor;
+}
+.evidence-actions button[aria-disabled='true'] {
+  cursor: default;
+  background: var(--f-surface);
+  color: color-mix(in srgb, var(--f-ink) 60%, var(--f-surface));
+}
+.evidence-actions button:focus-visible {
+  outline: 2px solid var(--f-ink);
+  outline-offset: 2px;
+}
+.evidence-counter {
+  align-self: center;
+  min-width: 3.25em;
+  text-align: center;
+  color: var(--f-ink);
+  font: 600 15px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.evidence-board[data-part] .evidence-position {
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+
+/* Keep the top right clear for playback, pointer and keyboard controls on
+   the same 800 x 450 card. The projection has the same paper rectangles. */
+.evidence-board[data-layout='broad'] {
+  grid-template-areas: 'heading overview .' 'heading overview position' 'detail detail detail';
+  grid-template-columns: minmax(0, 1fr) 194px 284px;
+  grid-template-rows: 44px 44px minmax(0, 1fr);
+  gap: 10px 12px;
+}
+/* Keep the reference below the stage's independent topic guide. */
+.evidence-board[data-layout='broad'] .evidence-overview {
+  margin-top: 10px;
+}
+.evidence-board[data-layout='rail'] {
+  grid-template-areas: 'heading .' 'heading detail' 'overview detail' 'position detail';
+  grid-template-columns: 194px minmax(0, 1fr);
+  grid-template-rows: 36px 92px minmax(0, 1fr) 64px;
+  gap: 10px 14px;
+}
+.evidence-board[data-layout='rail'] .evidence-heading {
+  align-content: start;
+}
+.evidence-board[data-layout='rail'] .evidence-title {
+  text-wrap: balance;
+}
+.evidence-board[data-layout='rail'] .evidence-position {
+  align-self: start;
+}

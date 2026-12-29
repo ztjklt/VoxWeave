@@ -1,10 +1,11 @@
 import { hiddenSpeech } from '../speechRelations.js'
-import { evidenceIndex, refFor, uniqueRefs, validRef, resolveRefs, refKey, versionKey } from './evidence.js'
+import { disavowedTurn, evidenceIndex, introducedScope, refFor, uniqueRefs, validRef, resolveRefs, refKey, versionKey } from './evidence.js'
 import { proposalRef, validateProposals, relationLabels } from './proposals.js'
 import { concept, nameIndex, statements } from './relations.js'
 import { rankNodes } from './rank.js'
 import { claimReader } from './claimRelations.js'
 import { formulaTopics, attachFormulas } from './formulas.js'
+import { contentRole } from './contentRoles.js'
 
 const internal = Symbol('private knowledge indices')
 const symmetric = new Set(['related', 'compare', 'parallel'])
@@ -20,8 +21,16 @@ function add(map, key, item) {
   map.get(key).push(item)
 }
 
-function roleOf(point) {
+function roleOf(point, index) {
   if (roles.has(point.role)) return point.role
+  if (point.refs?.length === 1) {
+    const ref = point.refs[0]
+    const source = index.get(typeof ref === 'string' ? ref : ref?.sourceId)
+    if (source) {
+      const role = contentRole(point.text, source.text)
+      if (role) return role
+    }
+  }
   if (/[？?]$/u.test(point.text)) return 'question'
   if (/^(?:决定|决议|最终决定|确定采用)/u.test(point.text)) return 'decision'
   if (/^(?:待办|负责人|执行|行动项)/u.test(point.text)) return 'action'
@@ -49,7 +58,7 @@ function seed(topics, index, actions, rejected) {
   for (const topic of topics) {
     const parent = make(topic, topic.label, 'topic')
     if (!parent) continue
-    for (const point of topic.points || []) make(point, point.text, roleOf(point), topic.id)
+    for (const point of topic.points || []) make(point, point.text, roleOf(point,index), topic.id)
   }
   for (const a of actions) {
     if (a.op === 'rename') {
@@ -129,7 +138,7 @@ function read(rows, index, nodes, previous) {
     goals = new Map(),
     focus = new Map()
   for (const [i, row] of rows.entries()) {
-    if (!index.has(row.sourceId)) continue
+    if (!index.has(row.sourceId) || introducedScope(rows,i) || disavowedTurn(rows,i)) continue
     const id = row.sourceId,
       prior = rows[i - 1]
     const stamp = JSON.stringify([row.revision, row.text, row.speaker, prior?.sourceId, prior?.revision])

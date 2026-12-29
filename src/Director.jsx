@@ -16,6 +16,7 @@ import { useCueRemote } from './cueRemote.js'
 import { BrainstormPicker } from './Brainstorm.jsx'
 import { DebatePicker } from './Relations.jsx'
 import { cueList, reviewFor, findCorrections, snapshot, sourcesFor } from './playbook'
+import { publicHistory, sceneAllowed } from './publicHistory.js'
 import {
   ArrowRight,
   WandSparkles,
@@ -103,6 +104,7 @@ export function Director({
   handset,
   inspect,
   repair,
+  deskView,
   desk,
   openPresentation,
   setDesk,
@@ -146,6 +148,8 @@ export function Director({
   )
   const normalDeck = useMemo(() => programFor(cues, program), [cues, program])
   const checks = useMemo(() => findCorrections(records), [records])
+  const history = useMemo(() => publicHistory(deskView, desk.history), [deskView, desk.history])
+  const withheld = (desk.history?.length || 0) - history.length
   const makeRoute = () => {
     const cards = storyFor(cues, live, program, desk.stars || [], checks)
     return cards.length
@@ -247,6 +251,7 @@ export function Director({
   const alt =
     !!item?.text && Array.from(item.text).length <= 64 && item.source === '原文' && item.kind !== 'quote'
   const draft = item ? publishScene(asText && alt ? { ...item, kind: 'quote' } : item, mode, names) : null
+  const permitted = draft && sceneAllowed(deskView, draft, sourcesFor(item, live))
   const review = reviewFor(item, live, checks)
   const stale =
     !!route &&
@@ -273,7 +278,7 @@ export function Director({
   const preview = !extra && !entry && item ? cueKey(item) : null
   const starKey = item?.kind === 'atlas' ? null : preview
   const current = frame.quote
-  const id = live?.saving ? live.id : undefined
+  const id = live?.saving ? live.localArchiveId || live.id : undefined
   const sample = !id && live?.showcase ? live.sampleMode : undefined
   const scene = !blackout && current?.scene
   const shotAt = id ? scene?.revision : undefined
@@ -328,7 +333,7 @@ export function Director({
     rephrase(false)
   }
   const send = () => {
-    if (!draft || blackout || invalidGuest || stale) return
+    if (!permitted || blackout || invalidGuest || stale) return
     if (pending) {
       open('check')
       return
@@ -354,7 +359,7 @@ export function Director({
     item,
     draft,
     connected,
-    paused: blackout || !!panel || inboxOpen || invalidGuest || stale,
+    paused: blackout || !!panel || inboxOpen || invalidGuest || stale || (!!draft && !permitted),
     pending,
     jump,
     send,
@@ -671,7 +676,8 @@ export function Director({
                   <Star fill={stars.includes(starKey) ? 'currentColor' : 'none'} />
                 </button>
               )}
-              <button className="dr-go" disabled={!draft || blackout || invalidGuest || stale} onClick={send}>
+              {draft && !permitted && <small>原话已变更或未公开，请重新选择</small>}
+              <button className="dr-go" disabled={!permitted || blackout || invalidGuest || stale} onClick={send}>
                 {blackout ? '已黑屏' : pending ? '核对原文' : connected ? '确认上屏' : '切换画面'}
                 <ArrowRight size={18} />
               </button>
@@ -835,7 +841,7 @@ export function Director({
       </div>
       {panel === 'repair' && (
         <RepairDesk
-          live={live}
+          live={repair.original || live}
           frame={frame}
           repair={repair}
           connected={connected}
@@ -895,10 +901,12 @@ export function Director({
       )}
       {panel === 'history' && (
         <ShowHistory
-          history={desk.history}
+          key={[names, ...history.map(shot => shot.at)].join('/')}
+          history={history}
+          withheld={withheld}
           initialHideNames={!names}
           edit={desk.reel}
-          saveEdit={(reel) => setDesk((old) => ({ ...old, reel }))}
+          saveEdit={withheld ? undefined : (reel) => setDesk((old) => ({ ...old, reel }))}
           saveState={saveState}
           project={connected && !blackout ? publish : undefined}
           toggleBlackout={toggleBlackout}

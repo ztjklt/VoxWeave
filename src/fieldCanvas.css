@@ -376,6 +376,19 @@
   color: var(--f-sub);
   line-height: 1.42;
 }
+.field-root:not(.field-v2) .field-figure {
+  display: grid;
+  flex: 0 0 104px;
+  place-items: center;
+}
+.field-root:not(.field-v2) .field-figure .field-art {
+  height: 96px;
+}
+.field-root:not(.field-v2) .field-figure em {
+  font: 14px/22px sans-serif;
+  white-space: nowrap;
+  color: var(--f-sub);
+}
 .field-v2 .field-figure {
   flex: 0 0 132px;
   display: grid;

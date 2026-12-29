@@ -1,13 +1,16 @@
 import { chartTurn, timeComparison, metricsFor, durationPair } from '../live.js'
 import { seriesFor } from '../series.js'
 import { hiddenSpeech } from '../speechRelations.js'
+import { conditionalClause } from '../captionScope.js'
 import { disputed, isQuestion, unreliable } from '../statementChecks.js'
 
 // A single literal measure with two endpoints. Never borrow a missing unit
 // from another clause or silently interpret an interval as a change.
 const amount = '(0|[1-9]\\d{0,5})(\\.\\d{1,2})?'
+// Match 人次 before 人. The final endpoint permits a trailing clause, so
+// an early 人 match would incorrectly treat 次 as that clause.
 const unit =
-  '(分钟|小时|秒|天|公里|千米|米|元|万元|亿元|美元|人|万人|人次|次|个|件|份|台|家|场|单|辆|吨|千克|公斤|%)'
+  '(分钟|小时|秒|天|公里|千米|米|元|万元|亿元|美元|人次|万人|人|次|个|件|份|台|家|场|单|辆|吨|千克|公斤|%)'
 const unitName = new RegExp('^' + unit + '$', 'u')
 const direction =
   '(减少|下降|降低|降|缩短|下跌|增|升|增加|提高|上升|增长|上涨|延长)了?[到至]|变成|变为|调整为|→'
@@ -36,8 +39,20 @@ const clean = (s) =>
     .normalize('NFKC')
     .replace(/\s+/gu, '')
     .replace(/[。.！!]+$/u, '')
-const safe = (s) =>
-  !hiddenSpeech(s) && !isQuestion(s) && !disputed.test(s) && !unreliable.test(s) && !ambiguous.test(s)
+// A local numeric chart asserts a fact. Check the whole turn before
+// extracting a shorter heading, including the source of a split subject.
+// A preceding sentence may end with a pivot followed by an explicit
+// new subject after a comma. Ignore only that connective, never its
+// accompanying qualifier or any earlier clause.
+const splitSubject = (s) =>
+  s.replace(/(^|[。!;])(?:但是?|然而)(?=[^。!;,:]+[,:][^。!;,:]+$)/u, '$1')
+const safe = (s, priorTitle = false) =>
+  !hiddenSpeech(s) &&
+  !isQuestion(s) &&
+  !disputed.test(s) &&
+  !unreliable.test(s) &&
+  !ambiguous.test(s) &&
+  (!s || (!conditionalClause(priorTitle ? splitSubject(s) : s) && !/比如|例如|举例|假想/u.test(s)))
 const ready = (r) =>
   !!r?.text &&
   !r.partial &&
@@ -222,7 +237,7 @@ export function fastMetric(row, previousRow, previousMetric) {
   if (prefix) return pairResult(subject(prefix), measure)
   if (!adjacent || previousMetric) return null
   const prior = previousRow.text.normalize('NFKC').replace(/\s+/gu, '')
-  if (!safe(prior) || /[。!;]$/u.test(prior) || /(?:[、和]|以及|还有|或者|分别).{1,15}$/u.test(prior))
+  if (!safe(prior, true) || /[。!;]$/u.test(prior) || /(?:[、和]|以及|还有|或者|分别).{1,15}$/u.test(prior))
     return null
   const measures = prior
     .split(/[。!;]/u)

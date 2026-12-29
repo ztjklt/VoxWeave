@@ -6,7 +6,7 @@ import { artCandidates } from './editorial.js'
 import { isGesture, reactionFor, gestureIsAction } from './visuals.js'
 import { relationFrame, relationNames } from './relations.js'
 import { brainstormFrame } from './brainstorm.js'
-import { excerptNumber } from './publicMap.js'
+import { excerptNumber, publicImageSource } from './publicMap.js'
 import { pollFrame } from './polls.js'
 
 export const kindName = {
@@ -160,7 +160,7 @@ export function publishScene(card, theme, showNames = true) {
     else frame.points = [...card.points]
   } else {
     frame.text = card.text
-    if (kind === 'illustration') frame.img = card.img
+    if (kind === 'illustration' && publicImageSource(card.img)) frame.img = card.img
     if (kind === 'quote' && isGesture(card.mood)) frame.mood = card.mood
     if (kind === 'pair') {
       frame.question = card.question

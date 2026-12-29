@@ -5,6 +5,8 @@ class MicFrames extends AudioWorkletProcessor {
     this.frame = new Int16Array(2400)
     this.used = 0
     this.meter = options?.processorOptions?.meter
+    this.clock = options?.processorOptions?.clock
+    this.samples = 0
     this.power = 0
     this.port.onmessage = () => {
       if (this.used) this.port.postMessage(this.frame.buffer)
@@ -22,7 +24,13 @@ class MicFrames extends AudioWorkletProcessor {
       if (this.meter) {
         this.power += sample * sample
         if (this.used === 1200 || this.used === 2400) {
-          this.port.postMessage(Math.sqrt(this.power / 1200))
+          const rms = Math.sqrt(this.power / 1200)
+          this.samples += 1200
+          // Only the local meter receives counters. No extra postMessage,
+          // copies or changes to recognition input.
+          this.port.postMessage(this.clock
+            ? { rms, frame: currentFrame + i + 1, samples: this.samples }
+            : rms)
           this.power = 0
         }
       }

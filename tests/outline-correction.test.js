@@ -1,3 +1,4 @@
+import { syntheticMobile } from './fixtures/privacy.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { correctionPatch, correctionUndo, retainPointSources } from '../src/corrections.js'
@@ -131,7 +132,7 @@ test('原本有其他核对任务时不代为解除，私密、待核对、撤�
     '收回，改为150人',
     '请保密，今年拟招收150人。',
     '口误，更正为150人',
-    '联系方式13812345678',
+    '联系方式' + syntheticMobile,
     '今年讲者拟招收150人。',
   ]) {
     assert.equal(outlineCorrection(data, draft(text)), null)
@@ -192,4 +193,24 @@ test('已提炼的对照图直接更新旧柱和差值，改为私密后不再�
   const hidden = { ...after, ...correctionPatch(after, draft('请保密，手机使用时间从120分钟降至117分钟。')) }
   const third = project(hidden, shadow, second)
   assert.doesNotMatch(JSON.stringify(third.graph), /手机使用时间|114分钟|116分钟|117分钟/)
+})
+
+test('校对后的引用保留英文词界，保留同一出处和邻句边界，撤销后回原名', () => {
+  for (const [before, correction, point, expected] of [
+    ['今天讲的工具名为。', '今天讲的工具名为 North Brook。', '今天讲的工具名为', '今天讲的工具名为 North Brook'],
+    ['请试 WindSet。', '请试 Wind Set。', '请试 WindSet', '请试 Wind Set'],
+    ['前文，请打开 Oak，后续。', '前文，请打开 Oak Leaf，后续。', '请打开 Oak', '请打开 Oak Leaf'],
+    ['打开 Fine Tree。', '打开 New    Pine Tree。', '打开 Fine Tree', '打开 New Pine Tree'],
+  ]) {
+    const session = meeting(before, [point], { writer: 'excerpt' })
+    const s = createShadow(session.id)
+    const prior = project(session, s)
+    const next = { ...session, ...correctionPatch(session, draft(correction)) }
+    const current = project(next, s, prior)
+    assert.equal(next.records[0].text, correction)
+    assert.equal(next.outline[0].points[0], expected)
+    assert.deepEqual(items(current).map(([, text]) => text), [expected])
+    const restored = { ...next, ...correctionUndo(session) }
+    assert.deepEqual(items(project(restored, s, current)).map(([, text]) => text), [point])
+  }
 })

@@ -55,7 +55,7 @@
 .is-ink .la-buttons,
 .is-ink .la-insight,
 .is-ink .la-seek button,
-.is-ink .ai-window :is(.ai-note, .saved-key, .vendor-list, .abstract, blockquote, .budget-main),
+.is-ink .ai-window :is(.ai-note, .abstract, blockquote, .budget-main),
 .is-ink .actual-usage :is(thead th, td[colspan]),
 .is-ink .setup .fine {
   background: var(--panel-wash);
@@ -71,8 +71,7 @@
   box-shadow: inset 3px 0 var(--seal);
 }
 .is-ink .la-body > aside button[aria-pressed='true'] > span,
-.is-ink .la-buttons button[aria-pressed='true'],
-.is-ink .ai-window .vendor-list button[aria-pressed='true'] {
+.is-ink .la-buttons button[aria-pressed='true'] {
   background: var(--panel-paper);
   color: var(--accent);
   font-weight: 650;
@@ -83,7 +82,7 @@
 .is-ink .la-library details,
 .is-ink .la-points small,
 .is-ink .ai-window :is(small, .persist, .plain:not(:hover), .route > svg, kbd, .budget p, blockquote span),
-.is-ink .ai-window :is(.ai-tabs, .vendor-list) button[aria-pressed='false'],
+.is-ink .ai-window .ai-tabs button[aria-pressed='false'],
 .is-ink .ai-window :is(.report-intro, .report-wait) p,
 .is-ink .dialog.setup :is(form label, .city-example, .trial small) {
   color: var(--muted);
@@ -117,7 +116,7 @@
 }
 .is-ink
   .ai-window
-  :is(.saved-key code, .actual-usage h3, .report-intro strong, .report-wait strong, .report-body li p),
+  :is(.actual-usage h3, .report-intro strong, .report-wait strong, .report-body li p),
 .is-ink .ca-search input,
 .is-ink .ca-drawer .loom-session strong {
   color: var(--pen);
@@ -126,7 +125,6 @@
   .ai-window
   :is(
     .provider-link,
-    .key-label a,
     .budget-total strong,
     .report-intro,
     .report-wait,

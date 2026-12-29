@@ -1,10 +1,10 @@
 // Keep the live trial and the retrospective checks on the same one-way path.
-import { appendExcerpt } from '../../../src/corrections.js'
+import { recordedExcerpt } from '../../../src/engine/recordedExcerpt.js'
 import { stageView } from '../../../src/editorial.js'
 import { createShadow } from '../../../src/engine/adapters.js'
 import { projectStage } from '../../../src/engine/project.js'
 import { clockLabel, speakerSession } from '../../../src/listen.js'
-import { identifyTopics, literalTurn } from '../../../src/topicFlow.js'
+import { identifyTopics } from '../../../src/topicFlow.js'
 
 export function streamProjector(provider, reactions = true) {
   let live = {
@@ -47,8 +47,11 @@ export function streamProjector(provider, reactions = true) {
     const index = records.length - 1
     const topics = live.outline.map((b) => ({ id: b.topicId, label: b.label }))
     shadow.sync(records, topics, { begin: event.at, end: event.to })
-    const next = literalTurn(live, record, index) || appendExcerpt(live.outline, live.sources, record, index)
-    live = { ...live, records, outline: identifyTopics(next.outline, live.outline), sources: next.sources }
+    const next = recordedExcerpt(live, record, index, shadow.rows)
+    live = {
+      ...live, records, outline: identifyTopics(next.outline, live.outline), sources: next.sources,
+      ...(next.spokenEdits && { spokenEdits: next.spokenEdits }),
+    }
     previous = projectStage(
       stageView(live, true, undefined, reactions),
       shadow,

@@ -1,4 +1,5 @@
 import { jsonResponse, localWriter } from './providers.js'
+import { publicRow, reviewContext } from './asrContext.js'
 
 // Homophones that acoustic models cannot separate without context. Each group
 // lists variants of the same sound; the model only chooses among them, never
@@ -124,11 +125,10 @@ async function askModel(env, text, span, contextText, callModel) {
 // Returns { text, audit } on an evidence-preserving swap, or null to keep the
 // original ASR output. Never throws into the speech pipeline.
 export async function disambiguate(env, text, context = {}, callModel = jsonResponse) {
+  if (!publicRow({ text })) return null
   const span = findAmbiguity(text)
   if (!span) return null
-  const contextText = [context?.prompt, ...(context?.recent || []).map((r) => r?.text)]
-    .filter(Boolean)
-    .join('；')
+  const contextText = reviewContext(context).recent.map(r => r.text).join('；')
   let timer
   try {
     // Bounded so a slow model call never holds up a live transcript final.

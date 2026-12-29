@@ -17,7 +17,7 @@ const mime = {
 
 // A fixed origin keeps the Mac's IndexedDB and preferences across launches.
 // Only the Electron network session knows the in-memory request credential.
-export async function serveDesktop(directory, { port = 48376, test = false, trialDir } = {}) {
+export async function serveDesktop(directory, { port = 48376, test = false, trialDir, prepareKeys = false } = {}) {
   const token = randomBytes(32).toString('hex')
   let host
   const authorize = (req) => req.headers.host === host && req.headers['x-zhiyu-session'] === token
@@ -53,9 +53,12 @@ export async function serveDesktop(directory, { port = 48376, test = false, tria
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
+    // Only the bundled local OCR worker needs WebAssembly. It has no
+    // network access. Neither this worker nor the page can evaluate JS strings.
+    const recognitionWorker = /^assets\/presentationOcrWorker-[A-Za-z0-9_-]+\.js$/.test(file)
     res.setHeader(
       'Content-Security-Policy',
-      [
+      recognitionWorker ? "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'" : [
         "default-src 'none'",
         "base-uri 'none'",
         "frame-ancestors 'none'",
@@ -92,7 +95,7 @@ export async function serveDesktop(directory, { port = 48376, test = false, tria
       if (process.env[key] === '1') base[key] = '1'
     }
   }
-  const route = await createBackend(http, { base, lazy: true, authorize, test, trialDir })
+  const route = await createBackend(http, { base, lazy: true, authorize, test, trialDir, prepareKeys })
   await new Promise((resolve, reject) => {
     http.once('error', reject)
     http.listen(port, '127.0.0.1', () => {

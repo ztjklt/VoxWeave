@@ -61,6 +61,10 @@ test(
     page.setDefaultTimeout(4000)
     const errors = []
     const actions = []
+    const tails = { deepseek: 'D001', openai: 'O002', aliyun: 'A003' }
+    const workspace = 'beijing-test-space'
+    const replacement = 'mock-aliyun-key-A904'
+    const changes = []
     const providers = {
       whisper: true,
       speakers: true,
@@ -78,6 +82,7 @@ test(
             enabled: providers[id],
             canPersist: false,
             source: providers[id] ? 'memory' : 'none',
+            tail: providers[id] ? tails[id] : '',
           },
         ]),
       ),
@@ -93,10 +98,21 @@ test(
       if (pathname === '/client.js') return r.fulfill({ contentType: 'text/javascript', body: js })
       if (pathname === '/api/forma/status') return r.fulfill({ json: status() })
       if (pathname === '/api/forma/credentials') {
-        const { action, provider } = r.request().postDataJSON()
+        const { action, provider, secret, workspace: space, persist } = r.request().postDataJSON()
         actions.push([action, provider])
+        if (provider === 'aliyun')
+          changes.push({ action, correctSecret: secret === replacement, space, persist })
+        if (action === 'test' && secret === 'invalid-credential')
+          return r.fulfill({ status: 400, json: { error: '密钥无效' } })
+        if (action === 'save') tails[provider] = secret.slice(-4)
         if (action !== 'test') providers[provider] = action === 'save'
-        return r.fulfill({ json: status() })
+        return r.fulfill({
+          json: {
+            ...status(),
+            // A connection probe returns the active key's metadata, not the draft's.
+            ...(action === 'test' && { notice: '已连接，当前尾号 ' + (tails[provider] || '无'), checks: [] }),
+          },
+        })
       }
       if (pathname === '/api/forma/usage') return r.fulfill({ status: 503, json: { error: '测试离线' } })
       if (pathname.startsWith('/api/')) errors.push(pathname)
@@ -109,10 +125,13 @@ test(
     const button = (name) => page.getByRole('button', { name, exact: true })
     const click = (name) => button(name).click()
     const selection = (name) => page.getByRole('combobox', { name, exact: true })
+    const hub = page.locator('.key-hub')
+    const row = (id) => hub.getByRole('group', { name: vendors[id], exact: true })
+    const keyAction = (id, name) => row(id).getByRole('button', { name, exact: true })
     const prefs = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), prefKey)
     const checkWidth = async () => {
       const overflow = await page
-        .locator('.ai-window, .ai-tabs, .ai-scroll')
+        .locator('.ai-window, .ai-tabs, .ai-scroll, .key-hub')
         .evaluateAll((els) =>
           els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className),
         )
@@ -138,11 +157,12 @@ test(
     await checkWidth()
     await click('会议纪要 · 管理 Gemini 密钥')
     await checkWidth()
-    await page.getByLabel('Gemini API Key').fill('mock-value')
-    await click('测试连接')
-    await click('保存密钥')
-    await click('替换密钥')
-    await click('取消')
+    await row('gemini').getByLabel('Gemini API Key').fill('mock-gemini-key-G004')
+    await keyAction('gemini', '测试连接').click()
+    await row('gemini').getByText(/尚未保存/).waitFor()
+    await keyAction('gemini', '保存密钥').click()
+    await keyAction('gemini', '替换密钥').click()
+    await keyAction('gemini', '取消').click()
     await click('用量与费用')
     await page.getByText('暂时无法读取本机用量').waitFor()
     await checkWidth()
@@ -166,6 +186,82 @@ test(
       ['test', 'gemini'],
       ['save', 'gemini'],
     ])
+
+    // A separate launch with exactly three configured providers. Replacing the
+    // speech key must not affect the two other rows or change model choices.
+    providers.openai = false
+    providers.aliyun = true
+    const defaults = { speech: 'aliyun', writer: 'gemini', minutes: 'deepseek-flash', art: 'gemini' }
+    await page.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [prefKey, defaults])
+    await page.reload()
+    await click('模型设置')
+    await click('默认模型')
+    await click('语音转文字 · 管理 阿里百炼 密钥')
+    await hub.waitFor()
+    assert.equal(await hub.locator('form').count(), 0)
+    await click('默认模型')
+    await click('API 密钥')
+    await hub.waitFor()
+    for (const id of ['aliyun', 'gemini', 'deepseek']) {
+      await keyAction(id, '替换密钥').waitFor()
+      assert.equal(await row(id).getAttribute('data-provider'), id)
+      assert.ok((await row(id).innerText()).includes(tails[id]))
+    }
+    assert.equal(await row('openai').count(), 0)
+    await click('其他服务')
+    await row('openai').waitFor()
+    assert.equal(await keyAction('openai', '替换密钥').count(), 0)
+    await checkWidth()
+    const aliyun = row('aliyun')
+    const key = aliyun.getByLabel('阿里百炼 API Key', { exact: true })
+    const space = aliyun.getByLabel('北京工作空间 ID', { exact: true })
+    const edit = keyAction('aliyun', '替换密钥')
+    const probe = keyAction('aliyun', '测试连接')
+    const save = keyAction('aliyun', '保存密钥')
+    await edit.click()
+    assert.equal(await key.getAttribute('type'), 'password')
+    assert.equal(await key.inputValue(), '')
+    await key.fill(replacement)
+    assert.equal(await save.isDisabled(), true)
+    assert.equal(await probe.isDisabled(), true)
+    await key.press('Enter')
+    assert.deepEqual(changes, [])
+    await space.fill(workspace)
+    await checkWidth()
+    await probe.click()
+    await aliyun.getByText(/尚未保存/).waitFor()
+    assert.deepEqual(changes, [{ action: 'test', correctSecret: true, space: workspace, persist: false }])
+    assert.equal(tails.aliyun, 'A003')
+    await keyAction('aliyun', '取消').click()
+    await edit.waitFor()
+    assert.match(await aliyun.innerText(), /A003/)
+    assert.doesNotMatch(await aliyun.innerText(), /A904/)
+    await edit.click()
+    assert.equal(await key.inputValue(), '')
+    assert.equal(await space.inputValue(), '')
+    await space.fill(workspace)
+    await key.fill(replacement)
+    await save.click()
+    await edit.waitFor()
+    assert.match(await aliyun.innerText(), /A904/)
+    assert.doesNotMatch(await aliyun.innerText(), /A003|mock-aliyun-key/)
+    assert.ok((await row('gemini').innerText()).includes('G004'))
+    assert.ok((await row('deepseek').innerText()).includes('D001'))
+    assert.deepEqual(changes, [
+      { action: 'test', correctSecret: true, space: workspace, persist: false },
+      { action: 'save', correctSecret: true, space: workspace, persist: false },
+    ])
+    assert.deepEqual(actions.slice(2), [['test', 'aliyun'], ['save', 'aliyun']])
+    await keyAction('gemini', '替换密钥').click()
+    await row('gemini').getByLabel('Gemini API Key').fill('invalid-credential')
+    await keyAction('gemini', '测试连接').click()
+    await row('gemini').getByText(/密钥无效/).waitFor()
+    assert.equal(await keyAction('gemini', '保存密钥').isDisabled(), true)
+    assert.equal(tails.gemini, 'G004')
+    await keyAction('gemini', '取消').click()
+    assert.deepEqual(await prefs(), defaults)
+    assert.equal(await page.evaluate((value) => JSON.stringify(localStorage).includes(value), replacement), false)
+    await checkWidth()
     assert.deepEqual(errors, [])
   },
 )

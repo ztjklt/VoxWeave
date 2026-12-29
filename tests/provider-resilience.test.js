@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fromTranscript, jsonResponse, liveDeepOutline } from '../server/providers.js'
 
-const env = { DEEPSEEK_API_KEY: 'test-key-12345678' }
+const env = { DEEPSEEK_API_KEY: 'mock' }
 
 test('模型超时：保留上一版提纲和原文摘录，且不重试付费请求', async (t) => {
   t.mock.method(globalThis, 'fetch', () => assert.fail('must not use network'))

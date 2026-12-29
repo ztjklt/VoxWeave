@@ -4,6 +4,7 @@ import './topicLayout.css'
 import { nativeTheme } from './visualIdentity.js'
 import { themePattern } from './themeArt.js'
 import { systemFor } from './visualSystem.js'
+import { imageProviderName } from './artProvider.js'
 import React, { memo, useLayoutEffect, useRef, useState } from 'react'
 import {
   Lightbulb,
@@ -110,7 +111,7 @@ function Tile({ node: n, visuals }) {
       <>
         <Artwork visuals={visuals} src={n.image || lakeAsset} alt={n.label} />
         <div className="photo-caption">
-          <Image size={15} />
+          {n.generatedBy ? <small>{imageProviderName(n.generatedBy)} 示意图</small> : <Image size={15} />}
           {n.label}
         </div>
       </>

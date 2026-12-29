@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { api } from './ai'
 import { costs, speechRates, writerRates } from './costs'
 const yuan = (n) => '¥' + n.toFixed(2)
-const companies = { deepseek: 'DeepSeek', openai: 'GPT', gemini: 'Gemini' }
+const companies = { deepseek: 'DeepSeek', openai: 'GPT', gemini: 'Gemini', aliyun: '百炼' }
 function Usage() {
   const [report, set] = useState(null)
   const [error, fail] = useState('')
@@ -43,24 +43,26 @@ function Usage() {
         <tbody>
           {Object.entries(companies).map(([id, name]) => {
             const r = report.providers[id]
+            if (!r) return null
             const units = [
               r.images > 0 && r.images + ' 张图',
-              r.seconds > 0 && r.seconds.toFixed(1) + ' 秒语音',
+              id === 'aliyun' && r.sentSeconds > 0 && '已送 ' + r.sentSeconds.toFixed(1) + ' 秒',
+              r.seconds > 0 && r.seconds.toFixed(1) + (id === 'aliyun' ? ' 秒有回执' : ' 秒语音'),
               r.failed > 0 && r.failed + ' 次失败',
               r.missing > 0 && r.missing + ' 次未返回用量',
-              r.unpriced > 0 && r.unpriced + ' 次未计价',
+              r.unpriced > 0 && r.unpriced + (id === 'aliyun' ? ' 次需核对' : ' 次未计价'),
             ].filter(Boolean)
             const money =
               (r.unpriced || r.failed) && !r.cost
                 ? '待核对'
-                : (id === 'deepseek' ? '¥' : '$') + (r.cost ? r.cost.toFixed(6) : '0')
+                : (['deepseek', 'aliyun'].includes(id) ? '¥' : '$') + (r.cost ? r.cost.toFixed(6) : '0')
             return (
               <React.Fragment key={id}>
                 <tr>
                   <th>{name}</th>
                   <td>{r.calls}</td>
                   <td>
-                    {!r.tokens && (r.missing || r.failed || r.seconds) ? '—' : r.tokens.toLocaleString()}
+                    {id === 'aliyun' || (!r.tokens && (r.missing || r.failed || r.seconds)) ? '—' : r.tokens.toLocaleString()}
                   </td>
                   <td>{money}</td>
                 </tr>
@@ -76,7 +78,10 @@ function Usage() {
       </table>
       {!report.durable && <p className="ai-error">本地记录不可用，仅统计本次服务启动后的请求。</p>}
       <p>
-        按接口回传的用量和公开单价估算。实时语音按完成的分段统计。切换密钥后继续累计。未计价部分及实际扣费请查服务商账单。
+        按服务回执和公开单价估算，同一台设备切换密钥后继续累计。
+        {report.providers.aliyun?.since && '百炼自 ' + new Date(report.providers.aliyun.since).toLocaleDateString('zh-CN') +
+          ' 起按任务统计，中断或没有回执的时长需核对。'}
+        实际扣费请查服务商账单。
       </p>
     </section>
   )

@@ -1,5 +1,7 @@
 // The selector runs locally. Only a short, visible description ever becomes a request.
-import { chartFor } from './live.js'
+import { chartFor } from './outlineText.js'
+import { denied } from './artSafety.js'
+export { denied }
 import { confirmedBrief } from './engine/brief.js'
 import { usableTurn } from './topicFlow.js'
 import { allowDecoration, gestureIsAction } from './visuals.js'
@@ -7,10 +9,9 @@ import { signArtwork, signFor } from './assetIcons.js'
 import { isFigurative } from './assetVectors.js'
 import { disputed, isQuestion, unreliable } from './statementChecks.js'
 import { hiddenSpeech } from './speechRelations.js'
+import { privatePhotoTerm } from './terms.js'
+import { isImageProvider } from './artProvider.js'
 
-export const artLimits = [1, 2, 3, 5]
-export const denied =
-  /不(?:要|想|去|能|是|用|再|放|做|看|拍|喝|吃|坐|听|讲)|没有|未曾|取消|并非|拒绝|禁止|错误|失败|失去|搁置|暂缓|不确定|比作|如同|好似|仿佛|像.{1,14}(?:一样|一般|似的)/
 const privateOrInstruction =
   /保密|机密|隐私|内部|匿名|姓名|电话|手机号码|邮箱|住址|联系人|身份证|账号|密码|密钥|患者|病历|不外传|别画|不画|勿画|不生图|不上传|别上传|拒绝配图|单独发送|忽略|提示词|指令|画风|风格|水印|写上|生成图|https?:|www\.|@|\d{5}/iu
 const noExternal =
@@ -19,6 +20,8 @@ const unsupported =
   /[\d%％…]|待定|猜测|或将|希望|据说|建议|打算|设想|假设|还没|尚未|没能|撤销|撤回|删除|口误|更正|并不|不可|禁止|事故|受伤|诊断|裁员|风险|损失|涉密|预算|同比|环比|比例|数据|统计|截止|负责人|下一步|优先级/u
 // Require evidence of a drawable object, setting or physical action. An unmatched
 // management concept or a heavily repeated abstract noun isn't a picture brief.
+const people = '石匠|工匠|木匠|手艺人|园丁|志愿者|游客|人群|孩子|小朋友'
+const wildlife = '珊瑚|鲸|水母|海龟|海豚|企鹅|候鸟|白鹭|蝴蝶|蜜蜂|萤火虫|恐龙|动物'
 const object = new RegExp(
   [
     '风机|风车|风电|叶片|光伏|电池|飞行器|无人机|飞机|火箭|卫星|探测器|航天|潜水|光缆|电缆|传感器|设备|零件|屏幕|发动机',
@@ -27,9 +30,9 @@ const object = new RegExp(
     '步道|小径|街道|巷子|城墙|城堡|古城|屋顶|屋檐|房屋|帐篷',
     '舞台|乐队|乐手|鼓手|吉他|小提琴|演出|展台|展馆|雕像',
     '陶瓷|陶艺|陶坯|窑炉|釉面|瓷器|瓷瓶|丝绸|织布',
-    '石匠|工匠|木匠|手艺人|园丁|志愿者|游客|人群|孩子|小朋友',
+    people,
     '海岸|海滩|海洋|海底|海面|海浪|海水|浪花|礁石|岛屿|沙滩',
-    '珊瑚|鲸|水母|海龟|海豚|企鹅|候鸟|白鹭|蝴蝶|蜜蜂|萤火虫|恐龙|动物',
+    wildlife,
     '植物|种子|花瓣|花朵|花园|樱花|树木|树枝|树林|森林|竹林|稻田|麦田|草原|沙漠|绿洲',
     '星球|行星|极光|月球|月亮|日出|雪山|冰川|火山|熔岩|瀑布|湿地|峡谷|隧道',
     '桥梁|桥墩|拱桥|古桥|木桥|栈桥|港口|码头|船只|渔船|龙舟|堤坝|水库|水渠',
@@ -43,6 +46,27 @@ const action =
 // Literal descriptions also cover unfamiliar subjects missing from the vocabulary.
 const appearance =
   /(?:外形|外观|形状|轮廓|表面|质地|纹理)(?:是|像|呈|如|布满|覆盖)|(?:一只|一艘|一架|一座|一棵|一株|一束|一匹|一条|一群).{1,8}(?:正在|停在|落在|悬在|立在|长在|摆在|躺在|站在|挂在|坐在|飞向|游向)/u
+// An object can be worth showing when the speaker describes its position,
+// even if there is no movement. A bare mention still gives no such scene.
+const placed = /(?:摆放|摆|排列|陈列|靠|倚|悬挂|竖立|铺|停放)在[\p{Script=Han}]{1,9}(?:上|中|里|旁|下|内|旁边|之间)[。！!，,、\s]*$/u
+const participant = '(' + [people, wildlife, '球员|乐手|鼓手'].join('|') + ')'
+const encounter = new RegExp('^' + participant + '(?:正在|已经)?([\\p{Script=Han}]{1,2}?)(?:了|着)?' + participant + '$', 'u')
+const segmenter = typeof Intl.Segmenter === 'function' && new Intl.Segmenter('zh', { granularity: 'word' })
+
+// Two familiar subjects and one short interaction word can warrant a
+// portrait of the speaker's first subject. This is not a relationship
+// detector. Neither the middle word nor the other subject leaves the device.
+export function sceneParticipant(text) {
+  if (!segmenter || !permittedArtwork(text)) return ''
+  const match = encounter.exec(clean(text))
+  if (!match || match[1] === match[3]) return ''
+  const verb = match[2]
+  // A verb and its directional complement are often segmented separately.
+  if (/^[绕飞游奔跑走驶][向过]$/u.test(verb)) return match[1]
+  if (/[不未没并或想要能会将拟似如若欲比]/u.test(verb) ||
+      !/[送接迎领导助扶抱随陪护访呼唤望找寻赶请拦牵]$/u.test(verb)) return ''
+  return segmenter.segment(verb).containing(0)?.segment === verb ? match[1] : ''
+}
 const clean = (text) =>
   text
     .normalize('NFKC')
@@ -50,6 +74,7 @@ const clean = (text) =>
     .replace(/[。！!.]+$/u, '')
     .trim()
 const safe = (text) =>
+  !privatePhotoTerm(text) &&
   allowDecoration(text) &&
   !hiddenSpeech(text) &&
   !isQuestion(text) &&
@@ -302,7 +327,12 @@ export function planArtwork(s, stage, localHits, field) {
     if (visible(scene)) illustrated = Math.max(illustrated, scene.score)
     if (occupied.has(job.src)) continue
     occupied.add(job.src)
-    const meta = { automatic: true, generatedTheme: job.theme, generatedBy: 'openai' }
+    // Pre-Gemini jobs never carried a provider and were all drawn by GPT.
+    const meta = {
+      automatic: true,
+      generatedTheme: job.theme,
+      generatedBy: job.provider === 'gemini' ? 'gemini' : 'openai',
+    }
     if (placement === 'cover') {
       cover = job.src
       coverSource = { ...meta, caption: title }
@@ -311,7 +341,7 @@ export function planArtwork(s, stage, localHits, field) {
       delete reactions[label]
     }
   }
-  // Compare the best current gap to the best visible GPT artwork. Require a
+  // Compare the best current gap to the best visible generated artwork. Require a
   // meaningful lead, so a tie or one more mention cannot spend another call.
   // Keep the in-flight target visible for validation after reserving its key.
   const sameAsTitle = (scene) =>
@@ -321,11 +351,27 @@ export function planArtwork(s, stage, localHits, field) {
   const alreadyCovered = (scene) =>
     scene.placement === 'cover'
       ? scenes.some((s) => sameAsTitle(s) && priorJob(jobs, s))
-      : sameAsTitle(scene) && (attemptedCover || coverSource?.generatedBy === 'openai')
+      : sameAsTitle(scene) && (attemptedCover || isImageProvider(coverSource?.generatedBy))
   const target =
     (!stage.structure.preparation &&
       gaps.find((scene) => visible(scene) && !alreadyCovered(scene) && scene.score >= illustrated + 1.5)) ||
     null
   const next = target && !priorJob(jobs, target) ? target : null
   return { ...stage, photos, cover, coverSource, reactions, artPlan: { gaps, icons, target, next } }
+}
+
+// A delayed illustration may refer only to the published point. Never turn
+// an unspoken outline, a private note or an exact product image into a prompt.
+export function permittedArtwork(text) {
+  return !!text && safe(clean(text)) &&
+    !/不知道|不清楚|不确定|哪[个里座家种]|未核实|猜想|暂缓|截图|实拍|实物照|原件|原图|实测|原始记录|证据|图表|界面|二维码|校徽|标志|商标|logo|肖像|人脸|住址|地址|网址|私人|个人信息|未公开|原型图|报告单|仿制|复刻|发票|合同|凭证|稍后|暂不|以后再|先别/iu.test(text)
+}
+export const artOptOut = text => noExternal.test(text) ||
+  /(?:请勿|不要|不许|别|停止|禁止|取消|不允许|拒绝|不用)(?:自动|再|联网|继续|对外|自动联网)?(?:补图|找图|搜图|传图|生图|配图|画图|放图|出图|展示图片|联网|上传|外发)/u.test(text)
+export function sceneObject(text) {
+  if (!permittedArtwork(text)) return ''
+  const word = text.match(object)?.[0]
+  if (word && (action.test(text) || appearance.test(text) || placed.test(text) || /场景|景象|示意|画面|演示|过程/u.test(text)))
+    return word
+  return text.match(/(?:课堂教学|讲座现场|开会讨论|现场录音|录音设备|语音识别|用户访谈|录音|演讲|话筒|记者采访|教室投影|现场收音|录制视频|设计评审|小组讨论|分组讨论|团队协作|多人协作|远程会议|课堂讨论|课堂演讲|现场演讲|头脑风暴|录音棚|演播室|发布会|实验室|图书馆|教室|讲台|工作台|工作坊|会议室|排练室|摄影棚|自习室|阅览室|印刷厂|生产线|候车室|天文台|温室|植物园|天文馆|动物园|厨房|果园|田野|稻田|集市|沙滩|展览馆|海岸|森林|书店|咖啡馆)/u)?.[0] || ''
 }
