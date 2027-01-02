@@ -108,13 +108,15 @@ try {
       return ws.close()
     }
     send = (item) => ws.send(JSON.stringify(item))
+    let received = 0
     ws.onMessage((data) => {
       if (data === ' ') send({ ready: true })
       else if (data === 'stop') {
         send({ id: 'tail', final: '收尾句' })
         send({ end: true })
-      } else if (data.length === 4800) {
+      } else if (Buffer.isBuffer(data) && data.byteLength === 4800) {
         frames++
+        if (++received % 10 === 0) ws.send(JSON.stringify({ elapsed: received / 10 }))
         for (let i = 0; i < data.length; i += 2) peak = Math.max(peak, Math.abs(data.readInt16LE(i)))
       }
     })
@@ -138,6 +140,15 @@ try {
   const viewport = await host.locator('.infinite-stage').boundingBox()
   await transcript.click()
   await host.getByLabel('麦克风输入电平').waitFor()
+  // Live follow now reserves the transcript margin at first open. Verify
+  // that default and deliberately undock before checking the float layout.
+  const placement = host.getByRole('button', { name: '并排显示', exact: true })
+  assert.equal(await placement.getAttribute('aria-pressed'), 'true')
+  const initialPanel = await host.locator('.transcript-window').boundingBox()
+  const reserved = await host.locator('.infinite-stage').boundingBox()
+  assert.ok(reserved.width < viewport.width && reserved.x + reserved.width <= initialPanel.x + 1)
+  await placement.click()
+  assert.equal(await placement.getAttribute('aria-pressed'), 'false')
   assert.equal((await host.locator('.infinite-stage').boundingBox()).width, viewport.width)
   // The infinite live entrance discloses that captions start on. Mute them
   // before connecting the projector and verify the muted partial stays local.

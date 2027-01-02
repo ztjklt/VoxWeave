@@ -3,7 +3,7 @@
   max-height: min(92dvh, 50dvh + 252px);
 }
 .key-hub {
-  --key-muted: var(--muted, #666e80);
+  --key-muted: #4b574f;
   --key-line: color-mix(in srgb, var(--line) 76%, transparent);
   font-size: 13px;
   line-height: 1.5;
@@ -14,7 +14,8 @@
 .key-identity,
 .key-privacy,
 .key-controls,
-.key-state > span:first-child,
+.key-condition,
+.key-condition > span:first-child,
 .key-help a {
   display: flex;
   align-items: center;
@@ -22,6 +23,8 @@
 }
 .key-hub .key-heading {
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 10px;
   margin-bottom: 9px;
   color: var(--key-muted);
   font-size: 12px;
@@ -115,19 +118,43 @@
   color: var(--key-muted);
   font-size: 12px;
 }
-.key-state > span:first-child {
+.key-condition {
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+.key-condition > span:first-child {
   gap: 6px;
   font-weight: 550;
 }
-.key-state > span:first-child::before {
+.key-condition > span:first-child::before {
   content: '';
   width: 6px;
   height: 6px;
   background: currentColor;
   border-radius: 50%;
 }
-.key-state[data-ok='true'] > span:first-child {
+.key-state[data-ok='true'] .key-condition > span:first-child,
+.key-connection[data-connection='connected'] {
   color: #1e7650;
+}
+.key-state[data-state='temporary'] .key-condition > span:first-child {
+  color: #304d82;
+}
+.key-state[data-state='pending'] .key-condition > span:first-child,
+.key-connection[data-connection='partial'],
+.key-hub .key-waiting {
+  color: #784306;
+  font-weight: 600;
+}
+.key-state[data-state='invalid'] .key-condition > span:first-child,
+.key-connection[data-connection='failed'] {
+  color: #892f25;
+}
+.key-connection {
+  border-inline-start: 1px solid var(--key-line);
+  padding-inline-start: 5px;
+  line-height: 1.15;
+  white-space: nowrap;
 }
 .key-state code {
   letter-spacing: 0.04em;
@@ -240,15 +267,29 @@
   font-size: 12px;
 }
 @media (max-width: 630px) {
+  /* Keep the tab strip fixed between panes. Use the spare height above
+     the dialog so privacy guidance fits without reducing text size. */
+  .ai-window.config:has(.ai-tabs) {
+    margin-top: max(4dvh, 50dvh - 350px);
+  }
+  .ai-window.config:has(.key-hub) {
+    max-height: min(92dvh, 50dvh + 318px);
+  }
   .key-hub .key-summary {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 9px;
+    gap: 5px 9px;
   }
   .key-summary .key-controls {
     grid-column: 1 / -1;
   }
   .key-hub .key-row {
-    padding: 12px;
+    padding: 9px 12px;
+  }
+  .key-hub .key-controls button {
+    min-height: 36px;
+  }
+  .key-hub .key-more + .key-privacy {
+    padding-top: 9px;
   }
   .key-identity {
     gap: 8px;
@@ -284,24 +325,53 @@
   padding: 11px 13px;
   margin: 0 0 12px;
   border-radius: 12px;
-  color: #244d40;
-  background: #e7efe7;
-  border: 1px solid #cddfd2;
+  --access-ink: #194b37;
+  --access-line: #bdd9c7;
+  --access-paper: #e7efe7;
+  color: var(--access-ink);
+  background: var(--access-paper);
+  border: 1px solid var(--access-line);
   line-height: 1.5;
   text-align: left;
   font-size: 13px;
 }
+.stage-access:is([data-state='locked'], [data-state='pending']) {
+  --access-ink: #734005;
+  --access-line: #e2bb78;
+  --access-paper: #fff3dc;
+}
+.stage-access:is([data-state='paused'], [data-state='invalid']) {
+  --access-ink: #892f25;
+  --access-line: #e6ada2;
+  --access-paper: #fff0ec;
+}
+.stage-access[data-state='changed'] {
+  --access-ink: #51327c;
+  --access-line: #c9b6e8;
+  --access-paper: #f3eeff;
+}
+.stage-access[data-state='busy'] {
+  --access-ink: #193f70;
+  --access-line: #adcaea;
+  --access-paper: #eaf3ff;
+}
 .stage-access > svg { flex: none; }
 .stage-access > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .stage-access strong { color: inherit; font-weight: 600; font-size: 13px; }
-.stage-access small { display: block; font-size: 12px; color: #465e50; margin-top: 2px; }
+.stage-access > [role='status'] > small,
+.ai-window .stage-access[data-state] > [role='status'] > small {
+  display: block;
+  font-size: 12px;
+  color: var(--access-ink);
+  margin-top: 2px;
+}
 .stage-access[data-ready='true'][data-compact='true'] {
   padding: 2px 0 0;
   background: transparent;
   border: 0;
 }
 .stage-access button[type='button'] {
-  background: #225540;
+  background: var(--access-ink);
   color: white;
   margin: 0;
   padding: 8px 14px;
@@ -311,8 +381,11 @@
   font-size: 13px;
   font-weight: 600;
 }
-.stage-access button[type='button']:hover:not(:disabled) { background: #153e2e; }
-.stage-access button[type='button']:focus-visible { outline: 3px solid #b37838; outline-offset: 3px; }
+.stage-access button[type='button']:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--access-ink), black 20%);
+}
+.stage-access button[type='button']:disabled { opacity: 1; }
+.stage-access button[type='button']:focus-visible { outline: 3px solid var(--access-ink); outline-offset: 3px; }
 @media (max-width: 530px) {
   .stage-access { flex-wrap: wrap; gap: 6px; }
   .stage-access > div { flex: 1 1 80%; }
@@ -320,7 +393,7 @@
 }
 
 .stage-access > [role='status']:focus-visible {
-  outline: 2px solid #397257;
+  outline: 2px solid var(--access-ink);
   outline-offset: 3px;
   border-radius: 4px;
 }

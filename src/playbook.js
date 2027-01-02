@@ -27,7 +27,7 @@ function questionForCue(records, rows, id) {
 
 // Share already generated illustrations like explicit attachments only
 // when a single source turn is unambiguous. The desk never calls the API.
-function manualFor(live) {
+export function manualFor(live, { includeAutomatic = false } = {}) {
   const choices = new Map()
   if (!live?.photos || live.needsReview) return choices
   const linked = new Set()
@@ -35,7 +35,7 @@ function manualFor(live) {
     const ids = sourcesFor({ label }, live)
     const photo = live.photos[label]
     const requested =
-      Object.hasOwn(live.photos, label) && (!photo?.automatic || isImageProvider(photo.generatedBy))
+      Object.hasOwn(live.photos, label) && (includeAutomatic || !photo?.automatic || isImageProvider(photo.generatedBy))
     for (const id of ids) {
       if (linked.has(id) && (choices.has(id) || requested)) choices.set(id, null)
       else if (requested) choices.set(id, ids.length === 1 ? live.photos[label] : null)

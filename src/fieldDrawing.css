@@ -23,7 +23,7 @@
   .field-root[data-motion='true'] .field-spoken {
     animation: field-underline 560ms cubic-bezier(0.35, 0, 0.26, 1) backwards;
   }
-  .field-root[data-motion='true']
+  .field-root[data-motion='true']:not([data-simple-motion])
     .field-node:is([data-drawing='wait'], [data-drawing='queued'])
     :is(.field-art, .field-print, .reaction, .field-comparison i, .field-series i) {
     visibility: hidden;
@@ -33,12 +33,12 @@
     transform-origin: left;
     animation: ink-plot 0.97s cubic-bezier(0.33, 0.12, 0.2, 1) calc(85ms * var(--plot-order, 0)) backwards;
   }
-  .field-root[data-motion='true']
+  .field-root[data-motion='true']:not([data-simple-motion])
     .field-node:is([data-drawing='wait'], [data-drawing='queued'])
     .field-percent {
     background: var(--f-divider);
   }
-  .field-root[data-motion='true'] .field-node[data-drawing='play'] .field-percent {
+  .field-root[data-motion='true']:not([data-simple-motion]) .field-node[data-drawing='play'] .field-percent {
     background: conic-gradient(var(--f-color) min(var(--arc), var(--field-sweep)), var(--f-divider) 0);
     animation: field-ring 1.25s ease-out backwards;
   }
@@ -114,6 +114,24 @@
 .field-root[data-simple-motion] .field-layer .field-wires [data-traced] {
   opacity: 0.92;
 }
+/* Start on a hairline. The final width comes from the SVG mask, including
+   the two round caps that must cover the original dots and arrowhead. */
+@keyframes field-nib {
+  from {
+    stroke-dashoffset: var(--trace-start);
+    stroke-width: 0.4;
+    opacity: 0;
+  }
+  9% {
+    opacity: 1;
+  }
+  78% {
+    stroke-width: var(--trace-pressure);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
 @media screen and (prefers-reduced-motion: no-preference) {
   .field-root[data-simple-motion][data-motion='true'] [data-growing='wait'],
   .field-root[data-simple-motion][data-motion='true'] [data-drawing='wait'] [data-sketch] {
@@ -124,28 +142,28 @@
   }
   .field-root[data-simple-motion][data-motion='true'] .field-layer .field-wires .talk-stroke {
     stroke-dasharray: 1 2;
-    animation: field-symbol var(--trace-duration) cubic-bezier(0.28, 0.04, 0.22, 1) backwards !important;
+    animation: field-nib var(--trace-duration) var(--trace-delay) cubic-bezier(0.36, 0.08, 0.35, 0.96) both !important;
   }
-  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-drawing='play'] {
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-drawing='play'] [data-sketch] {
     & .field-contour {
-      animation: field-contour min(180ms, calc(var(--pen-span) * 0.29)) min(345ms, calc(var(--pen-at) * 0.21))
+      animation: field-contour min(155ms, calc(var(--pen-span) * 0.26)) min(255ms, calc(var(--pen-at) * 0.16))
         linear backwards !important;
     }
     & .field-pen {
-      animation: field-pen min(180ms, calc(var(--pen-span) * 0.29)) min(345ms, calc(var(--pen-at) * 0.21))
-        ease-in-out backwards !important;
+      animation: field-pen min(155ms, calc(var(--pen-span) * 0.26)) min(255ms, calc(var(--pen-at) * 0.16))
+        cubic-bezier(0.35, 0.08, 0.32, 0.96) backwards !important;
     }
     & :is(.field-wash, .field-route-dash) {
-      animation: field-wash 120ms min(405ms, calc(var(--pen-at) * 0.23)) ease-out backwards !important;
+      animation: field-wash 105ms min(305ms, calc(var(--pen-at) * 0.17)) ease-out backwards !important;
     }
-    & :is(.field-print, .reaction) {
-      animation: field-pigment 230ms ease-out backwards !important;
+    &:is(.field-print, .reaction) {
+      animation: field-pigment 160ms ease-out backwards !important;
     }
     & .field-print-symbol :is(path, line, circle, rect, polygon, polyline) {
-      animation: field-symbol 415ms ease-in-out backwards !important;
+      animation: field-symbol 335ms cubic-bezier(0.35, 0.08, 0.32, 0.96) backwards !important;
     }
     & .field-print-symbol > :nth-child(even) {
-      animation-delay: 86ms !important;
+      animation-delay: 68ms !important;
     }
   }
 }

@@ -1,11 +1,12 @@
 import { transferPage, recheckPassages } from './pagePhrases.js'
+import { individualCues } from './recommendedCards.js'
 import { scanApproval } from './recommendedTerms.js'
 
 // A grant is a snapshot of the choices shown to the speaker, not a switch
 // that would also authorize future uploads. Chapter sharing stays independent.
 export function applyRecommendations(doc, { terms, cards }) {
   const { allowTerm, allowCard } = scanApproval(doc)
-  return {
+  return recheckGrants({
     ...doc,
     terms: doc.terms.map((t) => {
       if (t.selected || t.excluded || !terms.has(t) || !allowTerm(t)) return t
@@ -16,7 +17,7 @@ export function applyRecommendations(doc, { terms, cards }) {
       const cueHints = cards.get(c)
       return transferPage(c, { ...c, visibility: 'auto', quickGranted: true, ...(cueHints && { cueHints }) })
     }),
-  }
+  })
 }
 
 export function manualTerm(term, selected) {
@@ -30,6 +31,13 @@ export function manualCard(card, visibility) {
 }
 
 export function releaseRecommendations(doc, matches = () => true) {
+  // Older cards can lack a visibility field. Carry the image across a
+  // permission boundary, never the legacy implicit permission to show it.
+  // Leave absent fields absent so a version-one document can still reopen.
+  if (doc?.cards?.some(c => c.visibility === undefined && matches(c))) {
+    doc = { ...doc, cards: doc.cards.map(c => c.visibility === undefined && matches(c)
+      ? transferPage(c, { ...c, visibility: 'private' }) : c) }
+  }
   if (!doc?.terms?.some((t) => t.quickGranted) && !doc?.cards?.some((c) => c.quickGranted)) return doc
   return {
     ...doc,
@@ -38,7 +46,7 @@ export function releaseRecommendations(doc, matches = () => true) {
       const { quickGranted, ...rest } = t
       return { ...rest, selected: false }
     }),
-    cards: doc.cards.map((c) => {
+    cards: (doc.cards || []).map((c) => {
       if (!c.quickGranted || !matches(c)) return c
       const { quickGranted, cueHints, ...rest } = c
       return transferPage(c, { ...rest, visibility: 'private' })
@@ -46,16 +54,15 @@ export function releaseRecommendations(doc, matches = () => true) {
   }
 }
 
-// Scanned names may lose their independent evidence when another chapter
-// is removed. Recheck old quick grants without editing the saved material,
-// manually approved terms or any unrelated permission.
+// A removed chapter, a new conflict, or a negative choice can invalidate
+// old suggestions. Never activate a new cue or alter a manual grant here.
 export function recheckGrants(value) {
-  const doc = recheckPassages(value)
-  if (!doc?.sections?.some(s => s.ocrConfidence !== undefined) || !hasQuickGrant(doc)) return doc
+  const doc = recheckPassages(value, individualCues)
+  if (!hasQuickGrant(doc)) return doc
   const { allowTerm, allowCard } = scanApproval(doc)
   const release = new Set()
-  for (const term of doc.terms) if (term.quickGranted && !allowTerm(term)) release.add(term)
-  for (const card of doc.cards) if (card.quickGranted && !allowCard(card)) release.add(card)
+  for (const term of doc.terms || []) if (term.quickGranted && !allowTerm(term)) release.add(term)
+  for (const card of doc.cards || []) if (card.quickGranted && !allowCard(card)) release.add(card)
   return release.size ? releaseRecommendations(doc, item => release.has(item)) : doc
 }
 
@@ -81,7 +88,38 @@ export function toggleProposal(review, group, index) {
   if (!restore) omitted.add(id)
   const items = [...review.doc[group]]
   items[index] = restore ? source : group === 'terms' ? manualTerm(source, false) : manualCard(source, 'private')
-  return { ...review, omitted, doc: { ...review.doc, [group]: items } }
+  // A later, individual decision takes precedence over a group undo.
+  const batch = new Set(review.batch)
+  if (group === 'cards') batch.delete(index)
+  return { ...review, batch, omitted, doc: { ...review.doc, [group]: items } }
+}
+
+// Exclude the pending batch only. Prior grants, hand-picked images and
+// opt-outs never enter it. Undo only what this operation changed. The set
+// lives in this panel's review snapshot, never in the saved document.
+export function toggleProposedImages(review) {
+  const cards = [...review.doc.cards]
+  const omitted = new Set(review.omitted)
+  const batch = new Set()
+  const undo = !!review.batch?.size
+  for (const [i, [original]] of review.cards) {
+    const key = 'cards' + i
+    if (i < 0 || !cards[i] || original.visibility !== 'private' ||
+        original.excluded || original.quickGranted) continue
+    if (undo) {
+      if (!review.batch.has(i) || !omitted.has(key) || !cards[i].excluded ||
+          cards[i].visibility !== 'private' || cards[i].src !== original.src ||
+          cards[i].id !== original.id) continue
+      cards[i] = original
+      omitted.delete(key)
+    } else if (!omitted.has(key) && cards[i] === original) {
+      batch.add(i)
+      omitted.add(key)
+      cards[i] = manualCard(original, 'private')
+    }
+  }
+  if (!undo && !batch.size) return review
+  return { ...review, omitted, batch, doc: { ...review.doc, cards } }
 }
 
 export function reviewedPlan(review, current) {

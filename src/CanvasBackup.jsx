@@ -1,12 +1,15 @@
 import React, { useState } from 'react'
 import { archiveMessage, downloadFile, loadSession } from './sessions.js'
-import { canvasBackup, importCanvasBackup, saveEditingCopy } from './backupFile.js'
+import { canvasBackup, importCanvasBackup, readCanvasBackup, saveEditingCopy } from './backupFile.js'
+import { speakerReview } from './archiveSafety.js'
 
 export function CanvasBackup({ canvas, busy, error, back, run }) {
   const [file, setFile] = useState(null)
   const [secret, setSecret] = useState('')
   const [again, setAgain] = useState('')
   const [withCopy, prepare] = useState(false)
+  const [editingTitle, setEditingTitle] = useState(() =>
+    '旧版·' + Array.from(canvas?.title || '').slice(0, 8).join(''))
   const exporting = !!canvas
   const matches = !exporting || secret === again
   const ready = matches && !!secret.trim() && (exporting ? Array.from(secret.trim()).length >= 8 : !!file)
@@ -15,12 +18,12 @@ export function CanvasBackup({ canvas, busy, error, back, run }) {
     if (!ready || busy) return
     run(async () => {
       if (!exporting) return importCanvasBackup(file, secret)
-      const entry = await loadSession(canvas.id)
+      const entry = await loadSession(canvas.id, canvas)
       const blob = await canvasBackup(entry, secret)
       let editingCopy
       if (withCopy) {
         try {
-          editingCopy = await saveEditingCopy(blob, secret)
+          editingCopy = await saveEditingCopy(blob, secret, editingTitle)
         } catch (issue) {
           throw Object.assign(Error('未能创建副本，下载尚未开始。' + archiveMessage(issue)
             + '也可以取消勾选，只下载备份。'), { name: 'ArchiveError' })
@@ -44,22 +47,29 @@ export function CanvasBackup({ canvas, busy, error, back, run }) {
       <p>{exporting
         ? '只备份当前画布，包含原文、私有资料、讲者备注与已保存的图片。其他命名版本、录音和模型配置密钥不包含在内。'
         : '仅选择你信任的织语备份。在本机恢复为副本，保留手选资料。不会自动打开、收音或联网提炼。'}</p>
+      {exporting && <p>旧版直接保存原画布，可能永久丢失取景、分组和使用记录。请先创建旧版编辑副本。</p>}
       <details className="ca-older" onToggle={e => {
         if (!e.currentTarget.open) prepare(false)
       }}>
         <summary>需要用旧版编辑？</summary>
-        <p>旧版另存可能丢失取景、分段和提炼次数。请保留加密备份，在旧版只编辑副本。
-          新版本可从备份恢复原状态。两份画布的修改不会自动合并。</p>
+        <p>先确认加密备份已保存。在旧版只打开单独命名的副本，找不到时不要改原画布。
+          在新版可从副本的「旧版编辑前」恢复编辑前的状态。两边的修改不会自动合并。</p>
         {exporting && (
           <label>
             <input type="checkbox" checked={withCopy} disabled={busy}
               onChange={e => prepare(e.target.checked)} />
             <span>验证备份，在本机画布库创建编辑副本
-              <small>含私有资料及讲者备注。若旧版使用其他画布库，需在那里导入备份。</small>
+              <small>副本和「旧版编辑前」存档各占一份本机空间，均含私有资料及讲者备注。
+                两版分库时，只有确认旧版能将备份导入为独立副本，才可继续。导入后请核对名称。</small>
             </span>
           </label>
         )}
       </details>
+      {exporting && withCopy && <label>旧版副本名称
+        <input value={editingTitle} required disabled={busy}
+          onChange={e => setEditingTitle(e.target.value)} />
+        <small>另取 1 至 11 个字，便于在旧版辨认。原画布、备份和「旧版编辑前」保留原题。</small>
+      </label>}
       {!exporting && <label>织语备份文件
         <input type="file" accept=".zhiyu" disabled={busy} autoFocus
           onChange={e => setFile(e.target.files?.[0] || null)} />
@@ -78,6 +88,10 @@ export function CanvasBackup({ canvas, busy, error, back, run }) {
       </>}
       {error && <p className="ca-error" role="alert">{error}</p>}
       <div className="ca-actions">
+        {!exporting && <button type="button" disabled={busy || !ready}
+          onClick={() => run(async () => ({ review: speakerReview(await readCanvasBackup(file, secret)) }))}>
+          本机核对
+        </button>}
         <button type="button" disabled={busy} onClick={back}>取消</button>
         <button type="submit" disabled={busy || !ready} className="ca-primary">
           {busy ? '处理中…' : exporting ? (withCopy ? '创建副本并下载' : '下载备份') : '恢复到画布库'}

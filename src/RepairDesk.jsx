@@ -4,6 +4,7 @@ import { ModalLayer } from './ModalLayer'
 import { Corrections } from './Corrections.jsx'
 import { transcriptSpeaker } from './listen.js'
 import { changeParts } from './changeParts.js'
+import { inputAction, inputNotice } from './inputStartup.js'
 import { currentSources, freshRepair, repairPreview, repairTicket } from './repair.js'
 import { publishScene } from './composition'
 import './repair.css'
@@ -24,6 +25,7 @@ export function RepairDesk({
   recording,
   stop,
 }) {
+  const opening = inputNotice(recording)
   const [ids] = useState(() => currentSources(frame, live, repair.projection, repair.rows, repair.origins))
   const [draft, setDraft] = useState(() =>
     !repair.pending && ids.length === 1 && live.records[ids[0]] ? edit(live, ids[0]) : null,
@@ -103,7 +105,8 @@ export function RepairDesk({
         </h2>
         {recording ? (
           <p>
-            请先停止收音，等当前发言保存后再校对。<button onClick={stop}>停止收音</button>
+            {opening ? '请先结束连接，再校对原话。' : '请先停止收音，等当前发言保存后再校对。'}
+            <button onClick={stop} disabled={recording === '收尾中'}>{inputAction(recording)}</button>
           </p>
         ) : stale ? (
           <p>

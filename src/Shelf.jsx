@@ -1,11 +1,13 @@
 import React, { useState } from 'react'
-import { Check } from 'lucide-react'
+import { PenShelf, penCount } from './pen/PenShelf.jsx'
+import { Check, Brush } from 'lucide-react'
 import { houseArt } from './editorial.js'
 import { Artwork, isGif } from './Media.jsx'
 import { searchShelf } from './assetSearch.js'
 import { usageFor } from './assetMemory.js'
 
-export function Shelf({ visuals, choice, select, library = [], disabled, session, placement, topicId }) {
+export function Shelf({ visuals, choice, select, library = [], disabled, session, placement, topicId, onPreview }) {
+  const [pen, showPen] = useState(false)
   const [search, filter] = useState('')
   const items = searchShelf([...library, ...houseArt], search, {
     theme: visuals?.theme,
@@ -16,12 +18,15 @@ export function Shelf({ visuals, choice, select, library = [], disabled, session
   return (
     <div className="local-shelf">
       <div className="shelf-tools">
-        <strong>
+        <button type="button" aria-pressed={!pen} onClick={()=>showPen(false)}>
           本地素材<small>{library.length + houseArt.length}</small>
-        </strong>
+        </button>
+        <button type="button" aria-pressed={pen} onClick={()=>showPen(true)}>
+          <Brush size={14}/>手绘<small>{penCount}</small>
+        </button>
         <input
           type="search"
-          placeholder="按主题查找"
+          placeholder={pen ? '搜索手绘或情绪' : '按主题查找'}
           aria-label="搜索本地素材"
           value={search}
           onChange={(e) => filter(e.target.value)}
@@ -30,7 +35,8 @@ export function Shelf({ visuals, choice, select, library = [], disabled, session
           }}
         />
       </div>
-      <div className="shelf-grid">
+      {pen ? <PenShelf query={search} select={select} choice={choice}
+        disabled={disabled} motion={visuals?.motion} onPreview={onPreview}/> : <div className="shelf-grid">
         {items.map((a, i) => {
           const uses = usageFor(session, a.src).length
           return (
@@ -52,7 +58,7 @@ export function Shelf({ visuals, choice, select, library = [], disabled, session
           )
         })}
         {!items.length && <p>没有匹配的图片，试试「河岸」或「骑行」。</p>}
-      </div>
+      </div>}
     </div>
   )
 }

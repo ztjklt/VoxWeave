@@ -1,3 +1,6 @@
+import { deniedMotion } from './utterance.js'
+import { negationSignal, suppressAccent } from './visualAccent.js'
+
 // Level messages and draft changes share a local monotonic clock. Only infer
 // a delivery accent for the newest phrase, never a word timestamp or a fact.
 // No transcript or raw samples survive in this meter.
@@ -43,12 +46,29 @@ export function cadence() {
 }
 // The tokenizer and the meter must agree about these cues. Otherwise
 // a recognizer split inside a correction could promote the following noun.
-export const revisionSignal = /并未|没有|不再|取消|更正|撤回|说错|否认|尚未|不能|不会|不要|不是|并非|暂不|未能|还没|没能|不应|不许/u
+export const revisionSignal = new RegExp(negationSignal.source + '|取消|更正|撤回|说错', 'u')
 export const conditionSignal = /如果|假如|除非|仅当|只要|只有|倘若|前提是/u
 const protectedAccent = (word) => revisionSignal.test(word) || conditionSignal.test(word) ||
   /[\d０-９零〇二两三四五六七八九十百千万亿]|^一|未|不|无|暂|元|块/u.test(word)
-export function accentByVoice(words, change, stress, sampled = false) {
+export function accentByVoice(words, change, stress, sampled = false, clipped = false) {
   const { tail, accent } = words
+  // A clipped event can carry an independently verified complete phrase,
+  // never enough context to promote one word of the remaining fragment.
+  if (clipped || words.noAccent) return accent ? { ...words, accent: undefined } : words
+  // Veto emphasis on quoted instructions and numbers without changing a
+  // single glyph or inferring anything from off-screen text. A refusal can
+  // stress its own marker, not a later object just because it was louder.
+  if (words.visible) {
+    const parts = words.visible.flat()
+    const visible = parts.map(p => p.word).join('')
+    if (suppressAccent(visible, accent === tail ? tail?.word : undefined)) return { ...words, accent: undefined }
+    // A cancelled event and a denial of cancellation have opposite meanings.
+    // Do not let a later, separate revision verb displace the negator.
+    const refusal = parts.findLast(p => negationSignal.test(p.word))
+    if ((refusal || deniedMotion(visible)) && !/(?:不是|并非).{1,24}(?:而是|[，,]是)/u.test(visible)) {
+      return refusal === accent ? words : { ...words, accent: refusal }
+    }
+  }
   // Don't override negations, amounts or corrections identified by text.
   if (
     !Number.isFinite(stress) ||

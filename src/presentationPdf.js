@@ -1,3 +1,4 @@
+import { materialError } from './materialHint.js'
 // The worker is embedded in the Vite chunk, including the self-contained page.
 // A fresh worker for each index lets us tear down all page caches at once.
 import { getDocument, PDFWorker } from 'pdfjs-dist/legacy/build/pdf.mjs'
@@ -44,8 +45,8 @@ export async function indexPdf(data) {
     const pdf = await Promise.race([
       task.promise,
       new Promise((_, reject) => {
-        port.onerror = () => reject(Error('本机无法启动 PDF 阅读器，请转换为图片后导入。'))
-        timeout = setTimeout(() => reject(Error('读取 PDF 超时，请拆分后重试。')), 30000)
+        port.onerror = () => reject(materialError('本机无法启动 PDF 阅读器，请转换为图片后导入。'))
+        timeout = setTimeout(() => reject(materialError('读取 PDF 超时，请拆分后重试。')), 30000)
       }),
     ])
     clearTimeout(timeout)

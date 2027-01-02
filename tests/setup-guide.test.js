@@ -23,12 +23,12 @@ test('三档预设固定为推荐默认、只在本机与自定义', () => {
   assert.equal(custom.routes, null)
 })
 
-test('推荐档用满能力，只在本机档不出设备且无会议纪要', () => {
+test('推荐档仅用 DeepSeek Flash 提炼，只在本机档不出设备且无会议纪要', () => {
   const list = presets(ready)
   const recommended = list.find((p) => p.id === 'recommended').routes
   const localOnly = list.find((p) => p.id === 'localOnly').routes
   assert.equal(recommended.speech, 'whisper-speakers')
-  assert.equal(recommended.writer, group2)
+  assert.equal(recommended.writer, 'deepseek')
   assert.equal(recommended.minutes, 'deepseek-flash')
   assert.equal(recommended.leavesDevice, undefined)
   assert.equal(localOnly.art, 'local')

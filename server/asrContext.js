@@ -3,12 +3,13 @@
 // transcript audit and outline verification before anything reaches the canvas.
 import { privateTurn } from './topicEvents.js'
 import { reportText } from '../src/reportPolicy.js'
-import { explicitRemoval } from '../src/withdrawal.js'
-import { glossary, termBudget, privateTerm } from '../src/terms.js'
+import { explicitRemoval, withholdScreen } from '../src/withdrawal.js'
+import { glossary, termBudget, privateTerm, privateHint, publicHints } from '../src/terms.js'
+import { namedPhrases, foreignNames, foreignSpelling, quotedVersion } from '../src/namedPhrases.js'
+import { disputedName, personalName, readingOwners, retractsName } from '../src/nameReading.js'
 import { presetTerms, termPresets } from '../src/termPresets.js'
 
 const MAX_FRAME = 2048
-const MAX_HINTS = 600
 const MAX_TERMS = 24
 const MAX_TERM_CHARS = 160
 const MAX_RECENT = 3
@@ -39,6 +40,7 @@ export function publicRow(row) {
     row &&
     typeof row.text === 'string' &&
     reportText(row.text) &&
+    !withholdScreen(row.heard) &&
     !privateTurn(row.text) &&
     !privateTerm(row.text) &&
     !explicitRemoval.test(row.text.trim()) &&
@@ -114,6 +116,38 @@ export function extractTerms(texts = []) {
     .map(([term]) => term)
 }
 
+// Local prompts have no running transcript. Prefer a whole, literal name
+// just introduced by the speaker over the frame ("这个项目") or its parts.
+// These terms are hints only. They never enter the alias map.
+const introducing = /(?:产品|项目|平台|工具|品牌|设备|软件|系统|仪器|应用|模型|团队|方法|技术|计划|机构|程序)(?:的?(?:英文|中文)?(?:全称|简称|名称|名字|代号))?(?:是|为|叫|名为|取名|命名为)|\b(?:called|named)\s/iu
+const usableLine = line => line && !privateHint(line) && !disputedName(line) && !quotedVersion.test(line) &&
+  !/(?:https?:|www\.|[/\\@]|[<>]|[\p{Cf}]|(?:私下|仅供|未公开|错误示例|未授权))/iu.test(line)
+function localNames(lines, labels, manual) {
+  const names = [], other = []
+  const denied = []
+  for (const text of lines) {
+    if (disputedName(text)) denied.push(text.toLowerCase())
+    if (!usableLine(text)) continue
+    const explicit = introducing.test(text)
+    const runs = [...foreignNames(text)]
+    const foreign = runs.filter(name => foreignSpelling(name) &&
+      (explicit || /[A-Z].* [A-Z]/u.test(name)) && !/^(?:The|This|We|Our|Please|And|I)\b/u.test(name))
+    if (explicit || foreign.length) {
+      for (const name of [...(explicit ? namedPhrases(text) : []), ...foreign]) {
+        const at = text.indexOf(name)
+        if (at >= 0 && !personalName(text.slice(0, at), text.slice(at + name.length)) &&
+            termBudget(name).terms.includes(name)) names.push(name)
+      }
+    } else if (!runs.some(s => /\s/u.test(s))) other.push(text)
+  }
+  // A collision can rule out a guess. Never select a spelling by recency.
+  const candidates = [...new Set([...names, ...extractTerms(other), ...labels.filter(usableLine)])]
+  const { claim, unique } = readingOwners()
+  for (const name of new Set([...manual, ...candidates])) claim(name)
+  return candidates.filter(name => unique(name) &&
+    !denied.some(text => text.includes(name.toLowerCase())))
+}
+
 // Parse the incremental context frame sent over the same listen WebSocket.
 // Frame format: "context:" + JSON { hints?, recent?: [{text}], outline?: [{label, points}] }
 export function parseContextFrame(raw) {
@@ -121,8 +155,8 @@ export function parseContextFrame(raw) {
   try {
     const data = JSON.parse(raw.slice(8))
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null
-    const hints = typeof data.hints === 'string' ? data.hints.slice(0, MAX_HINTS) : ''
-    const custom = typeof data.custom === 'string' ? data.custom.slice(0, MAX_HINTS) : ''
+    const hints = publicHints(data.hints)
+    const custom = publicHints(data.custom)
     const recent = Array.isArray(data.recent)
       ? data.recent
           .filter(publicRow)
@@ -156,25 +190,35 @@ export function buildAsrContext(
   { local = false } = {},
 ) {
   const raw = [hints, custom].filter(Boolean).join(',')
-  const explicit = glossary(raw.slice(0, MAX_HINTS))
+  const explicit = glossary(raw)
   const domain = presetTerms(preset)
   const rows = (Array.isArray(recent) ? recent : []).filter(publicRow).slice(-MAX_RECENT)
-  const recentText = rows.map((r) => clean(r.text).slice(0, 120))
+  const within = (value, limit) => {
+    const text = clean(value)
+    return local && text.length > limit ? '' : text.slice(0, limit)
+  }
+  const recentText = rows.map(r => within(r.text, 120)).filter(Boolean)
   const branches = (Array.isArray(outline) ? outline : []).filter(
     publicBranch,
   )
-  const labels = branches.map((b) => clean(b.label).slice(0, 14))
+  const labels = branches.map(b => within(b.label, 14)).filter(Boolean)
   const points = branches.flatMap((b) =>
     Array.isArray(b.points)
-      ? b.points.filter(publicPoint).map((p) => clean(typeof p === 'string' ? p : p?.text).slice(0, 80))
+      ? b.points.filter(publicPoint).map(p => within(typeof p === 'string' ? p : p?.text, local ? 40 : 80))
       : [],
   )
-  const auto = extractTerms([...recentText, ...labels, ...points])
+  const lines = [...recentText, ...labels, ...points]
+  // Topics can still cite the superseded statement. Wait for a fresh
+  // positive introduction before using them as local spelling cues.
+  const reset = local ? recentText.findLastIndex(retractsName) : -1
+  const auto = !local ? [...extractTerms(lines), ...labels] : reset < 0
+    ? localNames(lines, labels, explicit.names)
+    : localNames(recentText.slice(reset + 1), [], explicit.names)
   const terms = []
   let used = 0
   // Explicit user terms and names extracted from live context outrank generic
   // domain lists: a preset must never crowd out the speaker's actual names.
-  for (const candidate of [...termBudget(raw).terms, ...auto, ...labels, ...domain]) {
+  for (const candidate of [...explicit.names, ...auto, ...domain]) {
     const term = clean(candidate)
     if (!term || term.length > 24 || terms.includes(term) || privateTerm(term)) continue
     if (terms.length >= MAX_TERMS || used + term.length > MAX_TERM_CHARS) continue

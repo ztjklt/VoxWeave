@@ -1,6 +1,6 @@
 // A portable copy is private to the presenter. Keep this path separate from
 // public posters, transcripts, document ingestion and all network adapters.
-import { canvasData, saveSession, startArchive } from './sessions.js'
+import { canvasData, incompleteArchive, saveSession, saveVersion, startArchive } from './sessions.js'
 import { rebindFieldBookmark } from './fieldBookmark.js'
 import { reopenMaterials } from './presentationScope.js'
 
@@ -35,6 +35,8 @@ async function derive(secret, salt, usage) {
 
 function passiveCopy(entry) {
   const data = canvasData(entry)
+  if (incompleteArchive(entry, data))
+    throw fail('原档含本版无法完整读取的数据。请保留原件，用原版备份，或先在本版存档为兼容副本。')
   const opened = reopenMaterials(data.desk, data)
   if (opened.hints !== undefined) {
     data.desk = opened.desk
@@ -61,7 +63,7 @@ export async function canvasBackup(entry, secret) {
   }
 }
 
-export async function readCanvasBackup(file, secret) {
+async function openFile(file, secret) {
   checkPassphrase(secret)
   const wrong = () => fail('无法打开这份备份。请核对文件和口令，现有画布未更改。')
   if (!(file instanceof Blob) || file.size <= overhead || file.size > sizeLimit + overhead) throw wrong()
@@ -78,9 +80,8 @@ export async function readCanvasBackup(file, secret) {
     ))
     const entry = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plain))
     const copy = passiveCopy(entry)
-    if (entry.engineV2 && !copy.engineV2) throw wrong()
     delete copy.updated
-    return rebindFieldBookmark({ ...copy, id: crypto.randomUUID(), restoredFrom: '本机加密备份' }, copy)
+    return copy
   } catch {
     throw wrong()
   } finally {
@@ -88,17 +89,29 @@ export async function readCanvasBackup(file, secret) {
   }
 }
 
-// Restore from the exact exported bytes, not from a second read of a
-// possibly changed document. Normal backup and restore do not take this path.
-export async function saveEditingCopy(file, secret) {
-  const copy = await readCanvasBackup(file, secret)
+function independentCopy(source) {
+  return rebindFieldBookmark({ ...source, id: crypto.randomUUID(), restoredFrom: '本机加密备份' }, source)
+}
+
+export async function readCanvasBackup(file, secret) {
+  return independentCopy(await openFile(file, secret))
+}
+
+// Copy the exact exported bytes. The source id is used only by the local
+// write transaction to check for later withdrawals and paid attempts.
+export async function saveEditingCopy(file, secret, editingTitle) {
+  const backupSource = await openFile(file, secret)
+  const copy = independentCopy(backupSource)
   copy.restoredFrom = '旧版编辑副本'
-  const saved = await saveSession(copy, startArchive(copy))
-  return saved.id
+  // Both programs understand named versions. Their snapshots are immutable
+  // even when the older program rewrites and truncates the working row.
+  const saved = await saveVersion(copy, '旧版编辑前', { ...startArchive(copy), backupSource, editingTitle })
+  return saved.canvas
 }
 
 export async function importCanvasBackup(file, secret) {
-  const copy = await readCanvasBackup(file, secret)
-  const saved = await saveSession(copy, startArchive(copy))
+  const backupSource = await openFile(file, secret)
+  const copy = independentCopy(backupSource)
+  const saved = await saveSession(copy, { ...startArchive(copy), backupSource })
   return saved.id
 }

@@ -97,6 +97,18 @@ function wash(ctx, length, stops, origin = 0) {
   return gradient
 }
 
+const dayX = .492, dayY = .714
+const sunRadius = (scale,stage) => Math.max(4.5,(stage ? 15 : 13)*scale)
+
+// The stage strip is bottom-aligned. Include the full disk and its
+// largest pointer/wind excursion. Margins are top, right, bottom, left.
+export function sunMargins(width,height,strip,rise) {
+  const scale = Math.min(1,strip/205,width/840)
+  const radius = sunRadius(scale,true) + scale*9
+  const x = width/2*(1+dayX), bottom = strip*dayY*rise
+  return [height-bottom,width-x,bottom,x].map(distance=>Math.ceil(radius-distance))
+}
+
 export function createLandscape(ctx, width, height, ratio, stage = '') {
   const center = width / 2
   const gap = stage ? 0 : ridgeMargin(width)
@@ -107,7 +119,7 @@ export function createLandscape(ctx, width, height, ratio, stage = '') {
   const line = new Float32Array(steps + 1)
   const scale = Math.min(1, height / 205, length / 420)
   const density = Math.max(0.38, scale) * (stage ? 0.82 : 1)
-  const sunSize = Math.max(4.5, (stage ? 15 : 13) * scale)
+  const sunSize = sunRadius(scale,stage)
   const ink = wash(ctx, length, [
     [0, '#304c3f00'],
     [0.16, '#355f52b3'],
@@ -129,9 +141,9 @@ export function createLandscape(ctx, width, height, ratio, stage = '') {
   ])
 
   function drawSun(time, touch) {
-    const x = length * (stage ? 0.492 : 0.402) + scale * (3 * sin(time * 0.3) - touch.strength * touch.x * 6)
+    const x = length * (stage ? dayX : 0.402) + scale * (3 * sin(time * 0.3) - touch.strength * touch.x * 6)
     const y =
-      height * (stage ? 1 - 0.714 * stage.rise : 0.248) +
+      height * (stage ? 1 - dayY * stage.rise : 0.248) +
       scale * (3 * cos(time * 0.42) - touch.y * touch.strength * 7)
     ctx.save()
     if (stage) ctx.globalAlpha = stage.sun

@@ -1,0 +1,126 @@
+/* Preserve the map's bounds and reading targets. A topic belongs to the
+   tab, the complete utterance belongs on the other end of its thread. */
+.field-root.field-v2[data-narration] .field-layer:not([data-bridge]) .field-node:is(.field-core, .field-group)[data-chapter] .field-piece {
+  padding: 0;
+  display: flex;
+  align-items: center;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+  justify-content: center;
+}
+.field-root.field-v2[data-narration] .field-node[data-chapter] .field-piece:is(:focus-visible, [aria-pressed='true']) {
+  outline: 2px solid #a74529;
+  outline-offset: 4px;
+}
+.chapter-tab {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  justify-content: space-between;
+  color: #214f43;
+  pointer-events: none;
+}
+.chapter-tab[data-reverse] { flex-direction: row-reverse; }
+.chapter-tab[data-reverse] .chapter-ridge { transform: scaleX(-1); }
+.chapter-seal {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 60px;
+  height: 60px;
+  color: #a43c21;
+  font: italic 500 30px/1 Georgia, 'Times New Roman', serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -.055em;
+}
+.chapter-seal svg { width: 100%; position: absolute; inset: 0; }
+.chapter-ridge { flex: 1; min-width: 0; color: #356352; }
+.chapter-ink {
+  flex: 1;
+  text-align: center;
+  white-space: nowrap;
+  font: 650 34px/1.2 var(--ms-hand);
+  letter-spacing: .015em;
+  color: #173e35;
+  background: linear-gradient(176deg, transparent 4%, #dcc79973 32%, #d9ae6057 69%, transparent 96%) 50% 92% / 96% .27em no-repeat;
+}
+.field-root.field-v2[data-narration] .field-node[data-chapter][data-read='title'] .chapter-ink {
+  font-weight: 750;
+}
+@media (forced-colors: active) {
+  .chapter-tab, .chapter-seal, .chapter-ink { color: CanvasText; }
+}
+
+/* A margin note lives outside the close-up, but in the same world units. */
+.reading-margin {
+  position: absolute;
+  /* The timeline can continue towards a clipped chapter. Reserve the paper
+     under the words without moving the map or breaking the line in overview. */
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  pointer-events: none;
+  text-align: left;
+  color: var(--f-sub, #446057);
+  font: 540 23px/1.42 var(--ms-hand);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  box-sizing: border-box;
+  gap: 7px;
+  padding: 2px 6px;
+}
+.reading-margin::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -2px 0;
+  border-radius: 8px;
+  background: var(--f-paper);
+  box-shadow: 0 0 11px 4px var(--f-paper);
+}
+.field-dark .reading-margin > b { color: #f2c49a; }
+.reading-margin > span { text-wrap: balance; }
+.reading-margin > span > span { white-space: nowrap; }
+.reading-margin[hidden],
+.field-layer:not([data-following]) .reading-margin,
+.field-layer:is([data-bridge],[data-transfer]) .reading-margin,
+.field-root[data-closing] .reading-margin { display: none; }
+.reading-margin > b {
+  width: fit-content;
+  color: #835235;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 590 .78em/1.35 'Songti SC',serif;
+  letter-spacing: .08em;
+}
+.reading-margin > b::after {
+  content: '';
+  width: 65px;
+  height: 1.5px;
+  background: linear-gradient(90deg, #b88655, #c9a07133);
+}
+@media print { .reading-margin { display: none; } }
+
+/* Stay inside the original target of a chapter that has just acquired a
+   named neighbour. The number is live type, the ink is decorative. */
+.field-root.field-v2[data-narration] .field-layer:not([data-bridge]) .field-core[data-chapter] .chapter-tab[data-plain] {
+  flex: 1;
+  max-width: 198px;
+  height: min(76px,100%);
+}
+.field-root.field-v2[data-narration] .field-core[data-chapter] .chapter-ridge {
+  max-height: 64px;
+}
+.field-root.field-v2[data-simple-motion] .field-core[data-chapter] .field-piece[aria-pressed='true']:not(:focus-visible) {
+  outline: none;
+}
+.field-root.field-v2[data-simple-motion] .field-core[data-chapter] .field-piece[aria-pressed='true'] .chapter-seal {
+  color: #9d381d;
+}

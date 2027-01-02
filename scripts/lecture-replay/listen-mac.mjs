@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { castListenMac } from './cast-mac.mjs'
 import { checkWarnings } from './listen-warnings.mjs'
+import { transcriptEntry } from './transcript-entry.mjs'
 
 // Plain domain terms are optional spelling hints. Keep the original
 // glossary available for same-input comparisons with earlier runs.
@@ -57,6 +58,12 @@ export function substituteInput({ base64, frames, filmTail, full, chunks }) {
   const context = new AudioContext({ sampleRate: 24000 })
   const dest = context.createMediaStreamDestination()
   const source = context.createBufferSource()
+  // Keep the input clock moving while the presenter waits for the first
+  // real relay receipt. The source buffer remains untouched at sample zero.
+  const silence = context.createConstantSource()
+  silence.offset.value = 0
+  silence.connect(dest)
+  const timing = window.speechStartTrace = {}
   source.buffer = context.createBuffer(1, frames, 24000)
   let offset = 0
   const append = (chunk) => {
@@ -76,12 +83,24 @@ export function substituteInput({ base64, frames, filmTail, full, chunks }) {
     if (used) throw new Error('重复请求测试音源')
     used = true
     await context.resume()
+    timing.silenceAt = context.currentTime
+    timing.silenceWallMs = performance.timeOrigin + performance.now()
+    silence.start(timing.silenceAt)
     return dest.stream
   }
   window.startSpeechTest = () => {
     if (offset !== frames) throw Error('音源载入不完整')
     if (!used || context.state !== 'running') throw new Error('测试音源未启用')
     const start = context.currentTime + 0.1
+    timing.sourceAt = start
+    timing.sourceFrames = offset
+    timing.scheduleWallMs = performance.timeOrigin + performance.now()
+    timing.warmupSeconds = start - timing.silenceAt
+    // An idle graph can drop the final partial MediaStream block as soon
+    // as the buffer source ends. Keep its zero-valued carrier alive through
+    // the handoff. This does not pad, crop or reschedule the source buffer.
+    timing.carrierStopAt = start + source.buffer.duration + 0.25
+    silence.stop(timing.carrierStopAt)
     source.start(start)
     window.speechTime = () => context.currentTime - start
     if (filmTail || full) {
@@ -96,6 +115,46 @@ export function substituteInput({ base64, frames, filmTail, full, chunks }) {
       sample()
     }
     return source.buffer.duration
+  }
+}
+
+// The handshake, the first full PCM block, the relay's receipt and the
+// presenter's button have different meanings. Do not collapse their clocks.
+export function openingClock() {
+  const data = {}
+  const wall = () => performance.timeOrigin + performance.now()
+  let frames = 0
+  return {
+    data,
+    begin() { data.clickWallMs = wall() },
+    frame(payload) {
+      frames++
+      data.firstFrameWallMs ??= wall()
+      if (data.firstSignalFrame == null && payload.some(byte => byte !== 0)) {
+        data.firstSignalFrame = frames
+        data.firstSignalWallMs = wall()
+      }
+    },
+    packet(item) {
+      if (item.ready) data.handshakeWallMs ??= wall()
+      if (data.firstReceiptWallMs == null && Number.isInteger(item.elapsed) &&
+          item.elapsed >= 1 && item.elapsed * 10 <= frames && !item.ready) {
+        data.firstReceiptWallMs = wall()
+        data.receivedFrames = item.elapsed * 10
+      }
+    },
+    confirm() {
+      data.confirmedWallMs = wall()
+      data.framesAtConfirmation = frames
+      assert.ok(data.handshakeWallMs && data.firstFrameWallMs && data.firstReceiptWallMs,
+        '没有现场握手、完整输入包和中继确认的证据')
+    },
+    arm() {
+      assert.ok(data.confirmedWallMs && data.framesAtConfirmation >= 10, '输入尚未确认')
+      assert.equal(data.firstSignalFrame, undefined, '原声排程前已收到非零声音')
+      data.framesBeforeSchedule = frames
+      data.armWallMs = wall()
+    },
   }
 }
 
@@ -145,6 +204,8 @@ export async function checkLiveSpeech({ page, click, kind, out, originalFrame, o
     packets = [],
     providers = []
   const result = { kind, start, duration, hash, terms, providers, packets, samples }
+  const opening = openingClock()
+  result.inputOpening = opening.data
   const log = join(out, kind + '-listen.json')
   assert.ok(!existsSync(log))
   await page.evaluate(substituteInput, {
@@ -212,12 +273,14 @@ export async function checkLiveSpeech({ page, click, kind, out, originalFrame, o
     socket.on('framesent', ({ payload }) => {
       if (typeof payload === 'string' || payload.byteLength !== 4800) return
       firstFrame ??= performance.now()
+      opening.frame(payload)
       pcmFrames++
       result.inputLevels.push([performance.timeOrigin + performance.now(), ...energyProfile(payload)])
     })
     socket.on('framereceived', ({ payload }) => {
       if (typeof payload !== 'string') return
       const item = JSON.parse(payload)
+      opening.packet(item)
       if (item.review && !item.warning)
         result.reviews.push({ ms: Math.round(performance.now() - started), at: item.at, to: item.to })
       if (item.final || item.partial || item.warning || item.error || item.ready || (drain && item.end))
@@ -225,10 +288,17 @@ export async function checkLiveSpeech({ page, click, kind, out, originalFrame, o
     })
   })
   const begin = performance.now()
+  opening.begin()
   await click('开始收音')
   const stop = page.getByRole('button', { name: '停止收音', exact: true })
-  await stop.first().waitFor({ timeout: 45000 })
-  result.startupMs = Math.round(performance.now() - begin)
+  try {
+    await stop.first().waitFor({ timeout: 45000 })
+    result.startupMs = Math.round(performance.now() - begin)
+    opening.confirm()
+  } catch (error) {
+    writeFileSync(join(out, kind + '-opening-failed.json'), JSON.stringify(opening.data), { flag: 'wx' })
+    throw error
+  }
   assert.deepEqual(providers, ['whisper-speakers'])
   const screen = await open()
   await screen.locator('.infinite-stage').waitFor()
@@ -236,7 +306,7 @@ export async function checkLiveSpeech({ page, click, kind, out, originalFrame, o
   if ((await captions.getAttribute('aria-pressed')) !== 'true') await captions.click()
   await click('实时转写')
   await page.locator('.transcript-window').waitFor()
-  await click('并排显示')
+  result.entryLayout = await transcriptEntry(page)
   const pages = [page, screen]
   const figs = new Set()
   console.log(kind, choice, '已就绪', result.startupMs)
@@ -261,8 +331,10 @@ export async function checkLiveSpeech({ page, click, kind, out, originalFrame, o
     beat = now
   }, 100)
   try {
+    opening.arm()
     assert.ok(Math.abs((await page.evaluate(() => window.startSpeechTest())) - duration) < 1 / 24000)
     started = performance.now() + 100
+    opening.data.source = await page.evaluate(() => window.speechStartTrace)
     do {
       const [stamp, presenter, audience] = await Promise.all([
         page.evaluate(() => ({ source: window.speechTime(), wall: performance.timeOrigin + performance.now() })),

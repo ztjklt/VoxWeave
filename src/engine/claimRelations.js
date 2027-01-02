@@ -1,11 +1,12 @@
-import { quotedScope, refFor } from './evidence.js'
+import { quotedScope, refFor, unprovenCause } from './evidence.js'
+import { directReply, scopedWords } from './contentRoles.js'
+import { afterCue, beforeCue, causalPair, disclaimedRelation, exchangeRole, oralReport, quotedAt, reportAndReply } from './claimScope.js'
 
 // An outline may paraphrase a claim. Match the two sides independently to a
 // stated connective in the original speech. Lexical overlap alone is never an
 // edge. The original row (including attribution) remains the revocable proof.
 const compact = (s) => s.replace(/[\p{P}\s]/gu, '')
 const excluded = /撤回|收回|口误|作废|说错|纠正|更正|【|[“”「」『』"‘’]|据说|听说|据传|传闻|并非|不属实|尚未证实|无法确认|难道|反例|反面的?例子|错误(?:示例|例子|示范)/u
-const attribution = /有人说|有人认为|有些人认为|他们认为|他认为|她认为|他说|她说|转述/u
 const denial =
   /(?:我|我们)(?:(?:却|并|都|也|坚决|完全|并非)*)(?:不相信|不同意|不赞同|不认同|反对|不这么认为)/u
 const hypothetical = /如果|假设|假如|可能|也许|不一定|或许|预计|不排除|尚未|计划中|未必/u
@@ -73,19 +74,19 @@ function comparable(a, b) {
 }
 
 function meaning(word, a, b, left, right) {
-  if (attribution.test(left + right)) {
+  if (oralReport(left) || oralReport(right)) {
     if (
       /^(?:但是|可是|然而)$/u.test(word) &&
-      attribution.test(left) &&
-      attribution.test(a) &&
+      oralReport(left) &&
+      oralReport(a) &&
       denial.test(right) &&
       denial.test(b) &&
-      !attribution.test(right)
+      !oralReport(right)
     )
       return ['rebut', true]
     return
   }
-  if (hypothetical.test(left + right + a + b)) return
+  if (hypothetical.test(left + right + a + b) || disclaimedRelation(left + right)) return
   if (/^(?:但是|可是|然而|相反|反过来)$/u.test(word)) return comparable(a, b) ? ['compare'] : undefined
   if (/^(?:比如说|比如|例如)$/u.test(word)) return ['example', true]
   if (/^(?:随后|接着|然后|再后来)$/u.test(word)) return ['progress']
@@ -94,7 +95,7 @@ function meaning(word, a, b, left, right) {
     // infer causality from discourse markers or an unconfirmed model gloss.
     if (/不|没有|无法|未能|无需|并未|没能|为何|为什么/u.test(left + right)) return
     if (/^(?:这说明|这表明)$/u.test(word)) return ['support']
-    if (word === '原因是') return ['cause', true]
+    if (word === '原因是' && !unprovenCause(left + right)) return ['cause', true]
     return
   }
   return ['parallel']
@@ -106,10 +107,7 @@ function meaning(word, a, b, left, right) {
 function faithfulReply(left, right, report, reply, word) {
   if (!/^(?:但是|可是|然而)$/u.test(word) || hypothetical.test(left + right)) return false
   const response = right.slice(word.length).replace(/^[，,\s]+/u, '')
-  const who = /^(?:有人|有些人|他们|她们|他|她)(?:认为|说)/u.exec(left.trim())
-  if (!who || attribution.test(left.trim().slice(who[0].length)) || attribution.test(response)) return false
-  if (/假定|倘若|要是|能否|是否|尚未|尚待|待核|未经证实/u.test(left + right)) return false
-  if (!/^(?:我们|我)(?:却|并|都|也|坚决|完全)*(?:不相信|不同意|不赞同|不认同|反对|不这么认为)[，,：:]/u.test(response)) return false
+  if (!reportAndReply(left.trim(), response)) return false
   const trim = s => s.trim().replace(/[。！!]+$/u, '').replace(/，/gu, ',').replace(/：/gu, ':')
   const matches = (source, label) => {
     const a = trim(source), b = trim(label)
@@ -121,6 +119,15 @@ function faithfulReply(left, right, report, reply, word) {
 function pairClaims(row, points, register, reports) {
   if (!points.length || points.length + reports.length < 2 || points.length > 10) return
   const text = row.text
+  // A sentence-final passive may omit 由. Recover only two complete,
+  // independently named operands from this one confirmed source.
+  if (points.length >= 2 && !unprovenCause(text) && !oralReport(text) && !disclaimedRelation(text)) {
+    const pair = causalPair(text)
+    if (pair) {
+      const matches = pair.map(part => points.filter(p => p.role !== 'example' && part === p.label))
+      if (matches.every(side => side.length === 1)) register('cause', matches[0][0].id, matches[1][0].id)
+    }
+  }
   for (const cut of text.matchAll(bridge)) {
     const word = compact(cut[0])
     const i = cut.index + cut[0].length - word.length
@@ -134,18 +141,24 @@ function pairClaims(row, points, register, reports) {
       .at(-1)
     const right = text.slice(i).split(/[。；！!;\n]/u)[0]
     if (!left || !right || /[?？]/u.test(left + right)) continue
-    const sources = attribution.test(left) && points.length + reports.length <= 10 ? points.concat(reports) : points
-    const a = best(sources, left, right),
-      b = best(points, right, left)
+    // The full sentence determines who is speaking and whether they
+    // assert the relation. Only the neighbours can supply its operands.
+    const report = oralReport(left)
+    const sources = report && points.length + reports.length <= 10 ? points.concat(reports) : points
+    const first = report ? left : beforeCue(left)
+    const second = report ? right : afterCue(right.slice(word.length))
+    const a = best(sources, first, second),
+      b = best(points, second, first)
     if (!a || !b || a.id === b.id) continue
     const proposed = meaning(word, a.label, b.label, left, right)
     if (!proposed) continue
     const [kind, reverse] = proposed
     if (kind === 'rebut') {
-      if (a.role === 'example' || b.role === 'example') continue
+      if (a.role !== 'reported' || b.role === 'example') continue
       if (!faithfulReply(left, right, a.label, b.label, word)) continue
     }
     if (a.role === 'reported' && kind !== 'rebut') continue
+    if (kind === 'example' && b.role === 'claim' && second.includes(b.label)) b.role = 'example'
     register(kind, reverse ? b.id : a.id, reverse ? a.id : b.id)
   }
 }
@@ -174,6 +187,20 @@ export function claimReader(nodes) {
   }
   let prev, waiting, last
   return (row, known) => {
+    // graph.js passes a fresh working list of literal name matches. Validate
+    // it before adding paraphrases, without modifying cached parser facts.
+    if (row) for (let i = known.length - 1; i >= 0; i--) {
+      const { ref, kind } = known[i]
+      if (!ref || !['cause', 'support', 'example', 'progress', 'parallel', 'compare', 'rebut'].includes(kind)) continue
+      const sentence = row.text.slice(ref.start, ref.end)
+      if (oralReport(sentence) || disclaimedRelation(sentence) || quotedAt(row.text, ref.start)) {
+        known.splice(i, 1)
+        continue
+      }
+      const example = kind === 'example' && nodes.get(known[i].from)
+      if (example?.owner && example.role === 'claim' && example.refs.length === 1 &&
+          example.refs[0].sourceId === row.sourceId && sentence.includes(example.label)) example.role = 'example'
+    }
     if (!row || row.verifiedShort || row.provisional || row.text.length > 1800 || excluded.test(row.text)) {
       prev = waiting = last = undefined
       return []
@@ -185,7 +212,12 @@ export function claimReader(nodes) {
     )
       prev = waiting = undefined
     last = row
-    const accepted = (bySource.get(row.sourceId) || []).filter(p => !quotedScope(row.text, p.label))
+    const accepted = (bySource.get(row.sourceId) || []).filter(p =>
+      !quotedScope(row.text, p.label) && !quotedAt(row.text, row.text.indexOf(p.label)))
+    for (const p of accepted) {
+      if (p.role !== 'reported' && row.text.includes(p.label) && oralReport(scopedWords(row.text, p.label)) &&
+          !directReply(p.label, row.text) && exchangeRole(p.label, row.text) !== 'reply') p.role = 'reported'
+    }
     const points = accepted.filter(p => p.role !== 'reported')
     const reports = accepted.filter(p => p.role === 'reported')
     const result = []
@@ -217,7 +249,7 @@ export function claimReader(nodes) {
     if (!match) candidate.refs.push(ref)
     const statement = span.split(/[。！？!?]/u)[0]
     const p =
-      !attribution.test(row.text) &&
+      !oralReport(row.text) &&
       !hypothetical.test(statement) &&
       !ordinal.test(span) &&
       !/[?？]/u.test(span.split(/[。！!]/u)[0])

@@ -1,4 +1,7 @@
 import React from 'react'
+import { Expand, Check, X } from 'lucide-react'
+import { ModalLayer } from './ModalLayer.jsx'
+import { photoOptions } from './engine/canvasFill.js'
 import { unlimited, validImageLimit } from './imageLimits.js'
 import { imageProviderName } from './artProvider.js'
 
@@ -8,8 +11,7 @@ export function PhotoPermission({ files }) {
     <span>
       DeepSeek 查找实景
       <small>
-        用公开地名或物名查 Commons。
-        {files ? '本机可辅助筛图，' : ''}你确认后才上屏。
+        用公开地名或物名查 Commons。{files ? '本机可辅助筛图。' : ''}
       </small>
     </span>
   )
@@ -72,23 +74,47 @@ export function CanvasFill({
 }) {
   const name = offer && imageProviderName(offer.provider)
   const draw = value.draw && !!offer && value.draw === offer.provider
+  const modeHint = React.useId()
+  const automatic = value.photoMode === 'auto'
   return (
     <section className="canvas-fill" aria-label="原位补图">
       <strong>原位补图</strong>
       <p>
         先显示观点与连线。{documentMode ? '优先放已授权的原图。' : '优先用本地素材。'}
-        讲到下一段，前面的图也会补上。
+        讲到下一段，也能把图补到原处。
       </p>
       {canSearch && (
-        <label>
-          <input
-            type="checkbox"
-            checked={value.photos}
-            disabled={disabled}
-            onChange={(e) => change({ ...value, photos: e.target.checked })}
-          />
-          <PhotoPermission files={photoReviewFiles} />
-        </label>
+        <div className="canvas-fill-photo">
+          <label>
+            <input
+              type="checkbox"
+              checked={value.photos}
+              disabled={disabled}
+              aria-describedby={value.photos ? modeHint : undefined}
+              onChange={(e) => change({ ...value, photos: e.target.checked })}
+            />
+            <PhotoPermission files={photoReviewFiles} />
+          </label>
+          {value.photos && (
+            <>
+              <select
+                aria-label="实景上屏方式"
+                aria-describedby={modeHint}
+                disabled={disabled}
+                value={automatic ? 'auto' : 'manual'}
+                onChange={(e) => change({ ...value, photoMode: e.target.value })}
+              >
+                <option value="auto">自动</option>
+                <option value="manual">手选</option>
+              </select>
+              <small id={modeHint} role="status">
+                {automatic
+                  ? '本场只需授权一次。来源和主体都核对通过才自动补到原处，拿不准就跳过，不打断讲解。'
+                  : '候选图仅你可见，手选后才上屏。'}
+              </small>
+            </>
+          )}
+        </div>
       )}
       {canSearch && value.photos && (
         <ImageLimit
@@ -140,12 +166,78 @@ export function PhotoSource({ job }) {
   )
 }
 
+const photoHints = {
+  detail: '说明提到了局部或内部，请确认能看清主体。',
+  distance: '主体可能在远处，请确认缩小后仍能认出。',
+  nearby: '可能拍的是周边，请核对画面主体。',
+}
+
+function PhotoReviewCard({ item, decide, paused }) {
+  const { job, term } = item
+  const { other, cue, otherCue, otherChecked } = photoOptions(item) || {}
+  const [picked, pick] = React.useState(null)
+  const [zoom, show] = React.useState(null)
+  const second = !!other && picked === other
+  const selected = second ? other : job
+  const hint = photoHints[second ? otherCue : cue]
+  const checked = second ? otherChecked : item.visuallyChecked
+  const label = term + (other ? ' · 图 ' + (second ? 2 : 1) : '')
+  return (
+    <div>
+      <strong className="photo-subject" aria-live="polite">{label}</strong>
+      <button className="photo-preview" type="button" aria-label={'放大查看' + label}
+        onClick={() => show(selected)}>
+        <img src={selected.src} alt={'核对画面是否对应' + term} />
+        <Expand size={22} aria-hidden="true" />
+      </button>
+      {other && (
+        <div className="photo-choices" role="group" aria-label={'比较' + term + '的实景'}>
+          {[job, other].map((view, i) => (
+            <button type="button" key={view.source} aria-pressed={selected === view}
+              onClick={() => pick(view)}>
+              <img src={view.src} alt="" />
+              图 {i + 1}
+              {selected === view && <Check size={14} aria-hidden="true" />}
+            </button>
+          ))}
+        </div>
+      )}
+      <small className="photo-hint">{second && !checked && '待核对。'}{hint || (checked
+        ? '本机已初筛，请确认缩小后能看清主体。'
+        : '请核对画面主体，名称相似的图片可能有误。')}</small>
+      <PhotoSource job={selected} key={selected.source} />
+      <footer>
+        <button type="button" disabled={paused} onClick={() => decide(job, false)}>
+          只留文字
+        </button>
+        <button type="button" disabled={paused} onClick={() => decide(job, true, selected)}>
+          放到画布
+        </button>
+      </footer>
+      {paused && <small>处理结束后可选图</small>}
+      {zoom === selected && (
+        <ModalLayer label={'核对实景 · ' + label} close={() => show(null)}>
+          <section className="photo-enlarged">
+            <header>
+              <strong>{label} · 仅你可见</strong>
+              <button type="button" data-initial-focus="" aria-label="关闭放大预览" onClick={() => show(null)}>
+                <X size={20} aria-hidden="true" />
+              </button>
+            </header>
+            <img src={selected.src} alt={'实景候选 · ' + label} />
+            <small>{selected.credit}</small>
+          </section>
+        </ModalLayer>
+      )}
+    </div>
+  )
+}
+
 // This view belongs to the presenter's record panel only.
 export function PhotoSuggestions({ items = [], decide, paused }) {
   const [active, choose] = React.useState(null)
   const item = items.find(({ job }) => job === active) || items[0]
   if (!item) return null
-  const { job, term } = item
   const index = items.indexOf(item)
   return (
     <section className="photo-review" tabIndex={-1} aria-label="实景候选">
@@ -153,29 +245,11 @@ export function PhotoSuggestions({ items = [], decide, paused }) {
         <strong>实景候选 · 仅你可见</strong>
         {items.length > 1 && (
           <button type="button" onClick={() => choose(items[(index + 1) % items.length].job)}>
-            下一张 {index + 1}/{items.length}
+            下一主题 {index + 1}/{items.length}
           </button>
         )}
       </header>
-      <div key={job.key}>
-        <img src={job.src} alt={'请核对实景是否对应' + term} />
-        <b>{term}</b>
-        <small>
-          {item.visuallyChecked
-            ? '本机已初筛，请核对是否为所讲的实物。'
-            : '请核对画面主体，名称相似的图片可能有误。'}
-        </small>
-        <PhotoSource job={job} />
-        <footer>
-          <button type="button" disabled={paused} onClick={() => decide(job, false)}>
-            忽略
-          </button>
-          <button type="button" disabled={paused} onClick={() => decide(job, true)}>
-            放到画布
-          </button>
-        </footer>
-        {paused && <small>处理结束后可选图</small>}
-      </div>
+      <PhotoReviewCard key={item.job.key} item={item} decide={decide} paused={paused} />
     </section>
   )
 }

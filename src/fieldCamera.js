@@ -1,3 +1,4 @@
+import { readingMargin, showReadingMargin } from './readingMargin.js'
 import { storyFrame, inStoryMap } from './storyFrame.js'
 import { soloName } from './motionScore.js'
 import { enclose, frameBox } from './fieldLayout.js'
@@ -576,9 +577,45 @@ function tourFrame(world, focus, w, h) {
 // and its real connector in view while the current illustration animates.
 const soloPage = (node) => node?.performance && node.performance.layout !== 'map'
 
+// Across branches the previous card is not a sibling. Keep it, or its
+// visible heading, in the same crop when both are still readable. Project
+// the old centre onto the safe interval for each axis instead of centring
+// both axes again. The zoom budget is relative to this new card, never to
+// the preceding crop, so it cannot compound over a long presentation.
+function branchLanding(context, view, last, prior, heading, minZoom, w, h) {
+  const floor = Math.max(minZoom, view.k * 0.68)
+  let box = enclose(context)
+  if (last.k >= floor && last.k <= view.k && insideFrame(box, last, w, h, 0.93)) return last
+  // When neither anchor fits, leave at most the existing shallow pan
+  // allowance for context and never go below the actual lettering floor.
+  let k = Math.max(minZoom, view.k * 0.82)
+  let aim = last
+  for (const anchor of [prior, heading]) {
+    if (!anchor || !insideFrame(anchor, last, w, h, 1)) continue
+    const pair = enclose([box, anchor])
+    const shared = frameView(pair, w, h, 0.93, view.k)
+    if (shared.k >= floor && readable(anchor, shared, w, h)) {
+      box = pair
+      k = shared.k
+      // Compensate for zoom on any axis where the anchor can stay put.
+      aim = {
+        x: anchor.x + (last.x - anchor.x) * last.k / k,
+        y: anchor.y + (last.y - anchor.y) * last.k / k,
+      }
+      break
+    }
+  }
+  const scale = continuousScale({ k }, w, h)
+  const nearest = (centre, span, old, length) => {
+    const room = Math.max(0, (length * 0.93 / scale - span) / 2)
+    return centre + Math.min(room, Math.max(-room, old - centre))
+  }
+  return { x: nearest(box.x, box.w, aim.x, w), y: nearest(box.y, box.h, aim.y, h), k }
+}
+
 // Follow the actual local tree. The caption lane has already been
 // subtracted from h by the viewport, so this rectangle is all usable.
-export function narrationView(world, w, h, last, previousId) {
+export function narrationView(world, w, h, last, previousId, typeSize) {
   const point = world.byId.get(world.activeId) || world.nodes.find((node) => node.opening)
   if (soloName(world)) return frameView(point, w, h, 0.89, 2.66)
   if (soloPage(point)) return frameView(point, w, h, 0.91, 2.5)
@@ -589,19 +626,43 @@ export function narrationView(world, w, h, last, previousId) {
   const parentOf = (node) =>
     [node.linkTo, node.inside, node.owner].find((id) => id && id !== node.id && world.byId.has(id))
   const parent = world.byId.get(parentOf(point))
-  const frame = (nodes) => frameView(enclose(nodes), w, h, w >= h ? 0.86 : 0.92, w >= h ? 2.12 : 3.2)
-  const context = parent ? [parent, point] : [point]
+  const limit = w >= h ? 2.12 : 3.2
+  const frame = (nodes) => frameView(enclose(nodes), w, h, w >= h ? 0.86 : 0.92, limit)
+  let context = parent ? [parent, point] : [point]
   let view = frame(context)
+  // A tall branch or a narrow window can make even the first pair too
+  // small. Use spare border on that pair only. Optional neighbours must
+  // still pass the ordinary framing test. Keep the full card and zoom cap.
+  const font = Number.isFinite(typeSize) && typeSize > 0 ? typeSize : point.font || 30
+  const minZoom = world.engineVersion === 2 && world.simpleMotion && !world.bridge && !world.previewFocus &&
+    point.kind === 'note'
+    ? frameView(point, w, h, 0.94, Math.min(limit, minimumType(w, h) / (font * unit(w, h)))).k
+    : 0
+  if (view.k < minZoom) {
+    view.k = minZoom
+    if (!context.every(node => insideFrame(node, view, w, h))) {
+      context = [point]
+      view = frame(context)
+      view.k = Math.max(view.k, minZoom)
+    }
+  }
   const prior = world.byId.get(previousId)
   const sibling = (node) =>
     parent && node && node !== point && node.kind === point.kind && parentOf(node) === parent.id
-  const preceding = parent && world.nodes.slice(0, world.nodes.indexOf(point)).findLast(sibling)
+  // A correction can focus the first card again. On the second render the
+  // previous id is already the active id. Keep the one other public sibling
+  // in a two-card branch, subject to the usual readability and distance gates.
+  const peers = parent ? world.nodes.filter(sibling) : []
+  const preceding = peers.length === 1
+    ? peers[0]
+    : parent && world.nodes.slice(0, world.nodes.indexOf(point)).findLast(sibling)
   for (const previous of new Set([prior, preceding])) {
     if (!sibling(previous)) continue
     const both = frame([...context, previous])
     // Keep a nearby example readable. A long return should not reduce
     // the whole branch to miniature text just to retain the old card.
-    if (both.k >= view.k * 0.68 && (readable(point, both, w, h) || both.k === view.k)) {
+    if (both.k >= Math.max(minZoom, view.k * 0.68) &&
+        (readable(point, both, w, h) || both.k === view.k)) {
       context.push(previous)
       view = both
       break
@@ -615,13 +676,28 @@ export function narrationView(world, w, h, last, previousId) {
     const bounds = wires.flatMap((e) => e.bounds || [])
     if (bounds.length) {
       const linked = frame([...context, ...bounds])
-      if (linked.k >= 0.93 * view.k) {
+      if (linked.k >= Math.max(minZoom, 0.93 * view.k)) {
         context.push(...bounds)
         view = linked
       }
     }
   }
-  if (last && Math.abs(Math.log(last.k / view.k)) < 0.1) {
+  if (last && minZoom && world.narration && !world.previewFrom && !point.revisit && !point.collection &&
+      prior?.kind === 'note' && !prior.poster && !soloPage(prior) && insideFrame(prior, last, w, h, 1)) {
+    // Preserve the size of an already readable sibling as well as the
+    // current card's measured lettering when several notes arrive together.
+    let floor = minZoom
+    for (const n of context) {
+      if (n !== point && n.kind === 'note')
+        floor = Math.max(floor, Math.min(view.k, minimumType(w, h) / ((n.font || 30) * unit(w, h))))
+    }
+    // A repeat publication must not undo an off-centre landing mid-flight.
+    if (prior === point && last.k >= Math.max(floor, view.k * 0.68) && last.k <= view.k &&
+        context.every(n => insideFrame(n, last, w, h))) return last
+    if (parent && parentOf(prior) !== parent.id)
+      return branchLanding(context, view, last, prior, world.byId.get(parentOf(prior)), floor, w, h)
+  }
+  if (last && last.k >= minZoom && Math.abs(Math.log(last.k / view.k)) < 0.1) {
     const scale = continuousScale(last, w, h)
     if (
       Math.abs(last.x - view.x) * scale <= w * 0.08 &&
@@ -824,17 +900,46 @@ export function sceneFlight(from, to, t, w, h, route) {
   return { x: a.x + (joint.x - a.x) * f, y: a.y + (joint.y - a.y) * f, k }
 }
 
+// A complete heading or a numbered landscape alone is not a readable
+// handoff. The arrival guard hides clipped notes, so at least one of the
+// two actual statements has to fit throughout the automatic move.
+// Direct interpolation has monotone centres and log zoom. The endpoint
+// maxima bound the entire interval, even on frames that fall between ticks.
+// Infinity requests the short live-to-live transfer, never a stale snapshot.
+export function readingPanMargin(before, after, from, to, w, h) {
+  if (before?.kind !== 'note' || after?.kind !== 'note' || before === after ||
+      !insideFrame(before, from, w, h, 1) || !insideFrame(after, to, w, h, 1)) return 0
+  let need = 0, left = from
+  for (let i = 1; i <= 32; i++) {
+    const right = interpolateCamera(from, to, i / 32, false)
+    const scale = Math.max(continuousScale(left,w,h), continuousScale(right,w,h))
+    const extent = n => Math.max(
+      (2 * Math.max(Math.abs(n.x-left.x), Math.abs(n.x-right.x)) + n.w) / w,
+      (2 * Math.max(Math.abs(n.y-left.y), Math.abs(n.y-right.y)) + n.h) / h,
+    )
+    const ratio = scale * Math.min(extent(before), extent(after))
+    if (ratio > 1) {
+      const weight = Math.sin(Math.PI * Math.min(i-1,32-i) / 32)
+      if (!weight) return Infinity
+      need = Math.max(need, (1 - .99 / ratio) / weight)
+      if (need > .18) return Infinity
+    }
+    left = right
+  }
+  return need
+}
+
 // For a distant speaker change the space between the two branches is not
 // part of the explanation. Move a few pixels in the direction of travel
 // on each side, crossing the intervening world only while the ink is hidden.
-function distantTransfer(from, to, w, h, fromReading, active) {
+function distantTransfer(from, to, w, h, fromReading, active, skipGap) {
   const dx = to.x - from.x, dy = to.y - from.y
   const a = continuousScale(from, w, h), b = continuousScale(to, w, h)
   const distance = Math.hypot(dx / w, dy / h) * Math.min(a, b)
   // A split reading card has screen coordinates, not the branch's world
   // scale. Revealing its underlying map mid-flight strands the presenter
   // among miniature neighbours when the transcript sidebar is open.
-  if (!fromReading && distance < 1.3) {
+  if (!fromReading && !skipGap && distance < 1.3) {
     if (distance < .85 || !active) return null
     const mid = sceneFlight(from, to, .5, w, h)
     if (mid.k >= .67 * Math.min(from.k, to.k) || readable(active, mid, w, h)) return null
@@ -878,6 +983,26 @@ function directionCue(world, mode, cam, w, h) {
   return direction + ' ' + away[0].label + (away.length > 1 ? ' · 共 ' + away.length + ' 项在画面外' : '')
 }
 
+// A second publication can move both statements while their handoff is
+// still in progress. Only intervene when the new layout would leave no
+// complete statement. Before the midpoint the reader may still be looking
+// at the departure, not the requested destination. Keep that same public
+// point at the same screen position, never a copy of the previous content.
+function interruptedSource(last, world, outgoingId, transfer, cam, w, h) {
+  if (last.bridge || world.bridge || last.previewFocus || world.previewFocus ||
+      !world.byId.has(last.activeId) || !world.byId.has(world.activeId)) return
+  const incoming = last.byId.get(last.activeId)
+  const id = incoming && (!transfer || transfer.arrived) && insideFrame(incoming, cam, w, h, 1)
+    ? incoming.id : outgoingId
+  const before = last.byId.get(id), after = world.byId.get(id)
+  if (before?.kind !== 'note' || after?.kind !== 'note' || before.owner !== after.owner ||
+      (before.x === after.x && before.y === after.y) || !insideFrame(before, cam, w, h, 1)) return
+  const view = { ...cam, x: cam.x + after.x - before.x, y: cam.y + after.y - before.y }
+  if (!insideFrame(after, view, w, h, 1) ||
+      world.nodes.some(n => n.kind === 'note' && insideFrame(n, cam, w, h, 1))) return
+  return { id, view }
+}
+
 export function fieldController(
   root,
   layer,
@@ -912,7 +1037,7 @@ export function fieldController(
     lastPaint = 0,
     slip = 0,
     duration = 0
-  let transfer = null, opacity = 1, initialOpacity = 1
+  let transfer = null, outgoingId, opacity = 1, initialOpacity = 1
   function setOpacity(value) {
     if (opacity === value) return
     opacity = value
@@ -933,12 +1058,26 @@ export function fieldController(
   const stack = []
   let scene = null
   let arriving = null
-  function actualView(last, previousId) {
+  const activeScore = () => layer.querySelector?.('.field-node.is-near .ms-score[data-spot]')
+  function actualView(last, previous) {
     const prior = scene
     const narrating = world.narration && !mode && !selecting
     scene = selecting || narrating ? null : storyFrame(world, mode, w, h, prior, last, captionHeight)
     if (scene || prior) onStory?.(scene)
-    if (narrating) return narrationView(world, w, h, last, previousId)
+    if (narrating) {
+      // MotionScore fits the lettering independently of the layout box.
+      // Read only its inline pixel size, never measure a moving element.
+      const spot = world.simpleMotion && activeScore()
+      const size = spot && spot.dataset?.spot === world.activeId && spot.dataset?.contrast == null
+        ? spot.style?.getPropertyValue?.('--size') : null
+      const typeSize = size?.endsWith('px') ? Number(size.slice(0, -2)) : null
+      // Existing destinations keep their own framing on a return. A newly
+      // published speaker point may already be waiting for its first turn.
+      const visit = previous && world.simpleMotion && (world.revision < previous.revision ||
+        (previous.activeId !== world.activeId && previous.byId.has(world.activeId) &&
+          previous.speakerId !== world.activeId))
+      return narrationView(world, w, h, visit ? null : last, previous?.activeId, typeSize)
+    }
     // Keep the real map underneath the gestures. A dense fit can reserve
     // room beside it for a directory without reflowing any public object.
     if (!scene && mode?.fit && mode.overview !== 'complete' && world.engineVersion === 2) {
@@ -949,6 +1088,7 @@ export function fieldController(
   }
   function renderDetails(k, settled, landing = false) {
     const focusId = selectedFieldId(world, mode)
+    if (!settled) showReadingMargin(layer, null)
     // Reopen the surrounding map before a pan, an overview or a new flight.
     if (!settled && layer.dataset.readingVisit != null) delete layer.dataset.readingVisit
     const page = settled && !mode && !selecting && world.narration && !world.bridge &&
@@ -1000,6 +1140,9 @@ export function fieldController(
         el.toggleAttribute('data-edge', clipped)
         if (clipped && el.dataset.id) cropped.add(el.dataset.id)
       }
+      if (settled) showReadingMargin(layer,
+        !mode && !selecting && !scene && !lens && !page && layer.querySelector?.('.reading-margin')
+          ? readingMargin(world, crop, cropScale, w, h, cropped) : null)
       // In captioned follow mode even a single hidden card can leave a
       // visible dot attached to empty paper. The direction label still
       // points to the parent. Pan and overview restore the entire graph.
@@ -1109,9 +1252,16 @@ export function fieldController(
       // Until the midpoint the outgoing text still uses screen-space
       // reading rows. Its invisible map has different bounds.
       departingReading: !!(transfer?.fromReading && !transfer.arrived),
+      // Only the final, directed leg of a follow pan can share its last
+      // moments with a pen stroke. Pass geometry, never a copy of old ink.
+      inkArrival: world.simpleMotion && !mode && !selecting && !scene &&
+        f < 1 && f >= (transfer ? .8 : fork ? .63 : .22) && duration * (1 - f) <= 400
+        ? { view: target, scale: continuousScale(target, w, h) }
+        : undefined,
       settled: f >= 1,
     })
     if (f < 1) raf = requestAnimationFrame(paint)
+    else outgoingId = undefined
   }
   function go(to, animated = true, previousId, prior) {
     cancelAnimationFrame(raf)
@@ -1155,14 +1305,27 @@ export function fieldController(
     }
     fork = duration && !mode && !scene && !prior?.reading && world.engineVersion === 2 && previousId
       ? sharedBranchView(world, previousId, w, h) : null
+    // A remote common ancestor would turn a short move between two
+    // visible notes into two long flights away from the reading lane.
+    if (fork && simple && narrating && world.simpleMotion && !explicitReturn && !world.bridge &&
+        !world.previewFocus && active?.kind === 'note' && !active.poster && !soloPage(active)) {
+      const before = world.byId.get(previousId)
+      if (before?.kind === 'note' && insideFrame(before, source, w, h, 1) &&
+          insideFrame(before, to, w, h) && !insideFrame(before, fork, w, h, 1)) fork = null
+    }
     if (fork) duration = Math.max(duration, 760)
+    const outgoing = duration && !fork && simple && narrating && !scene && !prior?.reading &&
+      previousId && world.engineVersion === 2 && world.byId.get(liveId(world, previousId))
+    outgoingId = outgoing?.id
+    const inkMargin = outgoing && outgoing !== active
+      ? readingPanMargin(outgoing, active, source, to, w, h) : 0
     transfer =
       duration && !fork && !mode && (!narrating || simple) && world.engineVersion === 2 && previousId && (transfer || previousId !== world.activeId)
-        ? distantTransfer(source, to, w, h, layer.dataset.lens === 'story' && !scene?.reading, active)
+        ? distantTransfer(source, to, w, h, layer.dataset.lens === 'story' && !scene?.reading, active, inkMargin === Infinity)
         : null
     route = duration && previousId && !transfer ? branchRoute(world, previousId, mode?.focusId) : null
     margin = duration && !mode && !scene && !prior?.reading && previousId && !fork && !transfer
-      ? panMargin(world, source, to, w, h, simple, route) : 0
+      ? Math.max(inkMargin, panMargin(world, source, to, w, h, simple, route)) : 0
     if (transfer) {
       layer.dataset.transfer = ''
       // A live speaker can go straight from one public point to another.
@@ -1171,6 +1334,10 @@ export function fieldController(
       // imagery that could survive a revocation. Detailed scenes keep their
       // short fade across unrelated artwork.
       if (simple && active && liveId(world, previousId)) transfer.floor = 0.84
+      if (outgoing && active) {
+        if (!insideFrame(outgoing, transfer.exit, w, h, 1)) transfer.exit = source
+        if (!insideFrame(active, transfer.entry, w, h, 1)) transfer.entry = to
+      }
       duration = transfer.floor ? 300 : 420
       // In a split view the illustration is outside the moving layer.
       // Keep just its slot while the two text layouts trade places. The
@@ -1196,7 +1363,7 @@ export function fieldController(
     // Start the new point's lettering in the last stretch of a flight.
     // Remember that physical element, so manual zoom, a return or a cue
     // cannot hide an already legible sentence for a second entrance.
-    const spot = narrating && layer.querySelector?.('.field-node.is-near .ms-score[data-spot]')
+    const spot = narrating && activeScore()
     if (arriving !== spot) {
       if (arriving) arriving.dataset.inked = ''
       arriving = spot || null
@@ -1211,6 +1378,11 @@ export function fieldController(
     root.classList.remove('weaving-box')
     onSelect(false)
     if (resume && world?.engineVersion === 2) go(actualView())
+  }
+  function overviewFocus(view) {
+    if (!interactive || !mode?.fit || selecting || view !== mode) return
+    const back = stack.at(-1)?.view
+    if (back?.focusId && !back.tour && !back.temporary) return back.focusId
   }
   function remember() {
     const focusId = world.previewFrom || world.activeId
@@ -1307,6 +1479,13 @@ export function fieldController(
     captionHeight = lane
     if (world && w && h) go(actualView(), false)
   }
+  const preference = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
+  function settleMotion() {
+    // A change in system preferences can arrive halfway through a transfer,
+    // without an accompanying render, resize or new speech event.
+    if (preference.matches && raf && target) go(target, false)
+  }
+  preference?.addEventListener?.('change', settleMotion)
   const observe = new ResizeObserver(resize)
   observe.observe(root)
   if (bounds !== root) observe.observe(bounds)
@@ -1391,7 +1570,7 @@ export function fieldController(
   }
   const detach = interactive ? bindContinuousGestures(root, () => cam, change, tap) : null
   return {
-    update(next, view = null, animated) {
+    update(next, view = null, animated, splitFocus) {
       motion = animated !== false
       const changed = world !== next
       const own = interactive && mode === view
@@ -1401,6 +1580,11 @@ export function fieldController(
       // section is also the original unsplit map. Keep its manual history
       // when the first extra section becomes available.
       const crossed = !!world && (world.sessionSection ?? 0) !== (next.sessionSection ?? 0)
+      // Only the local host can supply a checked automatic page split.
+      // Keep one verified point, never coordinates or a previous page stack.
+      const returning = crossed && splitFocus && view?.fit && mode !== view &&
+        world.engineVersion === 2 && next.engineVersion === 2 && next.revision >= world.revision &&
+        overviewFocus(mode) === splitFocus && world.byId.has(splitFocus) && next.byId.has(splitFocus)
       const last = crossed ? null : world,
         oldMode = mode
       if (crossed) {
@@ -1414,6 +1598,7 @@ export function fieldController(
       const modern = world.engineVersion === 2
       if (last?.engineVersion !== world.engineVersion || world.revision < last?.revision) {
         stack.length = 0
+        if (returning) stack.push({ view: { focusId: splitFocus } })
         reading = undefined
         choice = undefined
         if (lastDirection) onDirection?.('')
@@ -1445,6 +1630,10 @@ export function fieldController(
       }
       if (!w || !h) return
       const following = changed && oldMode === null && mode === null && last
+      const held = following && raf && cam && motion && modern && world.narration &&
+        last.narration && root.dataset?.simpleMotion && outgoingId && world.revision >= last.revision
+        ? interruptedSource(last, world, outgoingId, transfer, cam, w, h) : null
+      if (held) cam = held.view
       // A growing section can move the last card before the handoff.
       // Keep it under the reader's eyes on the first frame of a narrated
       // flight. Manual and overview views never rebase.
@@ -1458,12 +1647,12 @@ export function fieldController(
         }
       }
       const prior = scene
-      const v = actualView(following ? target : null, following ? last.activeId : null)
+      const v = actualView(following ? target : null, following ? last : null)
       if (!changed && mode === oldMode) return
       // Unrelated speech events can arrive many times in one flight. Keep
       // travelling on the original clock if the actual destination is stable.
       if (
-        (following || mode?.tour) &&
+        !held && (following || mode?.tour) &&
         raf &&
         target &&
         v.x === target.x &&
@@ -1495,7 +1684,7 @@ export function fieldController(
           !withdrawn &&
           !sameMap &&
           (!mode || !!(mode.fit || mode.region || mode.focusId || mode.anchor)),
-        following ? last.activeId : mode?.tour && last ? selectedFieldId(last, oldMode) : null,
+        following ? held?.id || last.activeId : mode?.tour && last ? selectedFieldId(last, oldMode) : null,
         following && world.revision >= last.revision ? prior : null,
       )
     },
@@ -1516,6 +1705,15 @@ export function fieldController(
       if (world.engineVersion !== 2) stack.length = 0
       commit({ fit: true }, true, world.engineVersion === 2 && !mode?.fit)
     },
+    fitDuringReview() {
+      // Only leave live follow. An existing selection, a tour, a manual
+      // camera or an unfinished gesture belongs to the presenter.
+      if (!interactive || mode || drag || gesture || selecting || !world?.narration ||
+          world.engineVersion !== 2 || world.bridge || world.previewFocus ||
+          world.nodes.filter(n => n.kind === 'note').length < 3) return
+      commit({ fit: true }, true, true)
+      return mode
+    },
     follow() {
       stack.length = 0
       commit(null)
@@ -1530,6 +1728,7 @@ export function fieldController(
     back,
     focus,
     followContent,
+    overviewFocus,
     fixRegion,
     get current() {
       const canBack = !!stack.length || !!(mode && !mode.fit)
@@ -1542,6 +1741,7 @@ export function fieldController(
       delete layer.dataset.transfer
       detach?.()
       observe.disconnect()
+      preference?.removeEventListener?.('change', settleMotion)
       cancelAnimationFrame(raf)
       cancelAnimationFrame(settling)
       for (const n of names) root.removeEventListener(n, capture, true)

@@ -76,6 +76,10 @@
   color: #17604f;
   background-color: #e7f3ee;
 }
+.infinite-tools .voice-switch[data-covered] {
+  color: #71410d;
+  background-color: #fff1d8;
+}
 .stage-controls .infinite-tools {
   padding: 0;
 }

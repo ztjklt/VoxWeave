@@ -1,31 +1,32 @@
-import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { PenStamp } from '../pen/PenStamp.jsx'
+import { spreadDrawing } from '../pen/library.js'
+import { strokeMillis } from '../pen/drawing.js'
+import { sketchablePlate, plateMs as shortPlate } from './plateInk.js'
+import { releaseCanvasOnUnmount } from '../releaseCanvas.js'
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { economyMode, subscribePower } from '../fieldPower.js'
 import { paintPerformance, W, H } from './painting.js'
+import { plainVerse, verseInkDuration } from './spread.js'
 import { sketchMemory } from './previewMemory.js'
 import { previewIntent } from './score.js'
-import { isSubject, partRows, projectedSubject, receiptDisclosure, subjectView } from './partScore.js'
+import { isSubject, subjectView } from './partScore.js'
+import { drawingContext, freezeObject, performanceText } from './performanceStill.js'
 import { observeOverview } from './overviewDisplay.js'
 import './performance.css'
 
 // A graphics context may be evicted while moving between displays. Use
 // this revision's public label and parts, never an old bitmap or source text.
 function PerformanceText({ shot, label }) {
-  const disclosure = shot.kind === 'receipt' && receiptDisclosure(shot)
-  const structured = isSubject(shot)
-  const rows = structured ? partRows(shot) : []
-  // A drawing's short label can omit a condition, direction or amount.
-  // Captions come from this public action only, never from an earlier frame.
-  const heading = structured ? disclosure?.title || shot.label : shot.phrase
+  const { heading, main, phrase, rows } = performanceText(shot, label)
   return (
     <span className="motion-fallback">
-      <b>{heading || label || shot.label || shot.phrase}</b>
-      {disclosure && shot.main != null && shot.main !== '' && (
-        <span>{disclosure.label}　{shot.main}{shot.unit}</span>
-      )}
-      {rows.map(({ id, item, selected, index }) => (
+      <b>{heading}</b>
+      {main !== null && <span>{main}</span>}
+      {phrase && <span>{phrase}</span>}
+      {rows.map(({ id, name, value, amount, selected }) => (
         <span key={id} data-selected={selected || undefined}>
-          <span>{index + 1}　{item.label || item.role}</span>
-          {item.value != null && <span data-amount={!!disclosure || undefined}>{item.value}{item.unit}</span>}
+          <span>{name}</span>
+          {value !== null && <span data-amount={amount || undefined}>{value}</span>}
         </span>
       ))}
     </span>
@@ -34,16 +35,20 @@ function PerformanceText({ shot, label }) {
 
 // Keep the canvas attached to its public node. Zooming back or receiving
 // another ASR packet must not replay the introduction.
-export function Performance({ shot, label, channel, active, located, motion, landscape }) {
+export function Performance({ sharedTitle, shot, label, channel, active, located, motion, landscape, directoryPlate }) {
   const canvas = useRef(null),
     clock = useRef({})
   const [unavailable, setUnavailable] = useState(false)
   // Moving an overview to another display must not reuse a missing
   // composited surface. Keep the public action and its clock mounted.
   const [surface, renew] = useState(0)
+  useEffect(() => releaseCanvasOnUnmount(canvas.current), [surface])
   const marked = !!located && !active
   const key = JSON.stringify(shot)
   const structured = isSubject(shot)
+  const plate = sketchablePlate(shot)
+  const hand = plate && spreadDrawing(shot)
+  const plateMs = hand ? strokeMillis : shortPlate
   const lowPower = useSyncExternalStore(subscribePower, economyMode, () => false)
   const economy = structured && lowPower
   useLayoutEffect(() => {
@@ -64,10 +69,14 @@ export function Performance({ shot, label, channel, active, located, motion, lan
     return observeOverview(viewport, () => renew(value => value + 1))
   }, [marked, unavailable, key])
   useLayoutEffect(() => {
+    // A field node can still carry a previous SVG's waiting flag when
+    // this canvas mounts. Carry only a wait this surface actually received.
+    const previousInk = clock.current.plateInk
+    if (previousInk) delete clock.current.plateInk
     if (unavailable) return
     const el = canvas.current,
-      g = el.getContext('2d')
-    if (!g || g.isContextLost?.()) {
+      g = drawingContext(el)
+    if (!g) {
       setUnavailable(true)
       return
     }
@@ -80,6 +89,9 @@ export function Performance({ shot, label, channel, active, located, motion, lan
     const data = clock.current
     const reduce = matchMedia('(prefers-reduced-motion: reduce)')
     const now = () => performance.now() / 1000
+    const samePlate = plate && active && !reduce.matches && !el.ownerDocument?.hidden &&
+      previousInk && previousInk.surface === surface && data.key === key &&
+      !el.closest('.field-root[data-motion="false"], .field-root[data-frozen], .motion-off')
     if (data.key !== key) {
       const samePart = structured && data.owner === shot.owner && data.event === shot.id
       const turn = samePart && shot.kind === 'print' && shot.manual && (
@@ -92,7 +104,10 @@ export function Performance({ shot, label, channel, active, located, motion, lan
       data.key = key
       data.start = now() - (active && (!samePart || turn) ? 0 : 8)
     }
-    if (structured && (!active || !motion || reduce.matches)) data.start = now() - 8
+    if (!active || !motion || reduce.matches) {
+      data.start = now() - 8
+      data.transition = null
+    }
     if (data.picture !== shot.picture || data.owner !== shot.owner) {
       data.picture = shot.picture
       data.owner = shot.owner
@@ -100,8 +115,11 @@ export function Performance({ shot, label, channel, active, located, motion, lan
         active && channel && shot.picture ? sketchMemory(channel).resume(shot.picture, performance.now()) : 0
     }
     const playingSince = now()
+    const plain = plainVerse(shot)
+    const inkEnd = verseInkDuration(shot)
     const continuous = !!shot.picture || ['aside', 'software', 'document', 'media'].includes(shot.kind)
-    let sketch = null
+    let sketch = samePlate && el.closest('.field-node[data-drawing="play"]') ? previousInk.sketch : null
+    let hold = samePlate && previousInk.hold && !!el.closest('.field-node[data-drawing="wait"]')
     let raf = 0,
       delay = 0,
       cue = '',
@@ -112,13 +130,19 @@ export function Performance({ shot, label, channel, active, located, motion, lan
       raw = 0,
       sound = 0,
       measured = 0
-    let lastFrame = -1
+    let lastFrame = -1, finishedHand = false
     function paint() {
       raf = 0
+      if (g.isContextLost?.()) {
+        setUnavailable(true)
+        return
+      }
       const t = now()
+      const complete = plate && sketch !== null && (t - sketch) * 1000 >= plateMs
+      if (complete) sketch = null
       const brief = sketch !== null
       const age = brief ? (t - sketch) * 3.6 : t - data.start
-      const run = active && (motion || brief) && !reduce.matches
+      const run = active && (!plain || age < inkEnd) && (motion || brief) && !reduce.matches
       if (run && (continuous || structured) && t - lastFrame < 1 / (economy ? 20 : 36)) {
         raf = requestAnimationFrame(paint)
         return
@@ -129,32 +153,52 @@ export function Performance({ shot, label, channel, active, located, motion, lan
       if (t >= expires) cue = ''
       const live = !!cue && run
       paintPerformance(g, data.transition || shot, {
+        sharedTitle,
         landscape,
-        still: !run,
+        // Replay the ordered pen strokes when available. The copy stays
+        // fully readable as the wire arrives and never re-enters.
+        plate: !plate || reduce.matches ? 1 : hold ? 0 : brief ? Math.min(1, (t - sketch) * 1000 / plateMs) : 1,
+        still: !run || !!plate,
         lightweight: economy,
         far: !active,
-        pictureTime: data.elapsed + (t - playingSince),
+        pictureTime: plain ? age : data.elapsed + (t - playingSince),
         age: run ? age : 8,
         time: run ? t : 0,
         level: run ? sound : 0,
         preview: live ? cue : '',
         previewAge: t - first,
       })
+      finishedHand = complete && !!hand && !motion && !hold && !reduce.matches
       // Do not spin an animation loop across every object on an overview.
-      if (run && (continuous || age < 2.5 || sound > 0.016 || target || live))
+      if (run && (brief && plate || continuous || age < 2.5 || sound > 0.016 || target || live))
         raf = requestAnimationFrame(paint)
     }
     const wake = () => {
       if (!raf) raf = requestAnimationFrame(paint)
     }
     const brush = (event) => {
-      if (!active || shot.manual || reduce.matches) return
-      sketch = event.type === 'subject-sketch' ? now() : null
-      wake()
+      // The scheduler closes a naturally finished hand after its last frame.
+      // Never skip a wait, interruption, surface refresh or pending repaint.
+      if (event.type === 'subject-still' && finishedHand && sketch === null &&
+          !hold && !raf && !reduce.matches && !g.isContextLost?.()) {
+        finishedHand = false
+        return
+      }
+      hold = false
+      if (event.type === 'subject-still') sketch = null
+      else if (el.closest('.field-root[data-motion="false"], .field-root[data-frozen], .motion-off')) return
+      else if (active && plate && event.type === 'plate-wait' && !reduce.matches) hold = true
+      else if (active && !shot.manual && !reduce.matches) sketch = now()
+      else return
+      if (plate && (hold || !sketch)) {
+        cancelAnimationFrame(raf)
+        paint()
+      } else wake()
     }
     // Only the map's single-beat scheduler can request a compact sketch.
     // Static, reconnect, line-only and user-directed views never request it.
-    if (structured && shot.layout === 'map') {
+    if (plate || (structured && shot.layout === 'map')) {
+      if (plate) el.addEventListener('plate-wait', brush)
       el.addEventListener('subject-sketch', brush)
       el.addEventListener('subject-still', brush)
     }
@@ -166,9 +210,21 @@ export function Performance({ shot, label, channel, active, located, motion, lan
       clearTimeout(delay)
       wake()
     }
+    function motionChanged() {
+      // Retire the old entrance and any pending cue even if the operating
+      // system changes twice between two frames. New events may still draw.
+      if (reduce.matches) {
+        data.start = now() - 8
+        data.transition = null
+        sketch = null
+        hold = false
+        reset()
+      } else wake()
+    }
     const off =
-      active &&
+      active && !plain &&
       channel?.subscribe?.((e) => {
+        if (reduce.matches) return
         if (e.clear || e.final || e.hold) return reset()
         if (e.level != null) {
           raw = e.level
@@ -177,7 +233,7 @@ export function Performance({ shot, label, channel, active, located, motion, lan
           return
         }
         if (!e.text) return
-        const next = previewIntent(shot.kind, serial === e.serial ? last : '', e.text)
+        const next = previewIntent(shot.kind, serial === e.serial ? last : '', e.text, shot.phrase)
         last = e.text
         serial = e.serial
         if (next !== cue) {
@@ -198,18 +254,21 @@ export function Performance({ shot, label, channel, active, located, motion, lan
         },
         () => {},
       )
-    reduce.addEventListener('change', wake)
+    reduce.addEventListener('change', motionChanged)
     return () => {
+      if (plate && active && !reduce.matches && (hold || sketch !== null))
+        data.plateInk = { surface, hold, sketch }
       if (active && motion && !reduce.matches) data.elapsed += now() - playingSince
       mounted = false
       if (off) off()
       cancelAnimationFrame(raf)
       clearTimeout(delay)
-      reduce.removeEventListener('change', wake)
+      reduce.removeEventListener('change', motionChanged)
+      el.removeEventListener('plate-wait', brush)
       el.removeEventListener('subject-sketch', brush)
       el.removeEventListener('subject-still', brush)
     }
-  }, [key, surface, active, located, motion, channel, landscape, economy, unavailable])
+  }, [key, sharedTitle, surface, active, located, motion, channel, landscape, economy, unavailable])
   return (
     <>
       <canvas
@@ -220,9 +279,12 @@ export function Performance({ shot, label, channel, active, located, motion, lan
         data-actor={shot.kind}
         data-action={shot.action}
         data-picture={shot.picture}
-        data-event={structured ? shot.id : undefined}
+        data-plate={plate || undefined}
+        data-hand={hand?.[0]}
+        data-event={plate ? JSON.stringify([shot.id, shot.picture]) : structured ? shot.id : undefined}
         data-lookup={structured && shot.manual ? JSON.stringify(subjectView(shot)) : undefined}
       />
+      {directoryPlate && hand && !unavailable && <PenStamp id={hand[0]} miniature/>}
       {unavailable && <PerformanceText shot={shot} label={label} />}
     </>
   )
@@ -232,22 +294,7 @@ export function Performance({ shot, label, channel, active, located, motion, lan
 export function freezePerformances(copy, world) {
   for (const el of copy.querySelectorAll('canvas.motion-object')) {
     const n = world.byId.get(el.closest('.field-node')?.dataset.id)
-    if (!n?.performance || el.nextElementSibling?.classList.contains('motion-fallback')) {
-      el.remove()
-      continue
-    }
-    el.width = W * 2
-    el.height = H * 2
-    // This detached export surface is immediately read back as PNG. Keep it
-    // independent of GPU texture reuse and the live low-power resolution.
-    const ctx = el.getContext('2d', { willReadFrequently: true })
-    ctx.scale(2, 2)
-    const shot = el.dataset.lookup ? projectedSubject(n.performance, JSON.parse(el.dataset.lookup)) : n.performance
-    paintPerformance(ctx, shot, { landscape: !!world.narration, still: true })
-    const poster = new Image()
-    poster.src = el.toDataURL('image/png')
-    poster.className = el.className
-    poster.alt = ''
-    el.replaceWith(poster)
+    freezeObject(el, n, W, H, (ctx, shot) =>
+      paintPerformance(ctx, shot, { sharedTitle: n?.sharedTitle, landscape: !!world.narration, still: true }))
   }
 }

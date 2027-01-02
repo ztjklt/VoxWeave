@@ -160,3 +160,17 @@ export function evidenceLayout(node, shape, area, reading) {
   if (mapWidth < 128 || mapHeight < 76 || width * mapWidth < 32 || height * mapHeight < 24) return 'side'
   return broad ? 'broad' : 'rail'
 }
+
+// Session-local identity prevents a restored bookmark, a manual pan, or
+// another slide with the same ID from switching the presenter into follow.
+export function posterPeek(automatic, node, view) {
+  if (!automatic || !node?.image || !node.posterFocus || !view?.posterWhole ||
+      view.focusId !== node.id || view.posterRegion || view.posterPart) return null
+  return { view, image: node.image, focus: node.posterFocus }
+}
+
+export function returnsToPoster(peek, node, view) {
+  return !!peek && peek.view === view && view.focusId === node.id &&
+    peek.image === node.image && peek.focus === node.posterFocus &&
+    view.posterWhole === true && !view.posterPart && !view.posterRegion
+}

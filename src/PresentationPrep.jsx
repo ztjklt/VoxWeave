@@ -9,7 +9,8 @@ import { removeSection } from './materialIntake.js'
 import { maxOutline } from './presentation.js'
 
 const position = (section, i) => (section?.page ? '第 ' + section.page + ' 页' : '第 ' + (i + 1) + ' 节')
-export function ChapterReview({ doc, change, canSummarize, wait, editText }) {
+
+export function ChapterReview({ anchor, doc, change, canSummarize, wait, editText }) {
   const [summary, report] = useState()
   const [open, expand] = useState('')
   const shared = doc.sections.filter((s) => s.share && !s.private && s.text.trim())
@@ -37,17 +38,18 @@ export function ChapterReview({ doc, change, canSummarize, wait, editText }) {
         <span className="pd-badge">本机摘句</span>
       </div>
       {excerpt && <p>{excerpt}</p>}
-      <details className="pd-chapters" open>
-        <summary>
+      <details id={anchor} className="pd-chapters" open>
+        <summary aria-describedby={anchor + '-rules'}>
           <ChevronDown size={15} /> 章节与权限{' '}
           <small>{shared.length ? shared.length + ' 节供整理参考' : '默认仅自己可见'}</small>
         </summary>
-        <p className="pd-help">勾选后，相关内容可发送给整理模型。隐藏页和讲者备注仅留在本机。</p>
+        <p id={anchor + '-rules'} className="pd-help">勾选后，相关内容可发送给整理模型。隐藏页和讲者备注仅留在本机。</p>
         {doc.sections.map((s, i) => (
           <div className="pd-chapter" key={s.id}>
             <div>
               <button
                 type="button"
+                id={anchor + '-item-' + i}
                 aria-expanded={open === s.id}
                 onClick={() => expand(open === s.id ? '' : s.id)}
               >
@@ -68,6 +70,7 @@ export function ChapterReview({ doc, change, canSummarize, wait, editText }) {
                 <label>
                   <input
                     type="checkbox"
+                    aria-describedby={anchor + '-item-' + i}
                     disabled={!s.text.trim()}
                     checked={s.share}
                     onChange={(e) => edit(s, { share: e.target.checked })}
@@ -80,6 +83,7 @@ export function ChapterReview({ doc, change, canSummarize, wait, editText }) {
               <div className="pd-chapter-editor">
                 <input
                   aria-label="章节名称"
+                  aria-describedby={anchor + '-edit-notice'}
                   maxLength={80}
                   value={s.title}
                   onChange={(e) => edit(s, { title: e.target.value, share: false })}
@@ -102,6 +106,7 @@ export function ChapterReview({ doc, change, canSummarize, wait, editText }) {
                 {s.ocrConfidence !== undefined && <small>文字来自图片识别，请对照原图核对专名和数字。</small>}
                 <textarea
                   aria-label="章节正文"
+                  aria-describedby={anchor + '-edit-notice'}
                   rows={4}
                   maxLength={Math.max(0, maxOutline - doc.outline.length + s.text.length)}
                   value={s.text}
@@ -109,7 +114,7 @@ export function ChapterReview({ doc, change, canSummarize, wait, editText }) {
                   onChange={(e) => editText(s, e.target.value)}
                 />
                 <div className="pd-edit-footer">
-                  <small>{s.private ? '此项仅自己可见。' : '修改后需重新确认这一节的整理权限。'}</small>
+                  <small id={anchor + '-edit-notice'}>{s.private ? '此项仅自己可见。' : '修改后需重新确认这一节的整理权限。'}</small>
                   <button
                     type="button"
                     onClick={() => {
@@ -147,7 +152,7 @@ export function TermReview({ doc, change, manualHints }) {
   const [active, setActive] = useState(-1)
   const [all, showAll] = useState(false)
   const { terms } = doc
-  const { hints, exceeded } = presentationHintList(doc, manualHints)
+  const { hints, exceeded, withheld = 0 } = presentationHintList(doc, manualHints)
   const budget = termBudget(hints)
   const excluded = [...budget.excluded, ...exceeded.map((term) => ({ term, reason: '超出 600 字输入范围' }))]
   const current = terms[active]
@@ -291,10 +296,11 @@ export function TermReview({ doc, change, manualHints }) {
         </summary>
         <p>计划提示 · {budget.terms.join('、') || '无'}</p>
         <p>百炼即时热词 · {budget.hotwords.join('、') || '无'}</p>
-        <p>单条即时热词最多 15 字。连接后改词只更新文字上下文，可点「热词」保持收音并更新即时热词，也可等下次收音。</p>
+        <p>名称和读音各占一项。单条即时热词最多 15 字。连接后改词只更新文字上下文，可点「热词」保持收音并更新即时热词，也可等下次收音。</p>
       </details>
-      {!!excluded.length && (
+      {!!(excluded.length || withheld) && (
         <div className="pd-excluded" role="status">
+          {!!withheld && <p>已排除 {withheld} 项受限内容，不随专名发送。</p>}
           {excluded.map(({ term, reason }, i) => (
             <p key={i}>
               {term} · {reason}

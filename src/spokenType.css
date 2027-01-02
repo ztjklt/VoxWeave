@@ -1,0 +1,68 @@
+.field-root.field-v2[data-narration] .ms-score.ms-spoken-type {
+  display: grid;
+  grid-template-columns: 67px 1fr;
+  justify-content: center;
+  align-content: center;
+  gap: 14px;
+  padding: 18px 26px 18px 20px;
+  color: #193d31;
+  font-family: var(--ms-hand);
+  font-weight: 560;
+  pointer-events: none;
+}
+.field-root.field-v2[data-narration] .ms-score.ms-spoken-type[data-rhetoric='question'] {
+  grid-template-columns: 1fr 97px;
+  padding: 15px 22px 15px 28px;
+}
+.ms-spoken-type .ms-letter-strokes {
+  display: block;
+  height: 157px;
+  width: 100%;
+  pointer-events: none;
+}
+.ms-type-row {
+  display: block;
+  line-height: 1.29;
+}
+.ms-type-row > span {
+  display: block;
+  white-space: pre;
+}
+.ms-type-pair {
+  display: grid;
+  gap: 23px;
+}
+.ms-type-pair > .ms-type-row:first-child {
+  color: #375d50;
+}
+.ms-type-pair > .ms-type-row:last-child {
+  font-weight: 620;
+}
+.ms-spoken-type:is([data-rhetoric='parallel'], [data-rhetoric='contrast']) .ms-type-row {
+  color: #213e35;
+  font-weight: 580;
+}
+.ms-spoken-type[data-rhetoric='turn'] .ms-type-row:last-child {
+  color: #943d24;
+}
+.ms-spoken-type .ms-query-mark {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 97px;
+  height: 132px;
+  font: 600 82px/1 'Kaiti SC', 'STKaiti', serif;
+  color: #a34123;
+  text-align: center;
+}
+.ms-query-mark .ms-letter-strokes {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-drawing='play'] .ms-underline[data-sketch] .ms-stroke {
+    stroke-dasharray: 1 2;
+    animation: ms-write-rule .36s ease-out both !important;
+  }
+}

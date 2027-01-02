@@ -1,6 +1,9 @@
+import { privacyRemoval, withholdScreen } from './withdrawal.js'
+import { screenTurns } from './nextScreen.js'
 import { hiddenSpeech } from './speechRelations.js'
 import { localFrameReceipts } from './captionTiming.js'
 import { projectionPolicy } from './stageRelations.js'
+import { correctionCue, earlyCorrection } from './engine/spokenCommands.js'
 
 // The live worklet already has the PCM16 RMS. Use the same scale for
 // samples from rehearsals, so the animation responds identically.
@@ -23,12 +26,21 @@ export function microphoneLevel(data) {
 // of an earlier sentence finishes in the middle of the new one.
 export function drafts(captions, getSession) {
   const open = new Map()
-  let latest, policy, previous
-  return (item, speakerReview) => {
+  let latest, policy, previous, session
+  let screen = screenTurns()
+  return (item, speakerReview, protect) => {
+    const live = getSession?.()
+    if (session !== live?.id) {
+      session = live?.id
+      screen = screenTurns()
+      open.clear()
+      latest = null
+    }
     if (item.stopping || item.reconnecting || item.restart) {
       captions?.clear(item.stopping ? 'stop' : 'reconnect')
       if (item.stopping) captions = null // still drain finals into the transcript
       if (item.restart) {
+        screen.reconnect()
         open.clear()
         latest = null
       }
@@ -46,9 +58,16 @@ export function drafts(captions, getSession) {
       turn.text = item.replace ? item.partial : turn.text + item.partial
       open.set(id, turn)
     }
+    const text = final ? item.final : turn.text
+    const unfinished = !final && !item.replayed &&
+      screen.draft(item.id, text, item.replace && item.screenPending && !item.checking)
+    const blocked = final && screen.finish(speakerReview ? { ...item, speakerReview } : item)
+    if (blocked) protect?.()
     if (captions && turn === latest) {
-      const text = final ? item.final : turn.text
-      const live = getSession()
+      // An independent preview can precede the earlier command's final.
+      // Wait for a public final on this ID; replacements alone can't reopen it.
+      if (!final && item.private && item.screenPending) turn.awaitScreen = true
+      const pending = !final && (turn.awaitScreen || screen.holds(item.id))
       if (starting) captions.follows?.(turn.token, live?.records?.at(-1))
       if (live && previous !== live) {
         policy = projectionPolicy(live)
@@ -59,7 +78,8 @@ export function drafts(captions, getSession) {
       turn.blocked ||=
         !live ||
         item.replayed ||
-        item.private ||
+        blocked ||
+        (item.private && !(pending && item.screenPending)) ||
         item.withdrawn ||
         item.imported ||
         item.draft ||
@@ -67,14 +87,24 @@ export function drafts(captions, getSession) {
         item.captionCheck ||
         item.speakerReview ||
         speakerReview ||
-        hiddenSpeech(text) ||
+        (!unfinished && hiddenSpeech(text)) ||
+        withholdScreen(item.heard) ||
+        (!unfinished && privacyRemoval.test(text.trim())) ||
+        earlyCorrection(text, correctionCue(live.records?.at(-1)?.text)) ||
+        earlyCorrection(item.heard) ||
         /(?:https?|javascript|data|file):|[<>]/iu.test(text) ||
-        (!!text.trim() && !policy.safe(text))
+        (!unfinished && !!text.trim() && !policy.safe(text))
       // Providers open the following turn with an empty hypothesis, often
       // on the very same tick as the final. That is not a retraction.
-      if (turn.blocked || !text.trim()) {
-        if (turn.blocked || turn.sent)
-          captions.clear(turn.blocked ? 'withheld' : final ? 'emptyFinal' : 'emptyDraft')
+      if (turn.blocked || pending || !text.trim()) {
+        if (turn.blocked || pending) captions.clear('withheld')
+        else if (final && turn.sent !== undefined) captions.clear('emptyFinal')
+        else if (turn.sent && item.replace) {
+          // The provider withdrew its draft, not the turn. Forget the old
+          // text so a fresh identical packet is no longer a duplicate.
+          captions.clear('emptyDraft', turn.token)
+          turn.sent = ''
+        }
       } else if (!item.checking && (final || text !== turn.sent)) {
         // A provider may repeat the same hypothesis during silence. Don't
         // keep restarting the pause timer or sending it to the projector.

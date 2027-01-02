@@ -99,8 +99,11 @@ test(
           ws.send(JSON.stringify({ final: item.text, id: item.id, at: item.at }))
         ws.send(JSON.stringify(item))
       }
+      let received = 0
       ws.onMessage((data) => {
         if (data === ' ') send({ ready: true })
+        if (Buffer.isBuffer(data) && data.byteLength === 4800 && ++received % 10 === 0)
+          ws.send(JSON.stringify({ elapsed: received / 10 }))
         if (data === 'animation:1') page.evaluate(() => { window.__animationEnabled = true })
         if (data === 'stop') send({ end: true })
       })

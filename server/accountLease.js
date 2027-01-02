@@ -26,10 +26,10 @@ export function accountLease() {
     return { valid, check, environment, providers }
   }
 
-  async function change(vault, input, onChange) {
+  async function change(vault, input, onChange, checkAccount) {
     const provider = input.provider
     if (!['save', 'remove'].includes(input.action) || !accountProviders.includes(provider))
-      return vault.change(input)
+      return vault.change(input, checkAccount)
     if (changing.has(provider)) throw Error('正在更换该服务的密钥，请稍后重试')
     changing.add(provider)
     try {

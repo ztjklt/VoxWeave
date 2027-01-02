@@ -18,7 +18,7 @@ export function interviewRows(records) {
         if (role) [, speaker, text] = role
       }
     }
-    return { index, at, speaker: speaker.trim(), text: text.trim() }
+    return { index, at, speaker: (speaker ?? '').trim(), text: text.trim() }
   })
 }
 

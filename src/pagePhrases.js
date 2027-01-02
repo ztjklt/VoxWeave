@@ -51,6 +51,7 @@ export function pagePhrases(section, card) {
   if (
     !record ||
     record.src !== card.src ||
+    card.sectionId !== record.id ||
     section.id !== record.id ||
     section.page !== record.page ||
     section.text !== record.text ||
@@ -72,17 +73,42 @@ export function pagePhrases(section, card) {
     .join('')
     .replace(/\s+/gu, '')
     .split(/[。！!；;]+/u)
-  return sentences
+  // One internal pause belongs to the whole sentence. Neither side
+  // becomes a separate trigger. Keep the original length and scope limits.
+  const continuous = body.replace(/[，,]/gu, '')
+  const paused = sentences.filter(s => /^\p{Script=Han}{4,20}[，,]\p{Script=Han}{4,20}$/u.test(s))
+  // Preserve both existing slots if plain verbatim sentences already fill them.
+  return [...sentences, ...paused.map(s => s.replace(/[，,]/u, ''))]
     .filter(
       (s) =>
         /^[\p{Script=Han}]{8,24}$/u.test(s) &&
         !title.includes(s) &&
         !fragment.test(s) &&
+        !instructions.test(s) &&
         !conditionalCue(s) &&
-        body.indexOf(s) === body.lastIndexOf(s) &&
+        continuous.indexOf(s) === continuous.lastIndexOf(s) &&
         new Set(s).size >= 6,
     )
     .slice(0, 2)
+}
+
+// A fresh desk validates and copies the approved document before first use.
+// A file restored from storage has no matching in-memory render to transfer.
+export function keepApprovedPages(doc, checked) {
+  checked?.cards.forEach((copy, i) => {
+    if (!copy.quickGranted || !copy.cueHints) return
+    const section = checked.sections?.find(s => s.id === copy.sectionId)
+    if (!section) return
+    const approved = copy.cueHints.split('，')
+    if (pagePhrases(section, doc.cards[i]).some(s => approved.includes(s))) transferPage(doc.cards[i], copy)
+  })
+  return checked
+}
+
+export function approvedPagePhrase(card, phrase) {
+  const page = printed.get(card)
+  return !!page && card.quickGranted && card.visibility === 'auto' &&
+    card.cueHints?.split('，').includes(phrase) && pagePhrases(page, card).includes(phrase)
 }
 
 const normalize = (text) =>
@@ -90,47 +116,58 @@ const normalize = (text) =>
     .normalize('NFKC')
     .replace(/[^\p{L}\p{N}]/gu, '')
     .toLowerCase()
-export function uniquePassage(doc, section, cue) {
-  const key = normalize(cue)
-  return (
-    !!key &&
-    !doc.sections.some(
-      (other) => other !== section && normalize(other.title + '\n' + other.text).includes(key),
-    ) &&
-    !doc.cards.some((other) => other.sectionId !== section.id && matchPresentation(cue, [other])) &&
-    !doc.terms?.some(
-      (t) =>
-        (t.excluded || t.private) &&
-        [t.name, t.reading, t.aliases]
-          .filter(Boolean)
-          .join('，')
-          .split(/[，,、;；\n]+/u)
-          .map(normalize)
-          .some((word) => word && key.includes(word)),
-    )
-  )
+// A document may have many images. Normalize the text and the private
+// vocabulary once per permission check, not once per phrase per image.
+export function cueScope(doc) {
+  const bodies = new Map((doc.sections || []).map(s => [s, normalize(s.title + '\n' + s.text)]))
+  const blocked = (doc.terms || [])
+    .filter(t => t.excluded || t.private)
+    .flatMap(t => [t.name, t.reading, t.aliases].filter(Boolean).join('，').split(/[，,、;；\n]+/u))
+    .map(normalize)
+    .filter(Boolean)
+  // A spoken hesitation might be part of another page's literal text,
+  // including one held back from display. This comparison can only veto.
+  const paused = [...bodies].filter(([, text]) => /[嗯呃]/u.test(text))
+    .map(([section, text]) => [section, text.replace(/[嗯呃]/gu, '')])
+  const pausedWords = blocked.filter(word => /[嗯呃]/u.test(word)).map(word => word.replace(/[嗯呃]/gu, ''))
+  function available(section, cue, owner) {
+    const key = normalize(cue)
+    if (!key || blocked.some(word => key.includes(word))) return false
+    for (const [other, body] of bodies) if (other !== section && body.includes(key)) return false
+    if (section?.page && /^\p{Script=Han}{8,24}$/u.test(key) &&
+        (paused.some(([other, body]) => other !== section && body.includes(key)) ||
+         pausedWords.some(word => word && key.includes(word)))) return false
+    return !doc.cards.some(other =>
+      (owner ? other !== owner : other.sectionId !== section?.id) && matchPresentation(cue, [other]))
+  }
+  return { bodies, available }
 }
 
-// Appending another chapter can make a once-unique passage ambiguous.
-// Revoke only that trigger. Deleting the new chapter must not re-grant it.
-export function recheckPassages(doc) {
-  if (!doc?.sections?.length || !doc.cards?.some((c) => c.quickGranted && c.cueHints)) return doc
+export function uniquePassage(doc, section, cue) {
+  return cueScope(doc).available(section, cue)
+}
+
+// Revisit only the triggers that were actually approved. A name from a
+// text chapter can become ambiguous just as a longer PDF passage can.
+// Removing the conflict later must never re-grant a retired trigger.
+export function recheckPassages(doc, individualCues) {
+  if (!doc?.cards?.some((c) => c.quickGranted && c.cueHints)) return doc
+  const { available } = cueScope(doc)
   let changed = false
   const cards = doc.cards.map((c) => {
     if (!c.quickGranted || !c.cueHints) return c
-    const s = doc.sections.find((x) => x.id === c.sectionId)
-    if (!s?.page) return c
-    const soleImage = doc.cards.filter((other) => other.sectionId === c.sectionId).length === 1
-    const cues = c.cueHints.split('，')
-    const keep = cues.filter(
-      (cue) =>
-        !/^[\p{Script=Han}]{8,24}$/u.test(cue) ||
-        (soleImage &&
-          !s.private &&
-          s.ocrConfidence === undefined &&
-          normalize(s.text).includes(cue) &&
-          uniquePassage(doc, s, cue)),
-    )
+    const s = doc.sections?.find((x) => x.id === c.sectionId)
+    const shared = s && doc.cards.some((other) => other !== c && other.sectionId === s.id)
+    // An adjacent caption still belongs to this image. A chapter-wide
+    // keyword cannot choose between the old image and an added one.
+    const direct = shared && individualCues?.(c, s)
+    const cues = c.cueHints.split(/[，,、;；\r\n]+/u)
+    const keep = cues.filter((cue) => {
+      if (!available(s, cue, c)) return false
+      if (s?.page && /^[\p{Script=Han}]{8,24}$/u.test(cue))
+        return !shared && !s.private && s.ocrConfidence === undefined && normalize(s.text).includes(cue)
+      return !shared || direct?.includes(cue)
+    })
     if (keep.length === cues.length) return c
     changed = true
     const { cueHints, ...copy } = c

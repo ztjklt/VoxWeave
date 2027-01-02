@@ -1,7 +1,8 @@
 // Private source lookup and the small, explicitly previewed projection have
 // different data types. Neither public IDs nor private addresses are durable.
-import { evidenceIndex, validRef } from './evidence.js'
-import { sectionIndex } from './longSession.js'
+import { evidenceIndex, pointEvidence, refFor, validRef } from './evidence.js'
+import { readAmount } from './spokenValues.js'
+import { sectionProofIndex } from './longSession.js'
 import { reportPending, reportText } from '../reportPolicy.js'
 import { projectionPolicy } from '../stageRelations.js'
 
@@ -55,25 +56,67 @@ function available(input) {
     !visible.closing
 }
 
-function reading(input) {
+function canRead(input) {
+  if (!available(input)) return false
   const { session, projection, rows } = input
-  const evidence = evidenceIndex(rows), source = new Map(rows.map((r,i) => [r.sourceId,i]))
+  if (projection.withdrawn && !(projection.withdrawn instanceof Set)) return false
+  const published = projection.fallback
+  if (published && ((published.id != null && published.id !== session.id) ||
+    !Array.isArray(published.records) || published.records.length !== rows.length)) return false
+  for (let i = 0; i < rows.length; i++) if (!rows[i] || !session.records[i]) return false
+  return true
+}
+
+// Speaker assignments can change while the words and version stay the
+// same. Use the same anonymous-speaker convention as screenSources.
+function matchesRecord(record, row) {
+  return !reportPending(record) && record.text === row.text && (record.speaker || '') === (row.speaker || '')
+}
+
+// Single-quote requests have no section index. Check every competing
+// address, every node with that owner and all occurrences of every cited
+// source, including dependencies at the opposite end of the journal.
+function selectedProof(input, id) {
+  const { projection, rows } = input
+  let owner, selected
+  for (const [source, key] of projection.publicIds) {
+    if (key !== id) continue
+    if (!source || owner !== undefined) return
+    owner = source
+  }
+  if (!owner) return
+  for (const node of projection.knowledge.nodes) {
+    if (node.id !== owner) continue
+    if (selected) return
+    selected = node
+  }
+  if (!selected || selected.refs?.length !== 1) return
+  const wanted = new Set()
+  for (const ref of selected.refs || []) wanted.add(ref?.sourceId)
+  for (const ref of selected.requires || []) wanted.add(ref?.sourceId)
+  const ordinal = new Map(), matches = []
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    if (!wanted.has(row.sourceId)) continue
+    matches.push(row) // Include duplicates so evidenceIndex can reject them.
+    ordinal.set(row.sourceId, i)
+  }
+  return { ordinal, matches, byPublicId: new Map([[id, selected]]) }
+}
+
+function reading(input, { ordinal, matches, byPublicId, owners }) {
+  const { session, projection, rows } = input
+  const evidence = evidenceIndex(matches || rows)
   const policy = projectionPolicy(session)
+  const published = projection.fallback?.records
   const valid = ref => {
     if (!validRef(ref,evidence)) return
-    const i = source.get(ref.sourceId), row = rows[i], original = session.records[i]
+    const i = ordinal.get(ref.sourceId), row = rows[i], original = session.records[i]
     if (projection.blocked.has(i) || projection.withdrawn?.has(i) || row !== evidence.get(ref.sourceId) ||
-      reportPending(row) || reportPending(original) || original.text !== row.text ||
+      reportPending(row) || !matchesRecord(original, row) ||
+      (published && published[i] !== original && !matchesRecord(published[i], row)) ||
       !reportText(row.text) || !policy.safe(row.text)) return
     return { i, row, fragment:row.text.slice(ref.start,ref.end) }
-  }
-  const byPublicId = new Map()
-  const owners = new Map()
-  for (const [source,id] of projection.publicIds)
-    owners.set(id,owners.has(id) ? null : source)
-  for (const node of projection.knowledge.nodes) {
-    const id = projection.publicIds.get(node.id)
-    if (id && owners.get(id) === node.id) byPublicId.set(id,byPublicId.has(id) ? null : node)
   }
   return { valid, byPublicId, policy, owners }
 }
@@ -97,10 +140,18 @@ function target(input) {
 }
 export function branchAt(input) {
   if (!available(input)) return null
+  return locateBranch(input)
+}
+
+function locateBranch(input, owners) {
   const { visible, graph, projection } = input
   const id = target(input) || visible.activeId
   const loc = location(visible, id)
   if (!loc || !location(graph, id)) return null
+  if (owners) {
+    const branch = owners.get(loc.branch.id), source = owners.get(id)
+    return branch && source ? { id, source, branch, publicId:loc.branch.id } : null
+  }
   let branch, source
   for (const [address,key] of projection.publicIds) {
     if (key === loc.branch.id) {
@@ -119,35 +170,160 @@ export function branchAt(input) {
 // Never include an unseen prefix/suffix, editor text, name, old version,
 // unverified summary or private neighboring statement.
 export function currentQuote(input) {
-  if (!available(input)) return null
+  if (!canRead(input)) return null
   const id = target(input)
   if (!id || input.view?.tour || !input.view && input.visible.shortFocus) return null
   const shown = location(input.visible,id)?.item
   const known = location(input.graph,id)?.item
+  if (!shown?.text || shown.text !== known?.text) return null
+  const proof = selectedProof(input, id)
+  return proof ? literalQuote(quotedSource(shown, known, reading(input, proof))) : null
+}
+
+function quotedSource(shown, known, { valid, byPublicId, policy }) {
   if (!shown?.text || shown.text !== known?.text || shown.poster || shown.formula || shown.variable ||
     shown.mark || shown.text.length > 360 || !reportText(shown.text)) return null
-  const {valid, byPublicId, policy} = reading(input)
+  const { id } = shown
   const node = byPublicId.get(id)
   if (!node || node.refs?.length !== 1 || node.names || node.generated ||
     node.label !== shown.text || !policy.safe(shown.text) || node.requires?.some(r => !valid(r))) return null
   const ref = node.refs[0]
   const fit = valid(ref)
-  if (!fit) return null
-  const text = shown.text
+  return fit && { id, fit, ref, text: shown.text }
+}
+
+function literalQuote(source, include = true) {
+  if (!source) return null
+  const { id, fit, ref, text } = source
   const start = fit.fragment.indexOf(text)
   if (start < 0 || fit.fragment.lastIndexOf(text) !== start) return null
+  // Off-window entries contribute to the exact total after all checks.
+  // Only the requested window needs display offsets and a return object.
+  if (!include) return true
   return { id, number:fit.i+1, text, start:ref.start+start, revision:ref.revision,
     whole:fit.row.text.replace(/[。！？.!?]$/u,'') === text.replace(/[。！？.!?]$/u,'') }
 }
 
-export function composeAtlas(input, current, prior) {
-  if (!available(input) || !current) return null
+// Ask the presenter's full, current graph for a small window of literal
+// citations. Do not change the active branch, invent a focus, inspect the
+// transcript for new matches or use the copies carried across page edges.
+const quoteLimit = 6
+const normalized = text => text.normalize('NFKC').trim().toLowerCase()
+
+function originalItems(graph) {
+  const items = new Map()
+  for (const branch of graph.branches)
+    for (const group of branch.groups)
+      for (const item of group.items)
+        if (item.id) items.set(item.id, items.has(item.id) ? null : item)
+  return items
+}
+
+// A spoken amount can be the only words shared by the corrected public
+// claim and the later correction. Keep the two separate. Never turn a
+// reconstructed sentence, old amount or a manual edit into a quotation.
+function amountQuote(input, trust, source, links) {
+  const { session, projection, rows } = input
+  if (!source || !Array.isArray(session.spokenEdits)) return null
+  const { fit, ref, text } = source
+  const node = trust.byPublicId.get(source.id)
+  const match = e => e?.kind === 'value' && e.topicId === node.owner && e.after === text &&
+    e.sourceId === ref.sourceId && e.revision === ref.revision && e.at === fit.i
+  const edit = session.spokenEdits.findLast(match)
+  const approvedEdits = projection.fallback?.spokenEdits
+  if (!Array.isArray(approvedEdits)) return null
+  const accepted = approvedEdits.findLast(match)
+  if (!edit || !accepted || edit.manual || accepted.manual || edit.editSession !== session.id ||
+    !edit.pointId || accepted.pointId !== edit.pointId || accepted.editSession !== session.id ||
+    session.spokenEdits.findLast(e => e?.pointId === edit.pointId) !== edit ||
+    approvedEdits.findLast(e => e?.pointId === edit.pointId) !== accepted ||
+    accepted.quote !== edit.quote || accepted.value !== edit.value || accepted.unit !== edit.unit ||
+    fit.fragment.replace(/[。！!.]$/u, '') !== edit.quote) return null
+  const said = readAmount(edit.quote), shown = readAmount(text)
+  if (!said?.unit || said.unit !== edit.unit || shown?.unit !== edit.unit ||
+    said.value !== edit.value || shown.value !== edit.value) return null
+  const fragment = edit.value + edit.unit
+  if (!text.endsWith(fragment) || !edit.quote.endsWith(fragment) ||
+    !links?.some(link => link.index === fit.i && link.role === '更正') ||
+    !links.every(link => rows[link.index] && trust.valid(refFor(rows[link.index])))) return null
+  return { number: fit.i + 1, text: fragment, whole: false, correction: text }
+}
+
+export function directoryQuotes(input, { page, query = '', offset = 0 } = {}) {
+  if (!canRead(input) || typeof query !== 'string' || query.length > 96 ||
+    !Number.isSafeInteger(offset) || offset < 0 || offset % quoteLimit ||
+    (page !== undefined && !unsigned(page, input.section.total - 1))) return null
   const { section, projection, graph, rows } = input
-  const index = sectionIndex(graph, projection, rows)
+  const approved = projection.graph
+  if (!approved?.branches || approved.closing || input.session.needsReview || input.session.summaryReview ||
+    projection.fallback?.needsReview || projection.fallback?.summaryReview) return null
+  const index = sectionProofIndex(graph, projection, rows)
+  if (!index || index.pages.length !== section.total || index.latest !== section.latest ||
+    !index.pages[section.index]) return null
+  if (section.pages && (section.pages.length !== section.total || index.overview.some((part, i) =>
+    part.anchor !== section.pages[i]?.anchor || part.text !== section.pages[i]?.text))) return null
+
+  const trust = reading(input, index)
+  const known = originalItems(approved)
+  const shown = approved === graph ? known : originalItems(graph)
+  const value = normalized(query)
+  const entries = []
+  let total = 0
+  let revisions
+  const prior = new Map(), corrected = new Set()
+  const edits = input.session.spokenEdits
+  if (Array.isArray(edits)) for (const edit of edits) {
+    if (!edit?.priorSourceId || !edit.before) continue
+    if (!prior.has(edit.priorSourceId)) prior.set(edit.priorSourceId, new Set())
+    prior.get(edit.priorSourceId).add(edit.before)
+    if (edit.kind === 'value') corrected.add(edit.after)
+  }
+  function check(item, owner, include) {
+    const source = known.get(item.id)
+    const node = trust.byPublicId.get(item.id)
+    if (!source || source.poster || source.formula || source.mark || source.variable ||
+      !node?.owner || node.status !== 'confirmed' || trust.owners.get(owner) !== node.owner ||
+      prior.get(node.refs?.[0]?.sourceId)?.has(item.text)) return
+    const proof = quotedSource(item, source, trust)
+    if (!proof) return
+    let quote = literalQuote(proof, include)
+    if (!quote && corrected.has(item.text)) {
+      revisions ??= new Map(pointEvidence(projection, rows).map(r => [r.id, r.links]))
+      quote = amountQuote(input, trust, proof, revisions.get(node.id))
+    }
+    return quote
+  }
+  const pages = page == null ? index.pages : [index.pages[page]]
+  for (const part of pages) {
+    for (const { branch } of part.entries) {
+      for (const group of branch.groups) {
+        for (const item of group.items) {
+          if (shown.get(item.id) !== item || index.byId.get(item.id) !== part.index ||
+              typeof item.text !== 'string' || (value && !normalized(item.text).includes(value))) continue
+          const include = total >= offset && entries.length < quoteLimit
+          const quote = check(item, group.label ? group.id : branch.id, include)
+          if (!quote) continue
+          total++
+          if (!include) continue
+          const { number, text, whole, correction } = quote
+          entries.push({ page: part.index + 1, number, text, whole, ...(correction && { correction }) })
+        }
+      }
+    }
+  }
+  if (offset && offset >= total) return null
+  return { entries, total, previous: offset ? offset - quoteLimit : null,
+    next: total > offset + quoteLimit ? offset + quoteLimit : null }
+}
+
+export function composeAtlas(input, current, prior) {
+  if (!canRead(input) || !current) return null
+  const { section, projection, graph, rows } = input
+  const index = sectionProofIndex(graph, projection, rows)
   if (!index || index.pages.length !== section.total || section.index >= index.pages.length ||
     index.latest !== section.latest) return null
-  const {valid, byPublicId, policy, owners} = reading(input)
-  const active = branchAt(input)
+  const {valid, byPublicId, policy, owners} = reading(input, index)
+  const active = locateBranch(input, owners)
   if (!active || active.id !== current.id || active.source !== current.source) return null
   // Section titles may be verbatim excerpts. Use only actual public topic
   // headings that can be checked against their own source records.

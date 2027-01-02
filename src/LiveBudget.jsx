@@ -54,6 +54,7 @@ export function LiveBudget({ budget, pause, compact }) {
     <details>
       <summary>{blocked ? '继续听写与本机摘录' : '查看本场次数'}</summary>
       <p>提炼 {outline} · 补漏 {repair} · 结构 {architecture} · 关系 {relations}</p>
+      {budget.invalid && <p>本场历史计数无法完整核对，只保留已知次数。如需重新启用实时提炼，请另开一场。</p>}
       {budget.earlierUnknown && <p>仅含恢复后新设上限内的用量，旧档此前的次数未知。</p>}
       <p>含失败，不代表实收费用。已发出的请求可能计费。听写、配图、导入文件等另计。</p>
     </details>

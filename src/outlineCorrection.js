@@ -1,3 +1,4 @@
+import { renamedHeading } from './namingOrigin.js'
 import { normalizeFormulaNumber } from './engine/formulaSyntax.js'
 import { projectionPolicy } from './stageRelations.js'
 import { hiddenSpeech } from './speechRelations.js'
@@ -192,7 +193,22 @@ export function outlineCorrection(session, draft) {
     if (linked) hasSource = true
     const rest = linked ? refs.filter((i) => i !== index && session.records[i]) : null
     const fields = b.points.map((point, n) => ({ point, n }))
-    if (replace && !b.from && amounts(b.label).length) fields.unshift({ point: b.label, heading: true })
+    // One introduction can supply both the quoted point and its heading.
+    // Include both in the preview, while keeping a hand-authored title intact.
+    const rename = linked && !session.corrected && renamedHeading(b, index, row, text)
+    if (rename) {
+      const limit = Math.max(fieldTextLimits.heading, Array.from(b.label).length)
+      const { after } = rename
+      const uniqueHere = old.occurrences(compact(b.label)).length === 1
+      const available = uniqueHere && safeText(after, policy) &&
+        Array.from(after).length <= limit && canRename(session, b.label, after)
+      const clear = available && !rest.some(i => other(i).occurrences(compact(b.label)).length)
+      // A spelling the presenter just typed can be offered in the private
+      // editor. A second source still forbids an automatic rename.
+      entries.push({ slot, heading: true, naming: true, topic: b.label, before: b.label,
+        ...(available && !clear && { suggestion: after }),
+        limit, value: clear ? after : null, key: slot + '-heading' })
+    } else if (replace && !b.from && amounts(b.label).length) fields.unshift({ point: b.label, heading: true })
     for (const { n, point, heading } of fields) {
       const bound = heading ? null : b.pointSources?.[n]
       if (Number.isSafeInteger(bound) && bound !== index) continue
@@ -210,7 +226,7 @@ export function outlineCorrection(session, draft) {
         : undefined
       if (!quote && unique && revised.occurrences(needle).length) continue
       const number = linked && replace ? replace(point, unique ? [] : others.map(other)) : undefined
-      const candidate = number ?? quote
+      const candidate = rename && claimed && point === rename.before ? rename.replacement : number ?? quote
       if (heading && number === undefined && !quote) continue
       // Leave unchanged, still-supported points alone, even in the same row.
       if (
@@ -246,20 +262,38 @@ export function outlineCorrection(session, draft) {
   }
   if (!entries.length && !(hasSource && (replace || old.normalized === revised.normalized))) return null
   const review = entries.some((e) => !e.value)
-  if (review && session.writer === 'excerpt' && !session.corrected) return null
+  if (review && !entries.some(e => e.naming) && session.writer === 'excerpt' && !session.corrected) return null
   return { entries, review }
+}
+
+// Show the requirement before confirmation. This is not authority to
+// save: correctedOutline checks the current session again on submission.
+export function pendingNameHeading(session, plan, draft) {
+  return plan?.entries.find(e => {
+    if (!e.naming) return false
+    const value = (draft.overrides?.[e.key] ?? e.value ?? '').trim()
+    return !value || value === e.before || Array.from(value).length > e.limit ||
+      !canRename(session, e.before, value) || !safeText(value, projectionPolicy(session))
+  })
 }
 
 // Nothing from the presenter-only editor is stored or broadcast. Recheck the
 // plan against the live record and commit only the selected point texts.
 export function correctedOutline(session, draft, plan) {
+  if (plan?.review && !draft.checked && plan.entries.some(e => e.naming))
+    throw Error('请先核对名称对应的分支标题')
   if (!plan || (plan.review && !draft.checked)) return
   if (!plan.entries.length) return { outline: session.outline, sources: session.sources }
   const outline = [...session.outline]
   const policy = projectionPolicy(session)
-  for (const { slot, n, heading, limit, before, key, value } of plan.entries) {
+  const renamed = new Set()
+  for (const { slot, n, heading, limit, before, key, value, naming } of plan.entries) {
     const topic = outline[slot]
     const point = (draft.overrides?.[key] ?? value ?? before).trim()
+    if (naming) {
+      if (point === before) throw Error('请为新名称填写不重复的分支标题')
+      renamed.add(slot)
+    }
     if (point === before) continue
     if (!point || Array.from(point).length > limit)
       throw Error('请填写' + (heading ? '标题' : '要点') + '，最多 ' + limit + ' 字')
@@ -289,6 +323,9 @@ export function correctedOutline(session, draft, plan) {
       if (b.label === old.label && (anchor < 0 || b.points[anchor] === photo.anchor)) continue
       patch.photos ??= { ...session.photos }
       delete patch.photos[old.label]
+      // A search result or generated illustration selected for the previous
+      // subject cannot serve as evidence about a newly spelled name.
+      if (renamed.has(i) && photo?.automatic) continue
       patch.photos[b.label] = anchor < 0 ? photo : { ...photo, anchor: b.points[anchor] }
     }
   }

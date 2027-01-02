@@ -1,4 +1,5 @@
-import React, { useLayoutEffect, useRef } from 'react'
+import { releaseCanvasOnUnmount } from '../releaseCanvas.js'
+import React, { useEffect, useLayoutEffect, useRef } from 'react'
 import { livingDetail } from './album.js'
 import { economyMode } from '../fieldPower.js'
 import { sketchMemory } from './previewMemory.js'
@@ -8,6 +9,7 @@ import { drawSpread } from './spread.js'
 // label, camera target and export all survive a discarded hypothesis intact.
 export function LivePlate({ channel, motion, shot, opening }) {
   const ref = useRef(null)
+  useEffect(() => releaseCanvasOnUnmount(ref.current), [])
   useLayoutEffect(() => {
     const el = ref.current,
       g = el.getContext('2d')

@@ -1,11 +1,12 @@
 import React, { useRef, useState } from 'react'
-import { ImagePlus, LockKeyhole, Trash2, Scan, Check, Crop } from 'lucide-react'
+import { ImagePlus, LockKeyhole, Trash2, Scan, Check, Crop, ZoomIn } from 'lucide-react'
 import { Artwork, readImage } from './Media.jsx'
 import { maxCards, maxImageData, maxOutline } from './presentation.js'
-import { maxSections, textSections } from './presentationMaterials.js'
-import { rebuildMaterials } from './presentationImport.js'
+import { maxSections } from './presentationMaterials.js'
+import { outlineSections, rebuildMaterials } from './presentationImport.js'
 import { privateCopy } from './posterPrivacy.js'
-import { reviewLabels } from './materialPrivacy.js'
+import { checkMessage } from './imageReview.js'
+import { Preview } from './PresentationGrant.jsx'
 import { manualCard, keepPrivateCopy } from './presentationGrant.js'
 import { recognizeScan } from './presentationOcr.js'
 import { ChapterReview, TermReview } from './PresentationPrep.jsx'
@@ -13,16 +14,21 @@ import './presentationDoc.css'
 
 export function ImportIndex({ index, accept, cancel }) {
   const { sections } = index
-  const [chosen, toggle] = useState(() => new Set(sections.filter((s) => !s.private)))
+  const [chosen, choose] = useState(() => new Set(sections.filter((s) => !s.private)))
+  const [previous, remember] = useState()
+  function toggle(next) {
+    remember(chosen)
+    choose(next)
+  }
   const selected = sections.filter((s) => chosen.has(s))
   const pages = sections.filter((s) => s.page && !s.private).length
   return (
     <section className="pd-index">
       <div className="pd-heading">
         <h3>选择要带入的资料</h3>
-        <span>
+        <span role="status" aria-atomic="true">
           {pages ? pages + ' 页 · ' : ''}
-          {sections.length} 项 · {sections.reduce((n, s) => n + s.images.length, 0)} 张图
+          已选 {selected.length} / {sections.length} 项 · {selected.reduce((n, s) => n + s.images.length, 0)} 张图
         </span>
         <button
           type="button"
@@ -57,6 +63,10 @@ export function ImportIndex({ index, accept, cancel }) {
         按原顺序追加 · 最多 20,000 字和 24 张图，图片编码后合计 24 MiB。超限项会列在下方。
       </p>
       <footer>
+        {previous && <button type="button" onClick={() => {
+          choose(previous)
+          remember(undefined)
+        }}>撤销选择</button>}
         <button type="button" onClick={cancel}>
           取消导入
         </button>
@@ -85,11 +95,36 @@ function RegionEditor({ card, save, cancel }) {
   const [areas, select] = useState([])
   const [sample, preview] = useState()
   const [problem, say] = useState('')
-  const valid = box && box[2] - box[0] >= 0.005 && box[3] - box[1] >= 0.005
+  const [drawing, setDrawing] = useState(false)
+  // Every visible mask must be committed, including a hairline on a
+  // large scan. pixelBox rounds masks outwards and selections inwards.
+  const valid = !drawing && box && box[0] < box[2] && box[1] < box[3] &&
+    (conceal || (box[2] - box[0] >= 0.005 && box[3] - box[1] >= 0.005))
+  const ready = !drawing && (box ? valid : areas.length > 0)
+  function move(e, finish = false) {
+    const drag = start.current
+    if (!drag || drag.id !== e.pointerId) return
+    const [x, y] = drag.point, [a, b] = point(e)
+    setBox([Math.min(a, x), Math.min(b, y), Math.max(a, x), Math.max(b, y)])
+    if (finish) {
+      start.current = null
+      setDrawing(false)
+      if (x === a || y === b) say('请拖出有宽度和高度的选区，或撤销这一处。')
+    }
+  }
+  function interrupt(e) {
+    if (start.current?.id !== e.pointerId) return
+    start.current = null
+    setBox(null)
+    // Keep saving disabled until the presenter redraws or discards this
+    // operation. A partial drag must not silently reduce a privacy mask.
+    say('框选已中断，请重新框选或撤销这一处。')
+  }
   function crop() {
+    if (!ready) return
     if (sample) return save(sample)
     try {
-      const copy = privateCopy(image.current, valid ? [...areas, box] : areas, conceal)
+      const copy = privateCopy(image.current, box ? [...areas, box] : areas, conceal)
       if (!copy) return say('选区过小，请重新框选。')
       if (conceal) preview(copy)
       else save(copy)
@@ -104,6 +139,8 @@ function RegionEditor({ card, save, cancel }) {
           <button type="button" key={i} aria-pressed={conceal === !!i}
             onClick={() => {
               if (conceal === !!i) return
+              start.current = null
+              setDrawing(false)
               setConceal(!!i)
               setBox(null)
               select([])
@@ -122,21 +159,17 @@ function RegionEditor({ card, save, cancel }) {
           alt={sample ? '已遮盖的图片预览' : '待框选原图'}
           draggable={false}
           onPointerDown={(e) => {
-            if (sample || !e.isPrimary) return
+            if (sample || !e.isPrimary || start.current) return
             say('')
             e.currentTarget.setPointerCapture(e.pointerId)
-            start.current = point(e)
+            start.current = { id: e.pointerId, point: point(e) }
+            setDrawing(true)
             setBox(null)
           }}
-          onPointerMove={(e) => {
-            if (!start.current) return
-            const [x, y] = start.current,
-              [a, b] = point(e)
-            setBox([Math.min(a, x), Math.min(b, y), Math.max(a, x), Math.max(b, y)])
-          }}
-          onLostPointerCapture={() => {
-            start.current = null
-          }}
+          onPointerMove={e => move(e)}
+          onPointerUp={e => move(e, true)}
+          onPointerCancel={interrupt}
+          onLostPointerCapture={interrupt}
         />
         {!sample && [...areas, ...(box ? [box] : [])].map((area, i) => (
           <span key={i} data-conceal={conceal}
@@ -158,12 +191,18 @@ function RegionEditor({ card, save, cancel }) {
           <button type="button" disabled={!valid} onClick={() => { select([...areas, box]); setBox(null) }}>
             再遮一处
           </button>
-          <button type="button" disabled={!box && !areas.length}
-            onClick={() => box ? setBox(null) : select(areas.slice(0, -1))}>
+          <button type="button" disabled={!drawing && !box && !areas.length}
+            onClick={() => {
+              start.current = null
+              say('')
+              if (!drawing && !box) select(areas.slice(0, -1))
+              setBox(null)
+              setDrawing(false)
+            }}>
             撤销
           </button>
         </>}
-        <button type="button" disabled={!valid && !areas.length} onClick={crop}>
+        <button type="button" disabled={!ready} onClick={crop}>
           <Check size={14} />
           {conceal ? (sample ? '另存已遮盖副本' : '预览副本') : '另存选区'}
         </button>
@@ -181,6 +220,10 @@ export function PresentationDoc({
   canSummarize,
   addImages,
   view,
+  chaptersId,
+  checks,
+  showAll,
+  preparing,
 }) {
   const { outline, cards, sections } = doc
   const [errors, setErrors] = useState([])
@@ -190,8 +233,12 @@ export function PresentationDoc({
     if (fullText.current && !sections.length) fullText.current.open = true
   }, [view, sections.length])
   const [zoom, crop] = useState('')
+  const [preview, showPreview] = useState(null)
+  const present = preview?.doc === doc && view === 'images' && cards.includes(preview.card)
+  if (preview && !present) showPreview(null)
+  const limited = sections.some(s => s.manualOnly)
   const structured =
-    sections.some((s) => s.page || s.private || s.ocrConfidence !== undefined) ||
+    limited || sections.some((s) => s.page || s.private || s.ocrConfidence !== undefined) ||
     cards.some((c) => c.sectionId)
   function edit(card, patch) {
     const next = cards.map((c) => {
@@ -270,7 +317,9 @@ export function PresentationDoc({
       )}
       {view === 'sections' && (
         <>
+          {limited && <p id={chaptersId + '-note'} className="pd-help">资料含限用章节。请展开各章编辑，以保留原有的授权限制。</p>}
           <ChapterReview
+            anchor={chaptersId}
             doc={doc}
             change={onChange}
             editText={editText}
@@ -292,9 +341,13 @@ export function PresentationDoc({
                   maxLength={maxOutline}
                   value={outline}
                   rows={3}
-                  onChange={(e) =>
-                    onChange(rebuildMaterials(doc, textSections(e.target.value), cards, e.target.value))
-                  }
+                  onChange={(e) => {
+                    const value = e.target.value
+                    const next = outlineSections(value)
+                    if (!next) return setErrors(['最多 ' + maxSections + ' 节，原稿已保留。请分批添加。'])
+                    setErrors([])
+                    onChange(rebuildMaterials(doc, next, cards, value))
+                  }}
                 />
                 <div className="pd-meta">
                   <LockKeyhole size={13} />
@@ -309,28 +362,39 @@ export function PresentationDoc({
       {view === 'images' && (
         <div className="pd-images">
           <div className="pd-heading">
-            <h3>本场原图</h3>
+            <h3>{showAll ? '核对原图' : '本场原图'}</h3>
             <span>
-              {cards.length} / {maxCards} · 允许展示 {cards.filter((c) => c.visibility !== 'private').length}{' '}
-              张
+              {showAll ? checks.size + ' / ' + cards.length + ' 张' :
+                cards.length + ' / ' + maxCards + ' · 允许展示 ' + cards.filter(c => c.visibility !== 'private').length + ' 张'}
             </span>
-            <button type="button" disabled={cards.length >= maxCards} onClick={addImages}>
-              <ImagePlus size={15} />
-              添加图片
-            </button>
+            {showAll ? <button type="button" onClick={showAll}>全部原图</button> : (
+              <button type="button" disabled={cards.length >= maxCards} onClick={addImages}>
+                <ImagePlus size={15} />
+                添加图片
+              </button>
+            )}
           </div>
           <p className="pd-help">
-            新图仅自己可见。改成自动展示后，公开定稿提及名称或唯一触发语才会上图。仅手动的图可从原图托盘点选。
+            {showAll ? '点缩略图可在本机放大。' : '新图默认仅自己可见。仅手动需点托盘，自动展示按公开定稿中的图名或唯一说法匹配。'}
+            {!preparing && '自动展示也会匹配已有发言。'}
+            应用后手选随资料保留，撤销一键授权不影响手选。
           </p>
           {cards.map((card, i) => {
+            const reason = checks.get(card)
+            if (showAll && !reason) return null
             const section = sections.find((s) => s.id === card.sectionId)
+            const message = reason ? chaptersId + '-card-' + i : undefined
             return (
               <div className="pd-row" key={card.id} role="group" aria-label={'第 ' + (i + 1) + ' 张图'}>
                 <div className="pd-original">
                   <button
                     type="button"
-                    aria-label={'查看原图 ' + card.title}
-                    onClick={() => crop(card.id === zoom ? '' : card.id)}
+                    className="pd-view-original"
+                    data-card-position={i}
+                    aria-haspopup="dialog"
+                    aria-describedby={message}
+                    aria-label={'查看原图 ' + (card.title || i + 1)}
+                    onClick={() => showPreview({ doc, card })}
                   >
                     <Artwork
                       src={card.src}
@@ -338,10 +402,11 @@ export function PresentationDoc({
                       alt={card.title}
                       visuals={{ motion: false }}
                     />
-                    <span>
-                      <Crop size={13} />
-                      选区与遮盖
-                    </span>
+                    <span><ZoomIn size={13} />{reason ? '图片 ' + (i + 1) + ' · 放大' : '放大核对'}</span>
+                  </button>
+                  <button type="button" aria-expanded={zoom === card.id}
+                    onClick={() => crop(card.id === zoom ? '' : card.id)}>
+                    <span><Crop size={13} />选区与遮盖</span>
                   </button>
                   {!section?.text && (
                     <button type="button" onClick={() => recognize(card)}>
@@ -357,11 +422,9 @@ export function PresentationDoc({
                   )}
                 </div>
                 <div className="pd-fields">
-                  {card.reviewReason && (
-                    <small className="pd-scan-review">
-                      {reviewLabels[card.reviewReason]} · {card.visibility === 'private'
-                        ? '已排除一键授权，请核对范围后手动选择。'
-                        : '当前按你的手动选择展示。'}
+                  {reason && (
+                    <small className="pd-scan-review" id={message}>
+                      <strong>第 {i + 1} 张图 · </strong>{checkMessage(card, reason)}
                     </small>
                   )}
                   {card.quickGranted && (
@@ -373,6 +436,7 @@ export function PresentationDoc({
                   <label>
                     展示权限
                     <select
+                      aria-describedby={message}
                       value={
                         card.visibility === 'private' && !card.excluded
                           ? 'pending'
@@ -382,7 +446,7 @@ export function PresentationDoc({
                     >
                       {card.visibility === 'private' && !card.excluded && (
                         <option value="pending" disabled>
-                          待授权 · 仅自己
+                          {reason ? '仅自己 · 待核对' : '待授权 · 仅自己'}
                         </option>
                       )}
                       <option value="private">仅自己 · 排除一键授权</option>
@@ -479,6 +543,7 @@ export function PresentationDoc({
               </div>
             )
           })}
+          {present && <Preview item={preview.card} close={() => showPreview(null)} />}
         </div>
       )}
     </fieldset>

@@ -3,6 +3,7 @@ import { headingTerms, publicTerms } from './engine/publicTerms.js'
 import { liveSourceSafe, captionAfterCondition } from './motion/album.js'
 import { conditionalClause } from './captionScope.js'
 import { spokenExcerpt } from './spokenExcerpt.js'
+import { suppressAccent } from './motion/visualAccent.js'
 
 // A wash over existing caption glyphs only. Offsets address this rendering
 // of this utterance. They can never form a node, title, request or archive.
@@ -66,14 +67,31 @@ function allowed(event) {
       event.phraseSafe === true))
 }
 
+// A speaker can move on after finishing a statement. Mark only the
+// preceding stable words, never the new plan. Test the whole turn again
+// with just the transition adverb masked, preserving all other vetoes.
+function transitionAt(event) {
+  if (event.final || event.clipped) return -1
+  const line = clean(event.text)
+  const next = /[，,；;。！!]\s*(稍后|待会儿?|等会儿?|过会儿|晚点再|之后再|以后再)([^，,；;。！!]*)$/u.exec(line)
+  if (!next || next.index < 1) return -1
+  const [, adverb, tail] = next
+  if (tail && (!/^(?:我们?|大家|咱们)?(?:再|一起|来|继续|接着){0,3}(?:讲|聊|介绍|分享|看|讨论|谈|说|演示)/u.test(tail) ||
+      unresolved(tail) || /确认|核对|核实|澄清|更改|调整|修正|复查|查证|为准|审核|验证|取消|待定/u.test(tail))) return -1
+  const head = line.slice(0, next.index)
+  const screened = line.slice(0, line.length - tail.length - adverb.length) + tail
+  return liveSourceSafe(head) && liveSourceSafe(screened) && !suppressAccent(head) ? next.index : -1
+}
+
 function phraseStart(event) {
   if (!allowed(event)) return -1
-  if (liveSourceSafe(event.text)) return 0
+  if (liveSourceSafe(event.text)) return suppressAccent(event.text) ? -1 : 0
   if (event.clipped || event.final) return -1
+  if (transitionAt(event) >= 0) return 0
   // A full stop can bound an earlier complete condition even before it
   // scrolls out. Check the unmodified text, then index the rendered line.
   const stop = Math.max(...['。', '!', '！'].map((mark) => event.text.lastIndexOf(mark))) + 1
-  if (!stop || !captionAfterCondition(event.text, stop)) return -1
+  if (!stop || !captionAfterCondition(event.text, stop) || suppressAccent(event.text.slice(stop))) return -1
   return clean(event.text.slice(0, stop)).length
 }
 
@@ -94,7 +112,7 @@ export function permitsClippedPhrase(display, cut) {
   // Include the first visible fragment so a cut through a qualifier also
   // fails closed. Neither half on its own could detect that word.
   const sentence = open + display.slice(cut).split(/[。！!]/u, 1)[0].replace(/\s+/gu, '')
-  return !unresolved(sentence) && !sentence.split(/[，,；;]/u).some(part => qualifier.test(part))
+  return !suppressAccent(sentence) && !unresolved(sentence) && !sentence.split(/[，,；;]/u).some(part => qualifier.test(part))
 }
 
 // Word segmentation chooses a visual beat, not an assertion. In particular
@@ -102,7 +120,7 @@ export function permitsClippedPhrase(display, cut) {
 // Drafts retain the arrival and level response. Their only coloured ink
 // comes from a separately validated, intact phrase.
 export function captionTakesInk(event) {
-  return !!event?.final && allowed(event) && liveSourceSafe(event.text) && !correction.test(event.text) &&
+  return !!event?.final && allowed(event) && liveSourceSafe(event.text) && !suppressAccent(event.text) && !correction.test(event.text) &&
     !pending.test(event.text) && !dependency.test(event.text) &&
     !event.text.split(/[，,。！!；;]/u).some((s) => qualifier.test(s.trim()))
 }
@@ -186,9 +204,11 @@ export function voicePhrase(prior, event, change, activeLabel) {
     const topic = introduction(text)
     if (topic) return topic
   }
+  const boundary = transitionAt(event)
   const parts = units(text)
   for (let i = parts.length - 1; i >= 0; i--) {
     const { raw, start, end, joined } = parts[i]
+    if (boundary >= 0 && end > boundary) continue
     // Recheck the same exact words while they remain in the two lines.
     // Never re-light an old phrase after a prefix change or a new clause.
     const carrying = !event.final && prior?.phrase?.kind === 'clause' &&

@@ -6,28 +6,55 @@ const idOf = (shot, index) => String(shot.owner) + '/part/' + index
 const clamp = (n) => Math.max(0, Math.min(1, n))
 const ease = (t) => clamp(t) ** 2 * (3 - 2 * clamp(t))
 
-function cents(value) {
+export function receiptCents(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return NaN
   const found = /^(\d{1,9})(?:\.(\d{1,2}))?$/u.exec(String(value))
   return found ? Number(found[1]) * 100 + Number((found[2] || '').padEnd(2, '0')) : NaN
 }
 
-// Compare all public rows, including those outside the current page. A
-// numerical match alone does not prove the speaker listed every item.
-// Do not return a calculated total or substitute it for the spoken amount.
-export function receiptDisclosure(shot) {
+// All public rows, not just the selected page. Never infer a missing
+// price or a row count from the difference, even when it is zero.
+function receiptFigures(shot) {
   const { items = [], expected, main, unit } = shot
-  if (!items.length) return { label: shot.label, title: main ? '原始金额' : shot.label }
-  const label = main ? shot.statedTotal ? '口述总额' : '先前金额' : shot.label
-  const stated = cents(main)
-  const listed = items.reduce((n, row) => n + (row.unit === unit ? cents(row.value) : NaN), 0)
-  const missing = items.length < expected
-  const mismatch = items.length > expected || (main && (
-    !Number.isSafeInteger(listed) || !Number.isSafeInteger(stated) || listed > stated ||
-    (expected === items.length && listed !== stated)
-  ))
-  if (mismatch) return { label, title: '明细待核对', warning: true }
-  if (missing) return { label, title: '明细未齐' }
-  return { label, title: expected === items.length ? '交易明细' : '已提及的明细' }
+  const priced = main != null && main !== ''
+  if (!items.length) return { label: shot.label, title: shot.statedTotal && priced ? '口述总额' : shot.label }
+  const label = priced ? shot.statedTotal ? '口述总额' : '先前金额' : shot.label
+  const stated = receiptCents(main)
+  let listed = 0
+  for (const row of items) {
+    if (!row || row.unit !== unit || (row.owner != null && row.owner !== shot.owner) ||
+        row.private || row.withdrawn || row.draft || row.partial || row.provisional || row.final === false)
+      return { label, title: '明细待核对', warning: true }
+    listed += receiptCents(row.value)
+  }
+  if (!Number.isSafeInteger(listed) ||
+      (expected != null && (!Number.isSafeInteger(expected) || items.length > expected)) ||
+      (priced && (!Number.isSafeInteger(stated) || listed > stated || (items.length === expected && listed !== stated))))
+    return { label, title: '明细待核对', warning: true }
+  const title = items.length < expected ? '明细未齐' : items.length === expected ? '交易明细' : '已提及的明细'
+  return { label, title, listed }
+}
+
+// The existing disclosure contract contains no calculated monetary value.
+export function receiptDisclosure(shot) {
+  const { listed, ...labels } = receiptFigures(shot)
+  return labels
+}
+
+// This view-only sum is never a subject, a new row or an edit to main.
+export function receiptReadout(shot) {
+  const { listed, ...labels } = receiptFigures(shot)
+  if (!shot.items?.length || shot.kind !== 'receipt' || shot.picture ||
+      shot.private || shot.withdrawn || shot.draft || shot.partial || shot.provisional || shot.final === false)
+    return labels
+  const expected = Number.isSafeInteger(shot.expected) && shot.expected > 0 ? '/' + shot.expected : ''
+  const count = shot.items.length + expected + ' 笔'
+  if (shot.unverifiedLines || listed == null || shot.unit !== '元' || shot.statedTotal !== true ||
+      !Number.isSafeInteger(receiptCents(shot.main)))
+    return { ...labels, count }
+  const decimal = listed % 100 || shot.items.some(row => String(row.value).includes('.'))
+  const subtotal = String(Math.floor(listed / 100)) + (decimal ? '.' + String(listed % 100).padStart(2, '0') : '')
+  return { ...labels, subtotal, count }
 }
 
 // Store only indices and flags. Neither the preceding amount nor a discarded
@@ -57,6 +84,12 @@ export function projectedSubject(shot, view) {
   const separated = shot.kind === 'print' && !side && shot.items?.length >= 2 &&
     (typeof view.partSplit === 'boolean' ? view.partSplit : !!shot.separated)
   return { ...shot, flip: side, separated, manual: true, selected }
+}
+
+// Describe the current public destination, never a preview or the in-flight angle.
+export function printStatus(shot) {
+  if (!isSubject(shot) || shot.kind !== 'print') return ''
+  return '示意 · ' + (shot.flip ? '背面' : shot.separated ? '分层' : '正面')
 }
 
 export function subjectView(shot, patch = {}) {

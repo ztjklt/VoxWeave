@@ -7,6 +7,8 @@ import {
   cover,
   summarize,
   liveDeepOutline,
+  publicTopicContext,
+  publicTranscriptInput,
   analyzeTopics,
   assetImage,
   reviewAsset,
@@ -18,13 +20,14 @@ import { createPhotoSearch, validExcerpt } from './publicPhotos.js'
 import { validImageLimit } from '../src/imageLimits.js'
 import { privatePhotoTerm } from '../src/terms.js'
 import { createPhotoVerifier } from './photoVerifier.js'
-import { privateTurn, topicContext } from './topicEvents.js'
+import { privateTurn } from './topicEvents.js'
+import { reportPending } from '../src/reportPolicy.js'
 import { architectureTopics, reviewArchitecture } from './architecture.js'
 import { relationContext, reviewRelations } from './relationReview.js'
 import { keychainService, keyStore, macEntries, savedProviders, settleClosing } from './credentials.js'
 import { openDesktopKeys } from './desktopKeys.js'
 import { accountLease } from './accountLease.js'
-import { accountChanged, accountHeader, requestAccounts } from '../src/accountScope.js'
+import { accountChanged, accountHeader, accountProviders, requestAccounts } from '../src/accountScope.js'
 import { minutes } from './minutes.js'
 import { illustrate } from './illustration.js'
 import { attachRemote } from './remote.js'
@@ -35,7 +38,7 @@ import { createEnrichment } from './enrichment.js'
 import { approvedGlossary } from '../src/engine/enrichment.js'
 import { group2, groupProviders } from '../src/modelGroup.js'
 import { createGroup2 } from './visualStrategy.js'
-import { localSupport } from './local.js'
+import { createLocalPreview, localSupport } from './local.js'
 import { connectSpeech } from './speech.js'
 import { makeMeter } from './usage.js'
 import { setupGuide } from './setupGuide.js'
@@ -45,6 +48,12 @@ function local(req) {
   return /^(127\.0\.0\.1|localhost):\d+$/.test(host) && req.headers.origin === 'http://' + host
 }
 const enabled = (env, p) => ['openai', 'gemini'].includes(p) && services(env)[p]
+// These reviews use linked IDs. A held point or source invalidates the
+// submitted graph, so require a fresh public selection without renumbering.
+const reviewableTopics = input => architectureTopics(input) &&
+  !reportPending(input) && !input.topics.some(reportPending)
+const reviewableRelations = input => relationContext(input) &&
+  !reportPending(input) && !input.turns.some(reportPending) && !input.points.some(reportPending)
 const bodyLimits = new Map([
   ['/minutes', 260000],
   ['/credentials', 2200],
@@ -158,6 +167,11 @@ export async function createBackend(
         await load()
         return reply(200, await status())
       }
+      // Settings clients can omit the header. Pin those requests before the
+      // first body chunk, not after another panel has changed the account.
+      const settingsVersion = req.url === '/credentials'
+        ? req.headers[accountHeader] ?? accounts.version()
+        : undefined
       let body = ''
       let bodySize = 0
       const limit = bodyLimits.get(req.url) || 32000
@@ -170,7 +184,13 @@ export async function createBackend(
       }
       const input = JSON.parse(body)
       if (!input || typeof input !== 'object') return reply(400, { error: '请求格式错误' })
-      accessScope = accounts.bind(req.headers[accountHeader], requestAccounts(req.url.slice(1), input))
+      const settings = req.url === '/credentials' && accountProviders.includes(input.provider)
+        ? accounts.bind(settingsVersion, [input.provider])
+        : undefined
+      const testing = settings && input.action === 'test'
+      accessScope = testing
+        ? settings
+        : accounts.bind(req.headers[accountHeader], requestAccounts(req.url.slice(1), input))
       accessScope.check()
       if (
         cloud &&
@@ -185,6 +205,12 @@ export async function createBackend(
             (!profile && !Object.hasOwn(vault.status(), input.provider)) ||
             Object.keys(input).some(k => k !== 'provider' && k !== 'approved'))
           return reply(403, { error: '请在织语桌面端选择本场服务' })
+        if (profile) {
+          // A shared unlock covers all four accounts. Keep the initial
+          // unversioned request, but never turn a stale header into consent.
+          accessScope = accounts.bind(req.headers[accountHeader], accountProviders)
+          accessScope.check()
+        }
         await load()
         if (wss.clients.size) await settleClosing(wss.clients)
         if (res.destroyed) return
@@ -268,15 +294,26 @@ export async function createBackend(
         if (!enabled(env, input.provider)) return reply(409, { error: '请先配置所选复核服务' })
         return reply(200, await reviewFormula(bound(), input))
       }
+      // An indexed live outline has its own stale-source fallback. Plain
+      // writers must check the batch before reducing it to title and text.
+      if ((req.url === '/transcript' || (req.url === '/outline' && input.turns === undefined)) &&
+          !publicTranscriptInput(input)) {
+        // A provider-only readiness probe has no source to validate. Report
+        // a missing configuration from metadata without unlocking the vault.
+        if (Object.keys(input).length === 1 && typeof input.provider === 'string' &&
+            vault.status()[input.provider]?.enabled === false)
+          return reply(409, { error: '请先配置所选服务的密钥' })
+        return reply(400, { error: '请提供可公开的已确认原文' })
+      }
       if (input.provider === group2) {
         const task = req.url.slice(1)
         if (!['architecture', 'relations', 'outline', 'transcript'].includes(task))
           return reply(400, { error: '该任务不使用视觉模型组' })
         const reviewing = task === 'architecture' || task === 'relations'
         if (reviewing && input.approved !== true) return reply(403, { error: '请先开启对应的复核' })
-        if (task === 'architecture' && !architectureTopics(input))
+        if (task === 'architecture' && !reviewableTopics(input))
           return reply(400, { error: '请提供可公开的话题摘要' })
-        if (task === 'relations' && !relationContext(input))
+        if (task === 'relations' && !reviewableRelations(input))
           return reply(400, { error: '请提供公开要点和对应的定稿发言' })
         if (!reviewing && (typeof input.title !== 'string' || input.title.length > (task === 'transcript' ? 11 : 40) ||
             typeof input.text !== 'string' || !input.text.trim() || input.text.length > 12000 ||
@@ -297,7 +334,7 @@ export async function createBackend(
       }
       if (req.url === '/architecture') {
         if (input.approved !== true) return reply(403, { error: '请先开启结构复核' })
-        if (!architectureTopics(input)) return reply(400, { error: '请提供 2 至 72 条可公开的话题摘要' })
+        if (!reviewableTopics(input)) return reply(400, { error: '请提供 2 至 72 条可公开的话题摘要' })
         await load()
         await vault.unlock('deepseek')
         if (!vault.status().deepseek?.enabled) return reply(409, { error: '请先配置 DeepSeek' })
@@ -305,7 +342,7 @@ export async function createBackend(
       }
       if (req.url === '/relations') {
         if (input.approved !== true) return reply(403, { error: '请先开启关系复核' })
-        if (!relationContext(input)) return reply(400, { error: '请提供可公开的要点和已定稿的对应发言' })
+        if (!reviewableRelations(input)) return reply(400, { error: '请提供可公开的要点和已定稿的对应发言' })
         await load()
         await vault.unlock('deepseek')
         if (!vault.status().deepseek?.enabled) return reply(409, { error: '请先配置 DeepSeek' })
@@ -315,7 +352,7 @@ export async function createBackend(
         const analysis = req.url === '/analyze-topics'
         const provider = analysis ? 'deepseek' : 'gemini'
         if (input.provider !== provider) return reply(400, { error: '服务选择与任务不匹配' })
-        const data = analysis ? topicContext(input) : assetImage(input.image)
+        const data = analysis ? publicTopicContext(input) : assetImage(input.image)
         if (!data)
           return reply(400, {
             error: analysis
@@ -388,19 +425,30 @@ export async function createBackend(
             : reply(409, { error: '请先配置所选服务的密钥' })
       }
       if (req.url === '/credentials') {
-        if (prepareOnly && input.action === 'test' && !(typeof input.secret === 'string' && input.secret.trim()) &&
-            vault.status()[input.provider]?.deferred) {
+        // Check a write only before it starts. Its own commit advances the
+        // revision and must not turn a successful save or removal into a 409.
+        if (res.destroyed) return
+        if (settings && !testing && !settings.valid())
+          return reply(409, { error: accountChanged, accountVersion: accounts.version() })
+        if (prepareOnly && testing && !Object.hasOwn(input, 'secret') && vault.status()[input.provider]?.deferred) {
           // A manual connection test can unlock a saved account. If it changes
           // while the last socket drains, never test the replacement instead.
-          accessScope = accounts.bind(req.headers[accountHeader] ?? accounts.version(), [input.provider])
           if (wss.clients.size) await settleClosing(wss.clients)
           if (res.destroyed) return
           accessScope.check()
           if (wss.clients.size) return reply(409, { error: '请在收音结束后准备本机密钥。' })
         }
+        const checkTest = testing
+          ? () => {
+              accessScope.check()
+              if (res.destroyed) throw Error('请求已结束')
+            }
+          : undefined
         try {
-          const checks = await accounts.change(vault, input, rotated)
+          const checks = await accounts.change(vault, input, rotated, checkTest)
+          if (res.destroyed) return
           const state = await status()
+          if (res.destroyed) return
           const item = state.credentials?.[input.provider]
           const labels = { keychain: '系统钥匙串', env: '环境变量', memory: '本次临时密钥' }
           const notice =
@@ -409,6 +457,7 @@ export async function createBackend(
               : undefined
           return reply(200, { ...state, checks, ...(notice ? { notice } : {}) })
         } catch (e) {
+          if (res.destroyed) return
           return reply(e.rateLimited ? 429 : 400, {
             error: /^[一-龥]/u.test(e.message) ? e.message : '连接失败，请检查网络或重试',
           })
@@ -542,6 +591,12 @@ export async function createBackend(
         } : scope.environment(env)
         connectSpeech(ws, speechEnv, p, raw.toString().slice(0, 600), undefined, {
           preview: url.searchParams.get('live') === '1',
+          ...(offline && !rehearsal && {
+            // Only the installed edition can choose a private model location.
+            createLocalPreview: trial && process.platform === 'darwin'
+              ? () => createLocalPreview(trialDir)
+              : createLocalPreview,
+          }),
           review,
           accountActive: scope.valid,
           ...(rehearsal ? { rehearsal: true, animation: false } : {

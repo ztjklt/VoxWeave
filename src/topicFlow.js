@@ -6,17 +6,20 @@ import {
   forecastSlots,
   isPrivate,
 } from './meetingGraph.js'
-import { chartTurn, fieldTextLimits, parseNotes } from './live.js'
+import { chartTurn, collect, fieldTextLimits, parseNotes } from './live.js'
+import { finalSentences, pinSentences } from './directorySegments.js'
 import { seriesFor } from './series.js'
 import { appendRecording } from './terms.js'
 import { reportSource } from './ai.js'
 import { adjacentPublicFinals, framedNotice } from './engine/publicNotice.js'
 import { projectionPolicy } from './stageRelations.js'
-import { unfinishedName } from './engine/clauseCoverage.js'
+import { adviceHold } from './presenterHold.js'
+import { standalone, unfinishedName } from './engine/clauseCoverage.js'
 import { evidenceScope, introducedScope, unframedAdvice } from './engine/evidence.js'
 import { describeAmount, sameFact } from './engine/spokenValues.js'
 import { headingRisk, subjectName } from './engine/claimChecks.js'
 import { publicSession } from './legacyPublication.js'
+import { cueTerm, directFinal, genericTopic as generic, recordedSubject, topicIntroduction } from './spokenSubject.js'
 
 // Stable session-local identities. Labels stay compatible with the existing
 // source and artwork dictionaries. Never collapse ambiguous legacy headings.
@@ -49,7 +52,7 @@ const clean = (s) =>
     .trim()
 const returnTo = (text) =>
   clean(text).match(
-    /^(?:我们)?(?:再)?(?:回到|接着说|继续说|再说说|再谈谈|回过头看)(?:刚才的|之前的|前面的)?([^，,。：:]{1,6})[，,：:](.+)$/u,
+    /^(?:我们)?(?:再)?(?:回到|接着说|继续说|再说说|再谈谈|回过头看)(?:刚才的|之前的|前面的)?([^，,。：:\n]{1,12})[，,：:](.+)$/u,
   )
 const key = (s) => s.normalize('NFKC').trim().toLowerCase()
 const placeholder = (b) => b.from || /^(?:片段|原文片段|记录)\s*\d*$/u.test(b.label)
@@ -311,9 +314,58 @@ export function agendaTopics(text) {
   return names.map((label) => ({ label, points: [] }))
 }
 
+// A decoder may close two or three whole statements together. Use the
+// normal paragraph and topic rules for each, with the original single row
+// as their only owner. An ambiguous piece cancels the entire expansion.
+function sentenceTurn(session, record, index, records, source, policy) {
+  const sentences = finalSentences(session, record, records, index, source)
+  if (!sentences) return
+  let state = { outline: session.outline, sources: session.sources }
+  const points = []
+  for (const text of sentences) {
+    const part = { ...record, text }
+    const back = returnTo(text)
+    if (forecast(part) || localSignal(part, state.outline, records[index - 1]) ||
+        grouping(text, state.outline) || agendaTopics(text) || chartTurn(text)) return
+    const name = back?.[1] || recordedSubject(text.length <= 20 ? state.outline : [], part, records, index)
+    const point = back ? back[2] : text
+    if (!policy.safe(point) || (!back && /[，,：:]/u.test(text)) || (!name && topicIntroduction(text))) return
+    // A comma-free noun phrase or invitation is not another assertion.
+    // Beside completed actions, accept a finite modal or recurring event.
+    if ((!name || back) && (/(?:的|以前|之后|期间|的时候)$/u.test(point) ||
+        (!standalone(point, record.text) &&
+          !/\p{L}{2}(?:已经?|还?要|会|能|将|需要|每[隔天日周月年]|开始|完成)\p{L}{2}/u.test(point)))) return
+    if (name) {
+      const owners = matches(state.outline, name)
+      if (!policy.safe(name) || uncertain.test(text) || name === session.title || name === record.speaker ||
+          (back && (owners.length !== 1 || point.length > 20 || evidenceScope(text))) ||
+          owners.length > 1 || owners.some(owner => !owner.spokenTopic || owner.excerptClosed ||
+            owner.points.length >= 6 || owner.points.includes(point) ||
+            !record.speaker || !state.sources?.[owner.label]?.length ||
+            !state.sources[owner.label].every(i => records[i]?.speaker === record.speaker &&
+              directFinal(records[i], records, i)))) return
+      const item = { label: name, points: [point], pointSources: [index], spokenTopic: true }
+      state = mergeTopics({ ...session, ...state, records }, [item], [index])
+      if (state.outline[state.active]?.points.at(-1) !== point) return
+    } else {
+      // A view of this one sentence is used for selection only. It is never
+      // inserted into the transcript, the journal or the ASR context.
+      const outline = collect(state.outline, part, records, index)
+      const tail = outline.at(-1)
+      if (!tail?.from || tail === state.outline.at(-1) || tail.points.at(-1) !== point) return
+      tail.pointSources = tail.points.map((_, n) =>
+        n === tail.points.length - 1 ? index : tail.pointSources?.[n] ?? null)
+      const ids = [...new Set([...(state.sources?.[tail.label] || []), index])]
+      state = { outline, sources: { ...state.sources, [tail.label]: ids }, active: outline.length - 1 }
+    }
+    points.push(point)
+  }
+  if (pinSentences(record, source, points)) return state
+}
+
 // Fast paths preserve literal evidence and work without an API. Unclear
 // turns continue through the selected writer or the normal excerpt path.
-export function literalTurn(session, record, index) {
+export function literalTurn(session, record, index, source) {
   if (
     record.partial ||
     record.final === false ||
@@ -323,9 +375,12 @@ export function literalTurn(session, record, index) {
   if (isPrivate(record.text)) return { outline: session.outline, sources: session.sources, active: -1 }
   // Do not attach a withheld turn to a public excerpt group. Otherwise
   // redacting the new source removes all its older siblings from the map.
-  if (session.writer === 'excerpt' && record.recorded && !projectionPolicy({
-    outline: session.outline, records: [...(session.records || []), record],
-  }).safe(record.text))
+  const heard = session.writer === 'excerpt' && record.recorded &&
+    (session.records?.[index] === record ? session.records : [...(session.records || []), record])
+  const policy = heard && projectionPolicy({
+    outline: session.outline, records: heard,
+  })
+  if (heard && !policy.safe(record.text))
     return { outline: session.outline, sources: session.sources, active: -1 }
   if (yearCorrection.test(record.text.trim()) &&
       policyCorrections(session).some((c) => c.ref + 1 === index))
@@ -335,7 +390,7 @@ export function literalTurn(session, record, index) {
   if (record.recorded && unframedAdvice(record, record.text, session.records, index))
     return {
       outline: session.outline, sources: session.sources, active: -1,
-      reason: '这句可能接着转述他人意见，已保留原话，请先核对来源。',
+      reason: adviceHold,
     }
   if (!usableTurn(record) || session.needsReview) return null
   const text = clean(record.text)
@@ -367,14 +422,21 @@ export function literalTurn(session, record, index) {
   }
   const series = chartTurn(text)
   if (series) return mergeTopics(session, [series], [index])
+  if (heard && source) {
+    const turn = sentenceTurn(session, record, index, heard, source, policy)
+    if (turn) return turn
+  }
   const back = returnTo(text)
   if (
     back &&
+    (back[1].length <= 6 || heard) &&
+    (!heard || (directFinal(record, heard, index) && !evidenceScope(text))) &&
     matches(session.outline, back[1]).length === 1 &&
     Array.from(back[2]).length <= 20 &&
     !uncertain.test(text)
   ) {
-    return mergeTopics(session, [{ label: back[1], points: [back[2]] }], [index])
+    const branch = { label: back[1], points: [back[2]], ...(heard && { pointSources: [index] }) }
+    return mergeTopics(session, [branch], [index])
   }
   if (session.writer === 'excerpt' && !record.speaker && !record.recorded && !text.includes('\n')) {
     try {
@@ -384,7 +446,17 @@ export function literalTurn(session, record, index) {
       // Untitled speech is valid and will be kept as an excerpt.
     }
   }
-  if (session.writer === 'excerpt' && !uncertain.test(text) && Array.from(text).length <= 20) {
+  if (session.writer === 'excerpt' && !uncertain.test(text) && Array.from(text).length <= fieldTextLimits.point) {
+    const brief = Array.from(text).length <= 20
+    if (record.recorded) {
+      // Longer turns need an explicit complete declaration. Preserve the
+      // normal excerpt selector for arbitrary multi-clause supplements.
+      const label = recordedSubject(brief ? session.outline : [], record, heard, index)
+      if (!label || label === session.title || label === record.speaker ||
+          session.outline.some(b => b.label === label && b.excerptClosed)) return null
+      return mergeTopics(session, [{ label, points: [text], pointSources: [index], spokenTopic: true }], [index])
+    }
+    if (!brief) return null
     // A named subject in an excerpt stays verbatim. Subsequent turns that
     // explicitly name this subject can attach without a new serial heading.
     const known = session.outline.filter((b) => b.spokenTopic && text.includes(b.label))
@@ -393,15 +465,6 @@ export function literalTurn(session, record, index) {
       return mergeTopics(session, [{ label, points: [text], spokenTopic: true }], [index])
   }
   return null
-}
-
-const cue =
-  /(?:反复强调|再强调一次|最重要的是|关键在于|主要讨论|核心问题是|重点是|考虑|强调|关注|讨论|聊聊|想聊|谈谈|围绕)[，,：: ]*([a-zA-Z\p{Script=Han}]{2,6})(?=$|[，,。！!]|这个问题|这件事)/gu
-const generic =
-  /^(?:我们|你们|这[个些]|大家|今天|现在|刚才|需要|可以|一下|这个问题|一件事|一个|方案|事情|问题|怎么|什么时候|什么|如何|是否|注意|继续|第[一二三四五六七八九十])|(?:一下|这个|什么|还是|需要|的|很|了|吗|呢|吧)$/u
-function cueTerm(text) {
-  const terms = [...text.matchAll(cue)].map((m) => m[1]).filter((t) => !generic.test(t))
-  return terms.length === 1 ? terms[0] : null
 }
 
 // Count distinct final utterances. A current report is a source of terms,

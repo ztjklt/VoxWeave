@@ -1,4 +1,4 @@
-import { headingTerms, publicTerms } from './publicTerms.js'
+import { headingTerms, pointTerms, topicTerms } from './publicTerms.js'
 import { validRef } from './evidence.js'
 import { subjectAliases, subjectEvidence } from './subjectRank.js'
 import { returnCue } from './returnCue.js'
@@ -49,17 +49,24 @@ function scopedHits(term, list, evidence) {
   })
   // Keep one unambiguous connected context. Never coalesce two disjoint
   // uses of the same noun merely because both have evidence.
+  const neighbors = new Map()
+  for (const [i, words] of scopes.entries()) for (const word of words) {
+    if (!neighbors.has(word)) neighbors.set(word, [])
+    neighbors.get(word).push(i)
+  }
   const components = []
   const pending = new Set(scopes.keys())
   for (const first of pending) {
     const ids = [first]
     pending.delete(first)
     for (const i of ids) {
-      for (const j of pending)
-        if ([...scopes[i]].some((w) => scopes[j].has(w))) {
-          ids.push(j)
-          pending.delete(j)
-        }
+      for (const word of scopes[i]) {
+        const connected = neighbors.get(word)
+        if (!connected) continue
+        // The first visit discovers the whole set sharing this word.
+        neighbors.delete(word)
+        for (const j of connected) if (pending.delete(j)) ids.push(j)
+      }
     }
     components.push(ids)
   }
@@ -67,7 +74,8 @@ function scopedHits(term, list, evidence) {
   const chosen =
     components.find((ids) => ids.some((i) => list[i].known)) ||
     (components[0]?.length !== components[1]?.length && components[0])
-  return list.filter((_, i) => chosen && chosen.includes(i))
+  const included = new Set(chosen || [])
+  return list.filter((_, i) => included.has(i))
 }
 function proof(node, term, evidence) {
   for (const ref of node.refs) {
@@ -80,6 +88,67 @@ function proof(node, term, evidence) {
       if (source.match(/[A-Za-z0-9_-]+/gu)?.includes(term)) return ref.sourceId
     } else if (source.includes(term)) return ref.sourceId
   }
+}
+
+// A heading must contain a complete heading term. A point may instead
+// contain any literal variant longer than two characters, even across word
+// boundaries. Index those exact substrings, then check the original proofs
+// in heading / alias / point order. A hit here alone grants no membership.
+function matchSubjects(candidates, canonical, eligible, evidence, prior, restored) {
+  if (!candidates.size) return
+  const families = new Map(), lengths = new Map()
+  function register(word, family) {
+    families.set(word, family)
+    if (word.length <= 2) return
+    if (!lengths.has(word[0])) lengths.set(word[0], new Set())
+    lengths.get(word[0]).add(word.length)
+  }
+  for (const [term, hits] of candidates)
+    register(term, { term, hits, variants: [term], token: restored && orderKey(term) })
+  for (const [alias, full] of canonical) {
+    const family = families.get(full)
+    if (!family) continue
+    family.variants.push(alias)
+    register(alias, family)
+  }
+  for (const { branch, members, terms, locked } of eligible) {
+    const possible = new Set()
+    for (const term of terms) if (families.has(term)) possible.add(families.get(term))
+    for (let i = 1; i < members.length; i++) {
+      const text = members[i].label
+      for (let j = 0; j < text.length; j++) {
+        const sizes = lengths.get(text[j])
+        if (!sizes) continue
+        for (const size of sizes) {
+          if (j + size > text.length) continue
+          const family = families.get(text.slice(j, j + size))
+          if (family) possible.add(family)
+        }
+      }
+    }
+    for (const { term, hits, variants, token } of possible) {
+      const remembered = !!restored && restored.get(members[0].id) === token
+      const known = remembered || prior.get(branch.id) === term
+      if (!known && locked) continue
+      let source
+      for (const s of variants) {
+        if (terms.has(s)) source = proof(members[0], s, evidence)
+        if (source) break
+      }
+      const heading = !!source
+      if (!heading) {
+        for (const s of variants) {
+          if (s.length <= 2) continue
+          for (let i = 1; i < members.length && !source; i++)
+            if (members[i].label.includes(s)) source = proof(members[i], s, evidence)
+          if (source) break
+        }
+      }
+      if (source) hits.push({ branch, members, source, known, remembered, heading })
+    }
+  }
+  for (const [term, hits] of candidates)
+    if (families.get(term).variants.length === 1) candidates.set(term, scopedHits(term, hits, evidence))
 }
 
 export function collectSubjects({ branches, nodes, evidence, links, actions, protect, previous, key, safe, restored }) {
@@ -130,12 +199,12 @@ export function collectSubjects({ branches, nodes, evidence, links, actions, pro
     if (forbidden.has(branch.id)) continue
     const locked = [branch, ...body.items].some((n) => protect.has(n.id))
     if (locked && !prior.has(branch.id) && !restored?.has(members[0].id)) continue
-    const terms = headingTerms(branch.label.replace(/（\d+）$/u, ''))
+    const terms = [...topicTerms(members[0], branch.label.replace(/（\d+）$/u, ''))]
     for (const token of branch.label.match(/[A-Za-z0-9_-]+/gu) || [])
       if (/^[A-Z][A-Z0-9-]{1,9}$/u.test(token)) terms.push(token)
     eligible.push({ branch, members, terms: new Set(terms), locked })
     for (const term of terms) if (!candidates.has(term) && safe(term)) candidates.set(term, [])
-    for (const term of new Set(body.items.flatMap((p) => publicTerms(p.text)))) {
+    for (const term of new Set(body.items.flatMap((p, i) => pointTerms(members[i + 1], p.text)))) {
       if (
         /^(?:邀请|要求|开始|参加|看到|讨论|发现|出现|取消|讲述|公开|建议|同意|进行|影响|研究|关注|提出|大家|可能)/u.test(
           term,
@@ -149,32 +218,7 @@ export function collectSubjects({ branches, nodes, evidence, links, actions, pro
   const canonical = subjectAliases(candidates.keys(), evidence, veto)
   for (const alias of canonical.keys()) candidates.delete(alias)
   const rank = subjectEvidence(eligible, evidence, links, canonical)
-  for (const [term, hits] of candidates) {
-    const token = restored && orderKey(term)
-    const variants = [
-      term,
-      ...Array.from(canonical)
-        .filter(([, full]) => full === term)
-        .map(([alias]) => alias),
-    ]
-    for (const entry of eligible) {
-      const { members, terms, locked, branch } = entry
-      const remembered = !!restored && restored.get(members[0].id) === token
-      const known = remembered || prior.get(branch.id) === term
-      if (!known && locked) continue
-      const heading = variants.map((s) => terms.has(s) && proof(members[0], s, evidence)).find(Boolean)
-      // A two-character match in a paragraph alone is too weak.
-      const point =
-        !heading &&
-        variants
-          .filter((s) => s.length > 2)
-          .flatMap((s) => members.slice(1).map((p) => p.label.includes(s) && proof(p, s, evidence)))
-          .find(Boolean)
-      const source = heading || point
-      if (source) hits.push({ branch, members, source, known, remembered, heading: !!heading })
-    }
-    if (variants.length === 1) candidates.set(term, scopedHits(term, hits, evidence))
-  }
+  matchSubjects(candidates, canonical, eligible, evidence, prior, restored)
   const merits = new Map()
   for (const [term, list] of candidates) if (list.length >= 3) merits.set(term, rank(term, list))
   const claimed = new Map()

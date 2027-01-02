@@ -1,0 +1,79 @@
+.app .session-controls .poster-stop:empty { display: none; }
+.app .session-controls .poster-stop > :is(button, span) {
+  display: grid;
+  place-content: center;
+  padding: 3px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.28;
+  text-align: center;
+  color: #174d3e;
+  background: #e2f4e9;
+  border: 1px solid #8dbbaa;
+}
+.app .session-controls .poster-stop strong { font-size: 14px; }
+.app .session-controls .poster-stop > button {
+  color: #722c08;
+  background: #fff0d8;
+  border-color: #b86125;
+}
+.app .session-controls .poster-stop > button:hover { background: #ffdfaa; }
+.app .session-controls .poster-stop > button:focus-visible {
+  outline: 3px solid var(--accent, #1d5c48);
+  outline-offset: 2px;
+}
+.presentation-body .poster-solo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  color: #21453b;
+  background: #edf4ed;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.presentation-body > .poster-solo { margin-block-end: 14px; }
+.presentation-body .poster-solo span { min-width: 0; flex: 1 1 20em; }
+.presentation-body .poster-solo strong { display: block; margin-bottom: 2px; }
+.presentation-body .poster-solo small { display: block; font-size: 13px; line-height: 1.5; margin-top: 4px; }
+.presentation-body .poster-solo button {
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  color: #174d3e;
+  background: #fff;
+  border: 1px solid #719587;
+}
+/* Keep the active microphone permission visible in an icon-only toolbar. */
+.app .session-controls .art-mode-button .solo-flag {
+  display: inline-block;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: #174d3e;
+  background: #d7f0de;
+  white-space: nowrap;
+}
+.app .session-controls .poster-stop:not(:empty) {
+  display: inline-flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.app .session-controls .poster-stop kbd {
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+.app .session-controls .poster-stop > .poster-pause {
+  color: #174d3e;
+  background: #f3f7f4;
+  border-color: #89aa9c;
+}
+.app .session-controls .poster-stop > .poster-pause:hover { background: #e2f4e9; }
+.app .session-controls .poster-stop > .poster-hearing {
+  color: #722c08;
+  background: #fff6e4;
+  border-color: #bc8251;
+}

@@ -1,36 +1,42 @@
+import { documentProof, documentRequest, originalTotal } from './documentTotal.js'
 // A spoken edit is evidence about an earlier claim, not a second, competing
 // claim. Keep the exact original transcript and a local versioned edit log.
 import { mergeTopics } from '../topicFlow.js'
 import { screenSources } from './project.js'
-import { bindValue, directRepair } from './valueProjection.js'
+import { conversionReview } from './localConversion.js'
+import { localRepairs } from './localValueRepair.js'
+import { disputedReading, guardedValueEdits, guardedValueOutline, withdrawValueEdit } from './valueHolds.js'
+import { addressedCorrections, pointsToLast, requiredValueRef, valueCue, valueReferenceConflict } from './valueReferences.js'
+import { currentValueSource, lostValueOrigin, rememberValueArchive, rememberValueTurn } from './valueContinuity.js'
+import { archivedDatedTarget, datedParts, datedValuePoints, exactDatedTarget, pairedColumn } from './datedValuePoints.js'
+import { bindValue, pairCorrectionSources } from './valueProjection.js'
+import { change, correctionCue, earlyCorrection, literalCorrections, readCorrections, unassignedSpeaker, unsafe } from './spokenCommands.js'
 import { isPrivate } from '../meetingGraph.js'
+import { explicitRemoval } from '../withdrawal.js'
+import { reportPending } from '../reportPolicy.js'
 import { opposite } from './claimChecks.js'
 import { aside, evidenceScope, introducedScope } from './evidence.js'
 import { unfinishedName } from './clauseCoverage.js'
 import {
-  candidate,
   changeVerb,
-  correctionLead,
   fits,
-  prohibited,
   compact as strip,
-  convertsExactly,
+  correctionClaim,
   describeAmount,
+  literalProperty,
+  missingMeasure,
   measures,
   own,
   propertyOf,
   propertyOnly,
   readAmount,
+  retiredClause,
   sameFact,
   subjectOf,
   timeOf,
 } from './spokenValues.js'
 export { opposite }
 
-const change =
-  /(?:更正|纠正|修正|改口|(?:修|调)?改(?:成|为|到)|调整(?:为|到)|换算(?:成|为)|应(?:该)?是|说错了)/u
-const unsafe =
-  /(?:并非|未必|不能|并未|没有|不要|不必|请勿|不该|不是|不改|不变|保持|不动|先别|不对吗|假如|假设|如果|比如|举例|可能|建议|可以|能否|能不能|是否|据说|转述|听说|[“”「」?？])/u
 const unfinished =
   /(?:(?:计划|预计|准备|打算|拟|需要|将|将要)(?:招收|录取|邀请|新增|投入|增加|减少|完成|发布|采用|安排|采购|提供|投资|达到|建成|建设|交付|推出)|共有|共计|目标是|调整为|改为|更正为|修改为|定为|总共|人数为|预算为|总数为|数量为|金额为)[。.!！…\s]*$/u
 // Quoted examples can repeat an earlier claim under an unrelated heading.
@@ -74,17 +80,22 @@ function ready(r) {
   )
 }
 
-function oldClaims(s, rows, at, allowed) {
+function oldClaims(s, rows, at, allowed, retired) {
   const log = Array.isArray(s.spokenEdits) ? s.spokenEdits : []
+  const describe = literalCorrections(s) ? correctionClaim : describeAmount
   return s.outline.flatMap((b, i) =>
     b.points.flatMap((before, j) => {
-      const amount = describeAmount(before)
+      const amount = describe(before, true)
       if (!amount || unsafe.test(before) || evidenceScope(before)) return []
+      if (literalCorrections(s) && amount.time && retired(before)) return []
       const owners = s.sources?.[b.label]
       if (!Array.isArray(owners)) return []
       const explicit = b.pointSources?.[j]
       const sources = (explicit == null ? owners : [explicit]).filter((ref) => {
         if (!Number.isSafeInteger(ref) || ref >= at || !owners.includes(ref) || !allowed(ref)) return false
+        if (literalCorrections(s) && (disputedReading(s.records[ref]) || lostValueOrigin(s, rows, ref, b) ||
+            (Array.isArray(b.valueReviewRefs) && b.valueReviewRefs.includes(ref)) ||
+            (s.guardSources && !currentValueSource(s, rows, ref)))) return false
         // A correction can supply only the new value. Its verified log, not
         // a neighbouring sentence with the same number, carries the subject.
         if (
@@ -93,6 +104,7 @@ function oldClaims(s, rows, at, allowed) {
               e?.kind === 'value' &&
               e.after === before &&
               e.topicId === b.topicId &&
+              e.slot === j &&
               e.at === ref &&
               rows[ref].revision === e.revision &&
               rows[ref].sourceId === e.sourceId &&
@@ -101,18 +113,28 @@ function oldClaims(s, rows, at, allowed) {
         )
           return true
         if (introducedScope(s.records, ref)) return false
+        if (literalCorrections(s)) {
+          const pair = datedParts(s.records[ref].text)
+          if (pair) return pair.includes(before)
+          if (amount.period && /^[1-9]\d{3}年/u.test(amount.period)) return false
+        }
+        if ((amount.literal || amount.period) &&
+            (s.records[ref].replayed || s.records[ref].text.trim().replace(/[。！!]$/u, '') !== before)) return false
+        if (originalTotal(before, amount, s.records[ref])) return true
         return s.records[ref].text.split(/(?<=[。！？!?；;])|\n/u).some(
           (sentence) =>
             !unsafe.test(sentence) &&
             !evidenceScope(sentence) &&
             sentence.split(/[，,]/u).some((clause) => {
-              const old = describeAmount(clause)
+              const old = describe(clause, true)
               return old && old.value === amount.value && sameFact(old, amount)
             }),
         )
       })
       if (sources.length !== 1) return []
-      return [{ ...amount, i, j, ref: sources[0], oldValue: amount.value, before }]
+      const column = literalCorrections(s) && /[：:]$/u.test(amount.bare) &&
+        pairedColumn(s, b.topicId + '/' + j, sources[0])
+      return [{ ...amount, ...(column && { pairedColumn: true }), i, j, ref: sources[0], oldValue: amount.value, before }]
     }),
   )
 }
@@ -173,12 +195,26 @@ function direction(s, at, allowed) {
 }
 
 const repeat = /(?:仍然|依旧|仍旧|依然|还是|仍为|仍是)(?:是|为)?$/u
-const unchanged = /(?:不变|保持原样|不动|维持原样|照旧|不做调整)$/u
-const retract =
-  /^(?:刚才的?|先|等等|还是|这条|这句|上句|上一句|刚才这句|请|我)*(?:别改|不改了?|不要改|别动|等一下|不对|算了|取消|撤回|作废|先不改|说错了|说反了|可以吗|行吗|对吗|是吗)[。！？!?,，\s]*$/u
 
-function editCandidates(claims, input, at, records, pending) {
+function editCandidates(claims, input, at, records, pending, rows, blocked) {
+  if (documentRequest(records, at, input)) {
+    if (pending) return []
+    // Once a document is in scope a failed proof must not fall through
+    // to an unrelated amount field on the most recent slide.
+    const owners = claims.flatMap(c => {
+      const documentRefs = documentProof(records, rows, at, c.ref, c.before, c, input, blocked)
+      return documentRefs ? [{ ...c, documentRefs }] : []
+    })
+    return owners.length === 1 ? owners : []
+  }
   const direct = claims.filter((c) => fits(c, input))
+  if (pending && input.name && input.q.unit && !input.convert) {
+    return claims.filter(c => direct.includes(c) || (
+      ((propertyOnly(input.name) && propertyOf(c.attribute) === input.name) ||
+        (literalProperty(c, input.name) && strip(records[c.ref].text) === strip(c.before))) &&
+      fits(c, { ...input, name: '' })
+    ))
+  }
   if (direct.length || !propertyOnly(input.name)) return direct
   // A named measure can be repeated immediately without its subject.
   // Require a single literal prior statement and a unique property among
@@ -225,21 +261,47 @@ export function resolveSpokenChoice(live, ref, rows, token) {
   if (result?.outline && result.spokenEdits?.at(-1)?.manual === true) return result
 }
 
-function applyValues(live, matches, rows, at, allowed, save) {
+// A serial excerpt may contain two independent literal readings. If the
+// last one was explicitly withdrawn, its source cannot also be a dependency
+// of the surviving hand pick. Only trim that last point on a local choice.
+// Keep the unmodified transcript, and never reindex an existing edit.
+function withdrawnTail(live, rows, branch, match, withdrawn, allowed) {
+  if (!match.manual || !withdrawn?.size || !branch.from || !branch.topicId ||
+      live.corrected || live.showcase || live.photos?.[branch.label] ||
+      live.spokenEdits?.some(e => e.topicId === branch.topicId)) return false
+  const refs = live.sources[branch.label], tail = refs?.at(-1)
+  if (!Array.isArray(refs) || !withdrawn.has(tail) || refs.length !== branch.points.length ||
+      match.j >= refs.length - 1 || !explicitRemoval.test(live.records[tail + 1]?.text?.trim() || '')) return false
+  return refs.every((ref, n) => {
+    const r = live.records[ref]
+    return Number.isSafeInteger(ref) && ref === refs[0] + n && branch.pointSources?.[n] === ref &&
+      (ref === tail || allowed(ref)) && ready(r) && !reportPending(r) && !r.replayed &&
+      r.speaker === live.records[match.ref].speaker && rows[ref]?.text === r.text &&
+      r.text.replace(/[。！!]$/u, '') === branch.points[n] &&
+      !!describeAmount(branch.points[n], true) && !evidenceScope(r.text) && !introducedScope(live.records, ref)
+  })
+}
+
+function applyValues(live, matches, rows, at, allowed, save, withdrawn) {
   // All targets were checked against the original outline. Apply all or
   // none. A second target must not depend on a first, uncommitted mutation.
   const outline = [...live.outline],
     sources = { ...live.sources }
   const edits = []
+  if (matches.every(m => m.before === m.after)) return { revisit: true, active: matches.at(-1).i }
   for (const m of matches) {
     const { i, j, ref, before, after, subject, attribute, time, unit, oldValue, value, quote, leadRef } = m
-    if (after === before) continue
-    const branch = outline[i],
-      points = [...branch.points]
-    const pointSources = branch.points.map((_, k) => branch.pointSources?.[k] ?? null)
+    // The local excerpt lane verifies every clause on replay. Keep an
+    // unchanged confirmation there if another clause really changed.
+    if (after === before && !literalCorrections(live)) continue
+    const branch = outline[i]
+    const trim = withdrawnTail(live, rows, branch, m, withdrawn, allowed)
+    const points = trim ? branch.points.slice(0, -1) : [...branch.points]
+    const pointSources = points.map((_, k) => branch.pointSources?.[k] ?? null)
+    if (trim) sources[branch.label] = sources[branch.label].slice(0, -1)
     points[j] = after
     pointSources[j] = at
-    outline[i] = { ...branch, points, pointSources }
+    outline[i] = { ...branch, points, pointSources, ...(trim && { excerptClosed: true }) }
     sources[branch.label] = [
       ...new Set([...(sources[branch.label] || []), ...(leadRef != null ? [leadRef] : []), at]),
     ]
@@ -262,6 +324,8 @@ function applyValues(live, matches, rows, at, allowed, save) {
       priorRevision: rows[ref].revision,
       ...(m.newUnit !== unit && { newUnit: m.newUnit }),
       ...(m.manual && { manual: true }),
+      ...(m.localRepair && { localRepair: true }),
+      ...(m.documentRefs && { documentRefs: m.documentRefs }),
       ...(leadRef != null && {
         leadRef,
         leadSourceId: rows[leadRef].sourceId,
@@ -269,7 +333,6 @@ function applyValues(live, matches, rows, at, allowed, save) {
       }),
     })
   }
-  if (!edits.length) return { revisit: true, active: matches.at(-1).i }
   const active = outline[matches.at(-1).i]
   const clean = outline.flatMap((topic, i) => {
     const keep = topic.points.map((point, k) => {
@@ -314,19 +377,93 @@ export function spokenRevision(live, refs, rows) {
     return excerptRevision(live, refs[0], rows)
 }
 
+// A neutral final may have occupied the free last slot of a paragraph
+// containing corrected figures. Withdrawing only that final must not
+// remove both earlier points along with it. Keep the raw record intact.
+function withdrawContinuation(live, rows, at) {
+  const b = live.outline.at(-1), last = at - 1, r = live.records[last]
+  const refs = live.sources?.[b?.label]
+  if (!b?.from || b.spokenTopic || b.excerptClosed || live.photos?.[b.label] ||
+      !Array.isArray(refs) || refs.at(-1) !== last || refs.indexOf(last) !== refs.length - 1 ||
+      b.points.length < 2 || b.pointSources?.length !== b.points.length || b.pointSources.at(-1) !== last ||
+      !currentValueSource(live, rows, last) || !currentValueSource(live, rows, at) ||
+      r.speaker !== live.records[at].speaker || r.text.trim().replace(/[。！!]$/u, '') !== b.points.at(-1) ||
+      !Array.isArray(live.spokenEdits) ||
+      live.spokenEdits.some(e => e?.kind !== 'value' || e.at >= last || e.manual || e.documentRefs) ||
+      !live.spokenEdits.some(e => e.topicId === b.topicId && b.pointSources[e.slot] === e.at &&
+        b.points[e.slot] === e.after)) return
+  const view = screenSources(live, rows)
+  if (!view.withdrawn.has(last) || refs.slice(0, -1).some(i => view.blocked.has(i) ||
+      !currentValueSource(live, rows, i)) || b.pointSources.slice(0, -1).some(i => i >= last || !refs.includes(i)))
+    return
+  const prior = { ...b, points: b.points.slice(0, -1), pointSources: b.pointSources.slice(0, -1),
+    excerptClosed: true }
+  return { outline: [...live.outline.slice(0, -1), prior],
+    sources: { ...live.sources, [b.label]: refs.slice(0, -1) }, active: -1 }
+}
+
 // The raw-excerpt lane has no writer response to intercept. It still
 // needs the same versioned change of an existing assertion. Only parse a
 // potential edit here, not every ordinary sentence on a local microphone.
 export function excerptRevision(live, ref, rows) {
   const text = live.records[ref]?.text
   if (!text || !rows?.[ref]?.sourceId || rows[ref].text !== text) return
+  // The first ordinary final may change the outline before the first
+  // projection. This is the last moment the original archive can be checked.
+  if (ref === live.engineV2?.sources?.length && ref + 1 === live.records.length)
+    rememberValueArchive(live, rows, ref)
+  rememberValueTurn(live, rows, ref)
+  const withdrawal = withdrawValueEdit(live, rows, ref)
+  if (withdrawal) return withdrawal
+  // A stand-alone request about the previous amount is not a new
+  // excerpt. Keep it in the journal for the following final to cite.
+  if (valueCue(live, ref)) return { revisit: true }
+  const pointed = pointsToLast(live, ref)
+  const instructions = pointed && addressedCorrections(live, rows, ref, readCorrections(live.records, ref, true, true))
+  if (valueReferenceConflict(live, ref, instructions))
+    return { reason: '请核对上一句的对象、原数和单位，再更正。', reviewOnly: true }
+  if (literalCorrections(live) && live.guardSources && ref > 0 &&
+      ref === live.records.length - 1 && explicitRemoval.test(text.trim()))
+    return withdrawContinuation(live, rows, ref)
   if (
     !change.test(text) &&
     !changeVerb.test(text) &&
     !/说反了|说错了/u.test(text) &&
-    !correctionLead.test(live.records[ref - 1]?.text || '')
-  )
-    return
+    !correctionCue(live.records[ref - 1]?.text) && !instructions?.commands?.length
+  ) {
+    // The ordinary excerpt selector could otherwise republish the first
+    // half of a delayed pair whose second reading is already obsolete.
+    if (literalCorrections(live) && /(?:[1-9]\d{3}年|元)/u.test(text) && Array.isArray(live.spokenEdits) &&
+        live.spokenEdits.some(e => e?.kind === 'value') &&
+        screenSources(live, rows).retired(text)) return { revisit: true }
+    return datedValuePoints(live, rows, ref)
+  }
+  if (literalCorrections(live) && earlyCorrection(text) && ref === live.records.length - 1) {
+    const spokenEdits = guardedValueEdits(live, rows)
+    const outline = live.saving && !live.engineV2 ? guardedValueOutline(live, rows) : live.outline
+    // A new, independently recorded point can still have its own
+    // correction. Resolve it with the older sources already ineligible.
+    const newlyHeld = spokenEdits !== live.spokenEdits &&
+      spokenEdits.filter((e, i) => e !== live.spokenEdits[i])
+    if ((outline !== live.outline || newlyHeld) && !disputedReading(live.records[ref])) {
+      const result = revisionFor({ ...live, outline, spokenEdits }, [ref], rows)
+      const fresh = result?.spokenEdits?.filter(e => e.at === ref)
+      if (fresh?.length && fresh.every(e => e.kind === 'value' &&
+          (!newlyHeld || newlyHeld.every(old => old.at < e.priorRef && old.pointId !== e.pointId)))) return result
+    }
+    if (spokenEdits !== live.spokenEdits || outline !== live.outline) return {
+      outline, sources: live.sources, spokenEdits, active: -1,
+      notice: '原来的金额和更正记录暂时无法核对，已暂停展示。请核对原话。',
+    }
+    if (disputedReading(live.records[ref]))
+      return { reason: '请先核实这句话的原文和署名。', reviewOnly: true }
+  }
+  const expanded = archivedDatedTarget(live, rows, ref)
+  if (expanded) {
+    const result = revisionFor(expanded, [ref], rows)
+    if (result?.spokenEdits?.some(e => e.at === ref && e.kind === 'value')) return result
+    return { reason: '这两笔记录的更正尚未核实，请对照日期、对象和单位。', reviewOnly: true }
+  }
   return revisionFor(live, [ref], rows)
 }
 function revisionFor(live, refs, rows, proof) {
@@ -343,7 +480,18 @@ function revisionFor(live, refs, rows, proof) {
   const text = current.text.trim()
   const log = Array.isArray(live.spokenEdits) ? live.spokenEdits : []
   if (log.some((e) => e?.priorRef === at || e?.at === at)) return { revisit: true }
-  const { blocked, choices } = screenSources(live, rows, at)
+  const view = screenSources(live, rows, at)
+  const { blocked, choices, withdrawn } = view
+  const held = reason => ({ reason, reviewOnly: true })
+  if (unassignedSpeaker(live.speech, current.speaker) &&
+      (earlyCorrection(text, correctionCue(live.records[at - 1]?.text)) || /说反了|说错了/u.test(text)))
+    return held('不能确认是同一位发言人，请核对原话后再更正。')
+  if (literalCorrections(live) && choices?.get(at) === 'recheck' && earlyCorrection(text))
+    return held('更正所指的来源无法唯一核实，请核对原话。')
+  if (choices?.get(at) === 'citation') return { revisit: true }
+  if (choices?.get(at) === 'formula') return { revisit: true, notice: '已在本机更新公式' }
+  if (pairCorrectionSources(live, rows, view, at))
+    return { revisit: true, notice: '已在原图更新数值和差额。' }
   const unresolved = choices?.get(at) === 'pending'
   const allowed = (i) =>
     !blocked.has(i) &&
@@ -351,32 +499,7 @@ function revisionFor(live, refs, rows, proof) {
     !(localSpeech(live.speech) && live.records[i].replayed) &&
     live.records[i].speaker === current.speaker &&
     rows[i]?.text === live.records[i].text
-  if (!allowed(at)) {
-    // A long digit sequence is withheld by the existing projection policy.
-    // It can confirm a prior public amount without disclosing those digits,
-    // exporting the private row, or rewriting the public amount or its refs.
-    if (
-      rows[at]?.text !== current.text ||
-      !/\d{5}/u.test(text) ||
-      evidenceScope(text) ||
-      introducedScope(live.records, at) ||
-      /[?？]/u.test(text)
-    )
-      return
-    const parts = text.match(
-      /^([^，,。！？；;\n]{2,36})(?:换算|折算)(?:为|成)(\d{5,9}(?:\.\d+)?[\p{L}]{1,3})[。！!]?$/u,
-    )
-    if (!parts) return
-    const to = readAmount(parts[2])
-    if (!to?.unit || to.prefix) return
-    const prior = oldClaims(live, rows, at, allowed).filter(
-      (claim) => claim.prefix === parts[1] && convertsExactly(claim, to),
-    )
-    if (prior.length === 1)
-      return { revisit: true, active: prior[0].i, notice: '等值换算已核对，保留原来的公开单位' }
-    return
-  }
-  const held = (reason) => ({ reason })
+  if (!allowed(at)) return conversionReview(live, rows, at, view)
   const revision = rows[at].revision
   const save = (result, ...edits) => ({
     ...result,
@@ -438,8 +561,9 @@ function revisionFor(live, refs, rows, proof) {
     })
   }
   if (!/[\d零一二两三四五六七八九十百千]/u.test(text)) return
-  const claims = oldClaims(live, rows, at, allowed)
-  if (!claims.length) return unresolved ? held('更正对象无法核实，请对照原话确认') : undefined
+  const claims = oldClaims(live, rows, at, allowed, view.retired)
+  const waiting = unresolved || choices?.get(at) === 'review'
+  if (!claims.length) return waiting ? held('更正对象无法核实，请对照原话确认') : undefined
   const previous = allowed(at - 1) ? live.records[at - 1].text.trim() : ''
   const clauses = text
     .split(/[，。！？；,!?;\n]/u)
@@ -464,81 +588,55 @@ function revisionFor(live, refs, rows, proof) {
     }
   }
 
-  const requests = []
-  let introduced =
-    correctionLead.test(previous) &&
-    !prohibited.test(previous) &&
-    (!evidenceScope(previous) || directRepair(previous)) &&
-    !measures(previous).length
-  let otherRow = introduced, askOnLead = introduced && directRepair(previous)
-  let needsReview = false
-  for (const sentence of text.split(/(?<=[。！？!?；;])|\n/u)) {
-    // A cue in the preceding sentence may be inside this same final.
-    // Only a cue from a separate row can bind its source revision.
-    const fromPrevious = otherRow, priorRepair = askOnLead
-    otherRow = askOnLead = false
-    let lead = introduced
-    introduced = false
-    const parts = sentence
-      .split(/[，,。！？；!?;：:]/u)
-      .map((s) => s.trim())
-      .filter(Boolean)
-    if (!parts.length) continue
-    if (requests.length && retract.test(sentence.trim())) needsReview = true
-    const frame = evidenceScope(sentence)
-    const self = frame === 'example' && directRepair(sentence)
-    const uncertain = prohibited.test(sentence) || (frame && !self)
-    if (uncertain || introducedScope(live.records, at)) {
-      if (changeVerb.test(sentence) || lead) needsReview = true
-      continue
-    }
-    for (const clause of parts) {
-      const explicit = changeVerb.test(clause)
-      if (!explicit && change.test(clause) && !measures(clause).length && !unsafe.test(clause)) {
-        lead = true
-        introduced = parts.length === 1 && correctionLead.test(sentence)
-        askOnLead = introduced && self
-        continue
-      }
-      if (
-        !explicit &&
-        (!lead || unchanged.test(clause) || /^(?:仍然|依旧|依然|还是|仍为|仍是)/u.test(clause))
-      )
-        continue
-      const input = candidate(clause, lead)
-      if (!input || unsafe.test(clause)) {
-        if (explicit || (lead && measures(clause).length)) needsReview = true
-        continue
-      }
-      const options = editCandidates(claims, input, at, live.records, unresolved).map((c) => {
-        const newUnit = input.q.unit || c.unit
-        const value = input.q.value
-        const after =
-          c.oldValue === value && c.unit === newUnit ? c.before : c.prefix + value + newUnit + c.trail
-        return {
-          ...c,
-          value,
-          newUnit,
-          quote: input.quote,
-          after,
-          ...(fromPrevious && !explicit && { leadRef: at - 1 }),
-        }
-      })
-      if (!options.length) needsReview = true
-      else requests.push({ options, anonymous: !input.name ||
-        (self && !/^我?说错了[，,]/u.test(sentence)) || (priorRepair && !explicit) })
-    }
+  const literal = literalCorrections(live)
+  const parsed = addressedCorrections(live, rows, at, readCorrections(live.records, at, !!previous, literal))
+  const { commands, review } = parsed
+  if (!proof && literal && (waiting || commands.some(({ input }) => input.q.literalUnit))) {
+    const repairs = localRepairs(live, rows, blocked, at, parsed, claims)
+    if (repairs) return applyValues(live, repairs, rows, at, allowed, save)
   }
-  if (needsReview) return held('更正信息不完整或有保留，请核对原话、对象和单位')
+  const pointedRef = requiredValueRef(live, at)
+  const requests = commands.map(({ input, anonymous, leadRef }) => {
+    let options = editCandidates(claims, input, at, live.records, unresolved, rows, blocked)
+    if (literal && options.some(c => (pointedRef != null && c.ref !== pointedRef) ||
+        missingMeasure(c, input.q) ||
+        !exactDatedTarget(live, c, live.outline[c.i].topicId + '/' + c.j, c.ref, input)))
+      return { anonymous, options: [] }
+    // Without the independent proof above, do not drop a final 了.
+    // Offer intact originals alongside competing exact matches.
+    if ((!options.length || unresolved) && literal && commands.length === 1 && !review &&
+        !input.old && !input.convert && input.q.unit && !input.q.literalUnit &&
+        /^[\p{L} ]{3,32}$/u.test(input.name) && !propertyOnly(input.name) &&
+        !documentRequest(live.records, at, input)) {
+      const actions = claims.filter(c => c.bare === input.name + '了' &&
+        c.time === input.time && c.unit === input.q.unit && c.literal === input.q.literal &&
+        !c.literalUnit && !missingMeasure(c, input.q) && live.records[c.ref].text.trim().replace(/[。！!]$/u, '') === c.before)
+      if (actions.length) {
+        options = [...new Set([...options, ...actions])]
+        anonymous = true
+      }
+    }
+    return { anonymous, options: options.map(c => {
+      const newUnit = input.q.unit || c.unit
+      const value = input.q.value
+      const after = c.oldValue === value && c.unit === newUnit ? c.before : c.prefix + value + newUnit + c.trail
+      return { ...c, value, newUnit, quote: input.quote, after, ...(leadRef != null && { leadRef }) }
+    }) }
+  })
   if (!requests.length) {
+    if (unresolved && !previous && correctionCue(live.records[at - 1]?.text))
+      return held('还不能确认这句是否在更正前文。请校对本段，或重说对象、数值和单位。')
     if (unresolved) return held('更正对象无法核实，请对照原话确认')
     const candidates = claims.filter((c) =>
       measures(text).some((m) => m === c.oldValue || m === c.oldValue + c.unit),
     )
     if (candidates.length > 1 && /(?:改一下|要改|哪个|更正|改为|改到|说错)/u.test(text) && text.length < 45)
       return held('待核对 · ' + [...new Set(candidates.map((c) => c.subject))].join(' / '))
+    if (waiting || review) return held('更正信息不完整或有保留，请核对原话、对象和单位')
     return
   }
+  if (review || requests.some(r => !r.options.length))
+    return held('更正信息不完整或有保留，请核对原话、对象和单位')
   // Withdrawing one of two potential sources is not a choice of the
   // survivor. Offer only eligible targets and still ask the presenter.
   if (unresolved || requests.some((r) => r.options.length !== 1 || r.anonymous)) {
@@ -549,7 +647,7 @@ function revisionFor(live, refs, rows, proof) {
           !options.every((m, i) => sameChoice(live, rows, m, proof.candidates[i]))) return
       const prior = proof.candidates[proof.index]
       if (options.filter(m => sameChoice(live, rows, m, prior)).length !== 1) return
-      return applyValues(live, [{ ...options[proof.index], manual: true }], rows, at, allowed, save)
+      return applyValues(live, [{ ...options[proof.index], manual: true }], rows, at, allowed, save, withdrawn)
     }
     return { reason: '请选择要更正的项目', choices: choicesFor(live, rows, at, options) }
   }
@@ -612,7 +710,19 @@ export function currentPoints(live, incoming) {
   const corrected = aliyun || (localSpeech(live.speech) && log.length > 0)
   if (!corrected && !incoming.some(b => b.points.some(unfinishedName))) return incoming
   const priorDirections = new Set()
+  const priorValues = new Set()
+  const latest = new Map()
   for (const edit of log) {
+    if (edit?.kind === 'value' && edit.before) {
+      // A delayed outline may contain a previous command instead of the
+      // resulting fact. Retire the superseded clause, not its live peer.
+      const prior = latest.get(edit.pointId)
+      if (prior?.quote && prior.at === edit.priorRef && prior.after === edit.before)
+        priorValues.add(strip(prior.quote))
+      latest.set(edit.pointId, edit)
+      priorValues.add(strip(edit.before))
+      priorValues.delete(strip(edit.after))
+    }
     if (edit?.kind !== 'direction' || !edit.before) continue
     priorDirections.add(strip(edit.before))
     priorDirections.delete(strip(edit.after))
@@ -620,18 +730,18 @@ export function currentPoints(live, incoming) {
   const obsoleteDirection = (value) =>
     typeof value === 'string' && [...priorDirections].some((old) => strip(value).includes(old))
   return incoming.flatMap((b) => {
-    if (corrected && (obsoleteDirection(b.label) || log.some((e) => e?.kind === 'value' && e.before === b.label))) return []
+    if (corrected && (obsoleteDirection(b.label) || retiredClause(b.label, priorValues))) return []
     const keep = b.points.map((point, i) => {
       if (unfinishedName(point)) return false
       if (!corrected) return true
       if (aliyun && unfinished.test(point)) return false
-      if (obsoleteDirection(point)) return false
+      if (obsoleteDirection(point) || retiredClause(point, priorValues)) return false
       const row = live.records[b.pointSources?.[i]]
       if (log.some((e) => e?.kind === 'value' && obsoleteQuote(point, row, e))) return false
-      const m = readAmount(point)
+      const m = (literalCorrections(live) && correctionClaim(point, true)) || readAmount(point, true)
       if (!m) return true
-      const subject = subjectOf(m.prefix)
-      const attribute = propertyOf(own(m.bare).slice(subject.length))
+      const subject = m.subject ?? subjectOf(m.prefix)
+      const attribute = propertyOf(m.attribute ?? own(m.bare).slice(subject.length))
       // An unattributed quantitative echo of a correction cannot acquire
       // a fresh owner from the previous outline.
       if (
@@ -650,7 +760,7 @@ export function currentPoints(live, incoming) {
         (e) =>
           e?.kind === 'value' &&
           subject === e.subject &&
-          timeOf(m.prefix) === e.time &&
+          m.time === e.time &&
           (!attribute || attribute === propertyOf(e.attribute || '')) &&
           (((!m.unit || m.unit === e.unit) && e.oldValue === m.value) ||
             ((!m.unit || m.unit === (e.newUnit || e.unit)) && e.value === m.value)),

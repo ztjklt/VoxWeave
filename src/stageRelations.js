@@ -1,4 +1,4 @@
-import { eventKey, isPrivate, localSignal } from './meetingGraph.js'
+import { eventKey, privateForm, localSignal } from './meetingGraph.js'
 
 // A relation may publish two known endpoints and one of these captions.
 // No transcript fragments, model explanations or attribution are copied.
@@ -17,6 +17,12 @@ const normalize = (value) =>
     .replace(/[\s「」“”‘’]/gu, '')
 const withheld =
   /保密|个人隐私|私密|私下|不对外|不可公开|别播|勿播|不要播|仅限内部|系统提示词|联系方式|手机号|电话号码|住址|账号|口令|验证码|\d{5}/u
+
+// Use the same protection rule in the presenter's transcript. A name
+// collision or an automatic placeholder alone is not a privacy decision.
+export function protectedWording(text, normalized = typeof text === 'string' ? normalize(text) : '') {
+  return typeof text === 'string' && (privateForm(text, normalized) || withheld.test(normalized))
+}
 const uncertain =
   /[?？]|(?:吗|呢|吧)[。！!]*$|如果|假如|假设|也许|或许|可能|听说|据说|据传|猜测|提议|建议|要不要|是否|能否|希望|待核|待定|待确认|未确认|暂定|暂缓|未定|还没|不确定|不一定|未必|可以把|反对/u
 const negative =
@@ -26,7 +32,7 @@ const placeholder = /^(?:原文)?(?:片段|记录|发言人)\s*\d*$|·\d+$/u
 function usable(r) {
   if (typeof r?.text !== 'string' || r.partial || r.final === false || r.speakerReview) return false
   const text = normalize(r.text)
-  return !isPrivate(text) && !withheld.test(text) && !uncertain.test(text)
+  return !privateForm(r.text, text) && !withheld.test(text) && !uncertain.test(text)
 }
 
 // The same test protects both a transient spotlight and a persistent goal.
@@ -47,7 +53,7 @@ export function projectionPolicy(live) {
   function safe(text) {
     if (typeof text !== 'string' || !text || placeholder.test(text)) return false
     const name = normalize(text)
-    return !isPrivate(name) && !withheld.test(name) && !people.some((person) => name.includes(person))
+    return !protectedWording(text, name) && !people.some((person) => name.includes(person))
   }
   function concept(text) {
     return (

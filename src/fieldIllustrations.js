@@ -1,5 +1,9 @@
-import { illustrationForLabel, reserveText } from './illustrationLexicon.js'
-import { hiddenSpeech } from './speechRelations.js'
+import { elapsedHeld, elapsedResult } from './elapsedFrame.js'
+import { namingOnly } from './namingOrigin.js'
+import { artWithheld } from './pen/intent.js'
+import { literalWordOffset, nonObjectUse } from './pen/catalog.js'
+import { deniedIllustration, illustrationForLabel, illustrationLexicon, reserveText } from './illustrationLexicon.js'
+import { commentary, compactSpeech, deniedMotion, outsideTitles, restrictedSpeech } from './motion/utterance.js'
 import { disputed, isQuestion, unreliable } from './statementChecks.js'
 
 // Work only from the public labels at this revision. A seat count and a
@@ -41,7 +45,7 @@ const tools = [
     /电影|短片|影片|拍摄|摄像机|拍片|剪辑|分镜|纪录片|拍视频|视频(?:创作|素材|制作|录制|导出|播放)|(?:观看|看|录制|制作|发布|拍了|拍个|导出)了?.{0,5}视频/u,
     'film',
   ],
-  [/手机|移动终端|平板电脑|移动设备|智能机|手机屏幕|触摸屏|移动应用|移动端|安卓系统|触控屏/u, 'mobile'],
+  [/手机(?!(?:的)?(?:壳|套|贴|膜|支架|号|卡|端|包|绳|链|挂件|保护|模型|配件))|移动终端|平板电脑(?!包|套|壳)|移动设备|智能机(?!器)|触摸屏|移动应用|移动端|安卓系统|触控屏/u, 'mobile'],
   [
     /齿轮|传动|机械臂|机器设备|自动化(?:工具|设备|流程)|工具链|开发工具|工具箱|驱动程序|系统设置|控制面板|自动执行/u,
     'mechanism',
@@ -70,19 +74,82 @@ function deferred(text) {
     )
   )
 }
+// A suggestion already collected is an observed object. A proposal to
+// collect something is not. A dated cancellation is a calendar status only
+// when that is the subject of the whole statement, not an introductory
+// clause. Retain “尚未取消” as an unmarked calendar, never as a cancellation.
+const received = (text) => text.replace(/(收到|征集|收集|汇总|整理|采纳)(了|过)?建议/gu, '$1$2意见')
+const calendarEnd = /(?:已经?|尚未|还没|仍未|并未|没有|未)?取消了?[。.!]?$/u
+function statusContext(text) {
+  if (!calendarEnd.test(text) || /[,。!;:]/u.test(text.slice(0, -1)) ||
+      receipt.test(text) || payment.test(text) || motif(text) !== 'calendar') return text
+  const event = text.replace(calendarEnd, '')
+  return /试展|会议|活动|演出|讲座|发布会|展会|书展|展览|论坛|比赛|课程|行程|开放日|排期|日程/u.test(event) ? event : text
+}
+// A work or slide can be named after an object without showing one.
+// Test a title clause in the complete sentence, even for a short excerpt.
+const naming = /(?:命名为|定名为|取名为|标题[是为叫：:]|题名[是为叫：]|题为|作品(?:名)?[叫是]|起名叫|名为[“「《])/u
+function unsuitable(text) {
+  if (restrictedSpeech(text)) return true
+  // A condition inside a book title cannot govern the action outside.
+  // Preserve the original text for withdrawals, risks and publication.
+  const literal = outsideTitles(text)
+  if (reserveText(text) || reserveText(literal) || naming.test(compactSpeech(literal))) return true
+  const s = statusContext(compactSpeech(literal))
+  return commentary(s, true) || deniedMotion(s) || deniedIllustration(s) || isQuestion(s) ||
+    disputed.test(s) || unreliable.test(received(s)) ||
+    /[?？]|若(?!干)|拟定|待定/u.test(s)
+}
+
+// Every automatic fallback, including the calendar and cover, must pass
+// the same veto *before* choosing a subject. Context can only veto. Blank
+// titles in place so any surviving money offsets still index the label.
+export function staticIllustrationLabel(label, detail) {
+  if (elapsedHeld(label) || elapsedHeld(detail) || namingOnly(label) || unsuitable(label) ||
+      (detail && detail !== label && (namingOnly(detail) || unsuitable(detail)))) return
+  const literal = outsideTitles(label)
+  if (!literal.trim()) return
+  if (detail && detail !== label) {
+    // A projected label may have gained a final stop. Check the same
+    // underlying words without ever supplying text from the longer row.
+    const key = label.replace(/[。.!！]+$/u, '')
+    const at = detail.indexOf(key)
+    if (at >= 0 && (at !== detail.lastIndexOf(key) ||
+        !outsideTitles(detail).startsWith(literal.slice(0, key.length), at))) return
+    if (at >= 0 && /(?:手机|平板电脑|电脑|计算机)$/u.test(key) &&
+        /^(?:的)?(?:包|壳|套|贴|膜|支架|号|卡|端|绳|链|挂件|保护|模型|配件|桌|椅|城|系|科学|学院|专业|课程)/u.test(detail.slice(at+key.length))) return
+  }
+  return literal
+}
+
+function pending(n) {
+  return artWithheld(n)
+}
+// A declined pen subject must not reappear as a smaller tool, place or
+// lexicon mark. Recheck only a fallback's own match. The longer source
+// may veto a clipped label, never contribute a second candidate.
+const miniatureWords = new Map(illustrationLexicon.map(({kind,words})=>
+  [kind,new RegExp([...words].sort((a,b)=>b.length-a.length).join('|'),'u')]))
+function literalMatch(pattern,label,detail) {
+  const match = pattern.exec(label)
+  if (!match) return false
+  const [word] = match, at = literalWordOffset(label,word,match.index)
+  if (at<0) return false
+  if (!detail || detail===label) return true
+  const source = outsideTitles(detail)
+  const offset = source.indexOf(label.replace(/[。.!！]+$/u,''))
+  if (offset<0) return true
+  return !nonObjectUse(source.slice(0,offset+at),word,source.slice(offset+at+word.length))
+}
+
 export function objectArt(n) {
-  if (
-    n.artSlot ||
-    (!n.panel && n.kind !== 'core') ||
-    n.listPart ||
-    !n.label ||
-    reserveText(n.label) ||
-    (n.detail && reserveText(n.detail)) ||
-    n.label.length > 42 ||
-    n.label.includes('…')
-  )
-    return
-  const s = n.label
+  if (n.paperBlank || pending(n)) return
+  const s = staticIllustrationLabel(n.label, n.detail)
+  if (s) return objectFor(n, s)
+}
+
+function objectFor(n, s) {
+  if (n.artSlot || (!n.panel && n.kind !== 'core') || n.listPart || s.length > 42 || s.includes('…')) return
   const compact = s.replace(/\s+/gu, '')
   // A failed lookup still concerns searching. Don't generalize that
   // exception to a refusal, a negated action, or a hypothetical result.
@@ -128,30 +195,33 @@ export function objectArt(n) {
   }
   if (access.test(s) && operation.test(s)) return { kind: 'workspace' }
   if (/不是|并非|没有|不再|取消|据说|不使用|不用|并未|未曾|从未|待核/u.test(s)) return
-  const kind = tools.find(([pattern]) => pattern.test(s))?.[1]
+  const frame = elapsedResult(s)
+  const kind = tools.find(([pattern,id]) => {
+    const label = id === 'timer' && frame ? s.slice(frame.end) : s
+    return literalMatch(pattern,label,n.detail)
+  })?.[1]
   if (kind) return { kind }
   // A local sketch is the final fallback. Preserve measured scenes and their
   // quantity/colour logic. Never extract a subject from notes or future text.
   // In “收到建议”, the suggestion is the object of an observed action.
   // A recommendation *to* do something is still deferred. A specific
   // object takes precedence over the generic scenery of a place.
-  const received = (text) => text.replace(/(收到|征集|收集|汇总|整理|采纳)(了|过)?建议/gu, '$1$2意见')
-  if (n.mood || deferred(received(s)) || deferred(received(n.detail || '')) || motif(s)) return
+  if (n.mood || deferred(received(s)) || deferred(received(n.detail || '')) || motif(s,n.detail)) return
   const miniature = illustrationForLabel(s)
-  if (miniature) return { kind: miniature }
+  if (miniature && literalMatch(miniatureWords.get(miniature),s,n.detail)) return { kind: miniature }
 }
-function motif(label) {
+function motif(label,detail) {
   if (date.test(label) || /(?:试展|会议|活动|演出|讲座|发布会|展会|书展)(?:已(?:经)?)?取消/u.test(label))
     return 'calendar'
-  if (/书展|书市|书店|读书|图书|书籍|书刊|书香|阅读|出版|教材|借阅|绘本/u.test(label)) return 'book'
-  if (/步道|换乘|行程|接驳|游览|公交线|(?:步行|入场|参观|返程)路线|路线图|地铁站|车站|候选场地/u.test(label))
+  if (literalMatch(/书展|书市|书店|读书|图书馆?|书籍|书刊|书香|阅读(?!(?:了|的)?(?:文章|消息|内容|网页|通知|短信|评论|邮件|屏幕|条款|量|次数|模式))|出版|教材|借阅|绘本/u,label,detail)) return 'book'
+  if (literalMatch(/步道|换乘|行程|接驳|游览|公交线|(?:步行|入场|参观|返程)路线|路线图|地铁站|车站|候选场地/u,label,detail))
     return 'route'
-  if (/入场口|入场通道|检票口|入口处|[东南西北正大]门(?:入场|进入|进场|入园|入口)/u.test(label)) return 'gate'
+  if (literalMatch(/入场口|入场通道|检票口|入口处|[东南西北正大]门(?:入场|进入|进场|入园|入口)/u,label,detail)) return 'gate'
   if (
-    /展馆|场馆|会场|展厅|会展|展会|展览|试展|博物馆|美术馆|礼堂|剧院|会议室|选址|参展|馆总容量/u.test(label)
+    literalMatch(/展馆|场馆|会场|展厅|会展|展会|展览|试展|博物馆|美术馆|礼堂|剧院|会议室|选址|参展|馆总容量/u,label,detail)
   )
     return 'hall'
-  if (/座位|座椅|坐席|观众席/u.test(label)) return 'seat'
+  if (literalMatch(/座位|座椅|坐席|观众席/u,label,detail)) return 'seat'
 }
 
 // A short book title fits the original one-line cover alongside the art.
@@ -159,10 +229,11 @@ function motif(label) {
 export function bookOpening(node) {
   return !!(
     node.opening &&
+    !pending(node) &&
     !node.image &&
     node.label &&
     Array.from(node.label).length <= 9 &&
-    motif(node.label) === 'book'
+    motif(staticIllustrationLabel(node.label, node.detail) || '',node.detail) === 'book'
   )
 }
 
@@ -177,7 +248,7 @@ const landscapes = [
   [publicDiscussion, 'meeting'],
   [/制造厂|工业园|工厂/u, 'work'],
   [/课堂|教室|教学|校园/u, 'study'],
-  [/计算机|编程|电脑/u, 'desktop'],
+  [/计算机(?!系|科学|学院|专业|课程)|编程|电脑(?!(?:的)?(?:包|桌|椅|支架|贴纸|配件|城))/u, 'desktop'],
 ]
 
 function cancellationStatus(label) {
@@ -234,16 +305,7 @@ export function fieldIllustrations(nodes, labels) {
       !n.label ||
       n.image ||
       n.artSlot ||
-      n.private ||
-      n.withdrawn ||
-      n.partial ||
-      n.provisional ||
-      n.draft ||
-      n.final === false ||
-      n.speakerReview ||
-      hiddenSpeech(n.label) ||
-      reserveText(n.label) ||
-      (n.detail && reserveText(n.detail)) ||
+      n.paperBlank || pending(n) ||
       n.opening ||
       (n.compact && !(n.panel && n.treeAxis)) ||
       n.formula ||
@@ -257,11 +319,13 @@ export function fieldIllustrations(nodes, labels) {
       continue
     // Excerpts share a time slot, not necessarily a topic. Their measured
     // panels have room for artwork, but cannot establish a numeric comparison.
-    const object = objectArt(n)
+    const literal = staticIllustrationLabel(n.label, n.detail)
+    if (!literal) continue
+    const object = objectFor(n, literal)
     // A general discussion symbol and an explicit public forum are
     // competing drawings of the same subject. Prefer the full scene when
     // it fits. A concrete object (such as a route) still takes precedence.
-    const forum = object?.kind === 'circle' && publicDiscussion.test(n.label) &&
+    const forum = object?.kind === 'circle' && publicDiscussion.test(literal) &&
       n.kind === 'note' && n.panel && n.label.length <= 32 && !/[\d０-９%％]/u.test(n.label)
     if (object && !forum) {
       // Adjacent cards need not stamp out the same object repeatedly.
@@ -275,7 +339,7 @@ export function fieldIllustrations(nodes, labels) {
     }
     const amount =
       n.panel && !n.compact && capacity(n, [titles.get(n.owner) || '', titles.get(n.inside) || ''])
-    const kind = amount ? (amount.measure?.includes('座位') ? 'seat' : 'hall') : motif(n.label)
+    const kind = amount ? (amount.measure?.includes('座位') ? 'seat' : 'hall') : motif(literal,n.detail)
     if (!kind) {
       if (
         n.kind !== 'note' ||
@@ -287,7 +351,7 @@ export function fieldIllustrations(nodes, labels) {
         uncertain(n.label)
       )
         continue
-      const landscape = forum ? 'meeting' : landscapes.find(([re]) => re.test(n.label))?.[1]
+      const landscape = forum ? 'meeting' : landscapes.find(([re]) => literalMatch(re,literal,n.detail))?.[1]
       const section = n.inside || n.owner
       if (landscape && !illustrated.has(section)) {
         art.set(n.id, { landscape })
@@ -298,7 +362,7 @@ export function fieldIllustrations(nodes, labels) {
     const illustration = { kind }
     // Keep the roof colour of a named venue stable when its capacity changes.
     if (kind === 'hall') illustration.cool = n.label.codePointAt(0) % 2 === 1
-    if (kind === 'calendar') illustration.cancelled = cancellationStatus(n.label)
+    if (kind === 'calendar') illustration.cancelled = cancellationStatus(literal)
     if (amount) {
       illustration.amount = amount
       const key = JSON.stringify([n.owner, n.inside, amount.measure, amount.unit])

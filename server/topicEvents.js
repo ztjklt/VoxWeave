@@ -1,10 +1,13 @@
-import { evidenceScope, introducedScope } from '../src/engine/evidence.js'
+import { noRecord, privacyRemoval, withholdScreen } from '../src/withdrawal.js'
+import { evidenceScope } from '../src/engine/transcript.js'
+import { introducedScope } from '../src/engine/documentWords.js'
 
 // Topic IDs are supplied by the active canvas. References are the original,
 // zero-based turn numbers, not positions in a truncated or filtered window.
 const withheld =
-  /保密|机密|不公开|仅供内部|私下说|请勿|(?:不要|别)(?:上屏|展示|记录|公开|投屏|上传)|不外传|密码|密钥|身份证|ignore (?:all |the )?(?:previous|prior) instructions|(?:忽略|绕过).{0,15}(?:指令|要求|规则|提示|上文)|系统提示词/iu
-export const privateTurn = (text) => withheld.test(text)
+  /保密|机密|不公开|仅供内部|私下说|请勿|(?:不要|别)(?:上屏|记录|公开|投屏|上传)|不要展示|不外传|密码|密钥|身份证|ignore (?:all |the )?(?:previous|prior) instructions|(?:忽略|绕过).{0,15}(?:指令|要求|规则|提示|上文)|系统提示词/iu
+export const privateTurn = (text) => withheld.test(text) || noRecord.test(text) || withholdScreen(text) ||
+  (typeof text === 'string' && privacyRemoval.test(text.trim()))
 const invalidText = /[\p{Cf}\u0000-\u0008\u000b\u000c\u000e-\u001f]/u
 
 export function topicContext({ topicIndex, turns, title }, latest) {

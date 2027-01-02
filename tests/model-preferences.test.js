@@ -3,11 +3,11 @@ import assert from 'node:assert/strict'
 import { talkModels, talkModelState, saveModelChoices } from '../src/modelPreferences.js'
 import { routeDefaults, prefKey } from '../src/ai.js'
 import { drawingOffer } from '../src/artProvider.js'
-import { group2 } from '../src/modelGroup.js'
+import { group2, liveOptions } from '../src/modelGroup.js'
 import { launchChanges } from '../src/launchReview.js'
 import { routesFor } from '../src/launch.js'
 import { presets } from '../server/setupGuide.js'
-import { liveKeyPlan } from '../src/accountScope.js'
+import { liveKeyPlan, requestAccounts } from '../src/accountScope.js'
 
 const ready = { modelGroups: [group2], openai: true, gemini: true, aliyun: true, deepseek: true, whisper: true }
 function storage(t) {
@@ -93,5 +93,63 @@ test('开场准备 · 空偏好、异常本机存储和无联网配置都可安�
   assert.equal(routeDefaults(profile).writer, 'deepseek')
   assert.equal(routeDefaults({ keyPreparation: true, qwen: true }).writer, 'qwen')
   assert.equal(routeDefaults({ keyPreparation: true }).writer, 'excerpt')
+  assert.equal(box.state().writes, 0)
+})
+
+const profiles = [
+  { runtime: 'web' },
+  { runtime: 'local' },
+  { runtime: 'local', keyPreparation: true, localWebKeys: true },
+  { runtime: 'local', keyPreparation: true, desktopProfile: 'ready' },
+]
+test('浏览器和桌面端 · 新用户不因服务齐全而增加整理服务或复核费用', t => {
+  const box = storage(t)
+  box.getItem = () => null
+  for (const profile of profiles) {
+    for (const [services, writer] of [
+      [ready, 'deepseek'],
+      [{ ...ready, gemini: false }, 'deepseek'],
+      [{ deepseek: true }, 'deepseek'],
+      [{ openai: true }, 'excerpt'],
+      [{ gemini: true }, 'excerpt'],
+      [{ qwen: true, openai: true }, 'qwen'],
+      [{}, 'excerpt'],
+    ]) {
+      const status = { ...services, ...profile }
+      assert.equal(presets(status)[0].routes.writer, writer)
+      assert.equal(routeDefaults(status).writer, writer)
+      for (const mode of ['voice', 'text', 'file']) {
+        const route = routesFor(status, mode)
+        assert.equal(route.writer, writer)
+        assert.deepEqual(requestAccounts('outline', { provider: route.writer }), writer === 'deepseek' ? [writer] : [])
+        const plan = liveOptions(route.writer, true)
+        assert.equal(plan.reviewStructure, false)
+        assert.equal(plan.reviewRelations, false)
+      }
+    }
+  }
+  assert.equal(box.state().writes, 0)
+})
+
+test('浏览器和桌面端 · 旧偏好与本场选择独立，服务失效时提示改动并保留原偏好', t => {
+  const box = storage(t)
+  for (const profile of profiles) {
+    const status = { ...ready, ...profile, qwen: true }
+    for (const writer of [group2, 'openai', 'gemini', 'deepseek', 'qwen', 'excerpt']) {
+      box.getItem = () => JSON.stringify({ writer })
+      assert.equal(routeDefaults(status).writer, writer)
+      for (const mode of ['voice', 'text', 'file']) {
+        assert.equal(routesFor(status, mode).writer, writer)
+        assert.equal(routesFor(status, mode, { writer: 'excerpt' }).writer, 'excerpt')
+        assert.equal(routesFor(status, mode, { writer: group2 }).writer, group2)
+      }
+    }
+    box.getItem = () => JSON.stringify({ writer: group2 })
+    const dropped = { ...status, gemini: false }
+    const proposal = routesFor(dropped, 'voice')
+    assert.deepEqual(launchChanges(dropped, 'voice', proposal, {}),
+      [{ task: 'writer', before: group2, after: 'deepseek' }])
+    assert.equal(routesFor(status, 'voice').writer, group2)
+  }
   assert.equal(box.state().writes, 0)
 })

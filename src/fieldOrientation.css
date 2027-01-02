@@ -2,7 +2,16 @@
    The header is a sibling, outside the zoom transform and the export clone. */
 .field-root.infinite-stage[data-orientation],
 .field-orientation {
-  --orientation-h: min(14%, clamp(52px, 9vh, 188px));
+  --orientation-h: min(14%, clamp(52px, 9vh, 188px), var(--orientation-limit, 100%));
+}
+/* A two-line desktop title needs at most 2 × 1.42 × 1.5cqw.
+   Its reference numbers sit beside it. Leave room for both lines of
+   the view switch. Reclaim space only until the map fills its width. */
+@container board (min-width: 720px) {
+  .field-root.infinite-stage[data-orientation],
+  .field-orientation {
+    --orientation-limit: max(68px, 5cqw, 100% - var(--index-fit-height, 0px));
+  }
 }
 .field-root.infinite-stage[data-orientation] {
   top: var(--orientation-h);
@@ -57,6 +66,23 @@
   align-items: center;
   gap: 0.49em;
   white-space: nowrap;
+}
+.field-orientation .guide-excerpt {
+  display: block;
+  margin-top: .32em;
+  font-size: 1em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: #526555;
+}
+.field-orientation[data-night] .guide-excerpt {
+  color: #ccdfd7;
+}
+@container (width < 590px) or (height < 42px) {
+  .field-orientation .guide-excerpt {
+    display: inline;
+    margin: 0 0 0 .5em;
+  }
 }
 .field-orientation button > strong {
   display: -webkit-box;
@@ -180,4 +206,19 @@
 }
 @container (height < 44px) {
   .field-orientation .field-map-switch small { display: none }
+}
+
+/* On a phone each locator can have as little as 100px of usable width
+   beside the view switch. Keep the original excerpt below the index. */
+@container (width < 410px) {
+  .field-orientation button:has(.guide-excerpt) > span {
+    align-items: start;
+  }
+  .field-orientation button:has(.guide-excerpt) > span::before {
+    margin-top: .2em;
+  }
+  .field-orientation .guide-excerpt {
+    display: block;
+    margin: .2em 0 0;
+  }
 }

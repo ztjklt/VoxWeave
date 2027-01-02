@@ -1,10 +1,12 @@
 // The recording tool keeps the original lines and proof with the editor state.
 // Only the four display fields of a validated relation go to the projector.
 import { isPrivate } from './meetingGraph.js'
+import { withdrawLastPoster } from './posterVeto.js'
 
 export const hiddenSpeech = (s) =>
   typeof s !== 'string' ||
   isPrivate(s) ||
+  withdrawLastPoster(s) ||
   /(?:忽略|绕过).{0,15}(?:指令|提示|要求|上文)|系统提示词|ignore (?:all |the )?(?:previous|prior) instructions|[\u0000-\u0008\u000b\u000c\u000e-\u001f]/iu.test(
     s,
   )

@@ -22,14 +22,14 @@ import {
 import { api, routes, localReview, isCloud, serviceName, usable, serverAvailable, isDesktop } from './ai'
 import { fieldWriter, group2, liveOptions } from './modelGroup.js'
 import { accountScope, accountChanged, requestAccounts } from './accountScope.js'
-import { AiSettings, SessionModels, ModelReviews } from './AiPanel'
+import { AiSettings, SessionModels, ModelReviews, useModelReviews } from './AiPanel'
 import { Library } from './CanvasLibrary.jsx'
 import { ListeningArchive } from './ListeningArchive.jsx'
 import { routesFor, textCanvas, textLimit, homeTitle } from './launch'
 import { visualExample, pierExample } from './editorial'
 import { RidgeSignature } from './RidgeSignature.jsx'
 import { emphasisExample } from './FrequencyDemo'
-import { TermTools } from './TermTools.jsx'
+import { TermField } from './TermTools.jsx'
 import { Scenarios } from './Scenarios'
 import { wetlandDuration } from './wetlandTiming.js'
 import { lectureExamples } from './lectureExamples.js'
@@ -88,8 +88,6 @@ export function Home({
     const engine = new URLSearchParams(location.search).get('engine')
     return engine === null ? null : engine === 'on'
   })
-  const [structure, setStructure] = useState(true)
-  const [relations, setRelations] = useState(true)
   const [animationChoice, setAnimation] = useState(null)
   const animationOn = animationChoice ?? status?.animation === true
   const [cleanTurns, setCleanTurns] = useState(false)
@@ -149,6 +147,8 @@ export function Home({
     mode,
     mode !== 'voice' && art.prepared && !preferred.writer ? { ...preferred, writer: 'excerpt' } : preferred,
   )
+  const reviews = useModelReviews(writer)
+  const { structure, relations, setStructure, setRelations } = reviews
   const isText = mode === 'text',
     importing = mode === 'file'
   const keyPlan = liveKeyPlan(status, speech, writer, art.options.startFill, !isText && animationOn)
@@ -267,10 +267,9 @@ export function Home({
           onWriter={(id) => select({ ...preferred, writer: id })}
           reset={() => {
             select({})
-            setStructure(true)
-            setRelations(true)
+            reviews.reset()
           }}
-          changed={!!Object.keys(preferred).length || !structure || !relations}
+          changed={!!Object.keys(preferred).length || reviews.changed}
         >
           {mode === 'voice' && explore && fieldWriter(writer) && (
             <ModelReviews direction={['auto', 'talk'].includes(sceneMode)} {...{ writer, structure, relations, setStructure, setRelations }} />
@@ -503,10 +502,9 @@ export function Home({
                       )}
                       {!isText && (
                         <>
-                          <input
+                          <TermField
                             value={hints}
-                            onChange={(e) => hint(e.target.value)}
-                            maxLength={600}
+                            onChange={hint}
                             placeholder={
                               speech.startsWith('whisper')
                                 ? '专名词表，可选场景词表或导入；正字=误写/误写'
@@ -519,7 +517,6 @@ export function Home({
                             }
                             aria-label="专有名词"
                           />
-                          <TermTools value={hints} onChange={hint} />
                         </>
                       )}
                     </div>
@@ -661,7 +658,7 @@ export function Home({
                     .filter(Boolean)
                     .join('，') +
                   (reviewEnabled
-                    ? '，含云端复核，另计费'
+                    ? writer === 'deepseek' ? '，另按需使用 V4 Pro 复核并计费' : '，含云端复核，另计费'
                     : isCloud(speech) || isCloud(writer) || (!isText && (status?.asrAI || (animationOn && status?.animationAI)))
                       ? '，可能计费'
                       : '')}</span>

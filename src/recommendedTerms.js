@@ -1,7 +1,9 @@
 import { presentationHintList, presentationTerms } from './presentationMaterials.js'
 import { termBudget } from './terms.js'
 import { hiddenSpeech } from './speechRelations.js'
-import { namedPhrases } from './namedPhrases.js'
+import { foreignNames, foreignSpelling, namedPhrases, quotedVersion } from './namedPhrases.js'
+import { disputedName, readingKey, retractsName } from './nameReading.js'
+import { printRestriction } from './materialPrivacy.js'
 
 const fold = (s) =>
   String(s || '')
@@ -22,10 +24,14 @@ const sentence =
 const namedSuffix =
   /(?:研究所|研究院|博物馆|图书馆|实验室|工作室|大学|学院|科技|公园|保护区|科学院|出版社|大桥|山脉|湿地|水库|古城|海峡|星系|综合征|定律|算法|望远镜|探测器|计划|工程|项目)$/u
 
+const restricted = /仅(?:供|限)?(?:讲者|本人|内部)|(?:非|未)公开|(?:不(?:可|得)?|禁止?|勿)(?:外发|外传|对外)|未授权/u
+const deniedName = /(?:不(?:要|是|再|该|能|应|可(?:以)?|得)?|别|并非|未|没有)(?:叫|命名为|名为|简称|使用|选用|采用|用|把|将|开启|授权|识别)|私下|未(?:命名|设定|确[定认])|(?:单位|机构|方|全称)(?:不是|并非)|(?:不是|并非)\s*[「“『《"]|\bnot\s+(?:named|called)\b/iu
+
+const unsafeSpelling = s => unsafeName.test(foreignSpelling(s) ? s.replace(/(?<=\d)\.(?=\d)/gu, '-') : s)
 const credibleName = (s) => {
-  if (!s || unsafeName.test(s) || sensitive.test(s) || generic.test(s) || hiddenSpeech(s)) return false
+  if (!s || unsafeSpelling(s) || sensitive.test(s) || generic.test(s) || hiddenSpeech(s)) return false
   const normal = s.normalize('NFKC').trim()
-  if (unsafeName.test(normal) || sensitive.test(normal) || !termBudget(normal).terms.includes(normal))
+  if (unsafeSpelling(normal) || sensitive.test(normal) || !termBudget(normal).terms.includes(normal))
     return false
   // Opaque identifiers, key fragments and obviously sentence-like entries are
   // inappropriate to submit even if extracted in a phrase marked with quotes.
@@ -34,30 +40,57 @@ const credibleName = (s) => {
 }
 
 function source(section) {
-  if (section.private || (section.ocrConfidence !== undefined && section.ocrConfidence < 80)) return
+  if (section.private || section.manualOnly || (section.ocrConfidence !== undefined && section.ocrConfidence < 80)) return
   const text = [section.title, section.text].join('\n').normalize('NFKC')
-  if (sensitive.test(text) || hiddenSpeech(text)) return
+  if (sensitive.test(text) || restricted.test(text) || hiddenSpeech(text)) return
   // A manifest can contain capitalised tool and platform names that have
   // nothing to do with what is being presented.
   if ((text.match(/^\s*[0-9a-f]{24,}\b/gimu) || []).length >= 2) return
-  const body = section.text
-    .split(/\r?\n/u)
-    .filter((line) => !unsafeLine.test(line.normalize('NFKC')))
-    .join('\n')
+  const kept = [], denied = []
+  for (const line of section.text.split(/\r?\n/u)) {
+    if (!line.trim()) continue
+    // A denial can follow its antecedent on the next line of a slide.
+    if (retractsName(line)) kept.pop()
+    if (deniedName.test(line) || disputedName(line)) denied.push(fold(line))
+    else if (!unsafeLine.test(line.normalize('NFKC')) && !quotedVersion.test(line)) kept.push(line)
+  }
+  const body = kept.join('\n')
   if (!body.trim()) return
   const tagged = new Set(
     [...body.matchAll(/[「《“『"]([^」》”』"。！？\n]{2,18})[」》”』"]/gu)].map((m) => fold(m[1])),
   )
-  return { body: fold(body), named: namedPhrases(body), tagged, title: fold(section.title) }
+  return { body: fold(body), named: namedPhrases(body), foreign: new Set(foreignNames(body)),
+    tagged, denied: denied.join('\n'), title: fold(section.title) }
 }
 
-function rank(t, origin, all) {
+// Index all eligible sections once. A scan must still have its own
+// independent typed witness, and a quick grant must still match its origin.
+function evidence(sections) {
+  const sources = new Map(), owners = new Map()
+  for (const section of sections) {
+    const origin = source(section)
+    if (!origin) continue
+    sources.set(section.id, origin)
+    for (const name of [...origin.named, ...origin.foreign]) {
+      const key = readingKey(name)
+      owners.set(key, owners.has(key) && owners.get(key) !== name ? null : name)
+    }
+  }
+  const all = [...sources.values()].map(s => s.body).join('\n')
+  return { sources, all, owners }
+}
+
+function rank(t, { sources, all, owners }) {
   const name = t.name.trim(),
     key = fold(name)
+  const origin = sources.get(t.sectionId)
   const explicit = t.custom || t.kind === '手填'
   if (!credibleName(name) || (t.reading && !credibleName(t.reading))) return 0
   if (explicit) return 10
-  if (!origin || !origin.body.includes(key) || t.kind === '图注' || t.kind === '触发语') return 0
+  if (owners.get(readingKey(name)) === null) return 0
+  if (!origin || !origin.body.includes(key) || origin.denied.includes(key) ||
+      t.kind === '图注' || t.kind === '触发语') return 0
+  if (/^[A-Za-z]/u.test(name) && !origin.foreign.has(name)) return 0
   if (origin.named.has(name)) return 9
   const repeated = all.indexOf(key) !== all.lastIndexOf(key)
   if (
@@ -67,16 +100,14 @@ function rank(t, origin, all) {
   )
     return 8
   if (/^[A-Za-z]/u.test(name)) {
-    if (
-      !/^[A-Za-z][A-Za-z\d+-]*(?: (?:[A-Z][A-Za-z\d+-]*|of|and|the)){0,4}$/u.test(name) ||
-      !/[A-Z]/u.test(name)
-    )
-      return 0
+    if (!foreignSpelling(name)) return 0
     return /[a-z][A-Z]| [A-Z]/u.test(name) ? 8 : 7
   }
   if (!/^[\p{Script=Han}]{3,12}$/u.test(name) || name.includes('的')) return 0
   // A short chapter title alone may trigger its illustration, but is not a proper name.
-  if (namedSuffix.test(name) && (origin.title === key || repeated)) return 5
+  // A file heading can itself be an introduction. Its named object competes
+  // for a slot, not the whole clause containing it.
+  if (namedSuffix.test(name) && (origin.title === key || repeated) && !namedPhrases(name).size) return 5
   return 0
 }
 
@@ -86,31 +117,44 @@ function rank(t, origin, all) {
 // reading of the same scan cannot count as an independent source.
 export function scanApproval(doc) {
   const sections = doc?.sections || []
+  const blocked = new Set((doc?.terms || []).filter(t => t.excluded || t.private).map(t => fold(t.name)))
+  // A caption may be edited after indexing or restored from an older file.
+  // Check the current content again before carrying a quick grant forward.
+  const usable = new Set(sections.filter(s => !s.private && !s.manualOnly &&
+    !printRestriction(s.title) && !printRestriction(s.text)).map(s => s.id))
   const scans = new Map(sections.filter(s => s.ocrConfidence !== undefined).map(s => [s.id, s]))
   const checked = new Map()
-  let supported
+  let indexed, supported
   function allowTerm(term) {
+    if (term.private || term.excluded || (term.sectionId && !usable.has(term.sectionId)) ||
+        blocked.has(fold(term.name)) || (term.reading && blocked.has(fold(term.reading)))) return false
     const scan = scans.get(term.sectionId)
+    // An import/reopen may carry an old quick selection after its evidence
+    // changed. Never reattach it to a substring, a new version or a denial.
+    if ((term.quickGranted || (!term.selected && term.reading)) && !term.custom && term.kind !== '手填') {
+      if (!term.sectionId) return false
+      indexed ??= evidence(sections)
+      if (!rank(term, indexed)) return false
+      // Extracted names have no inferred reading. A modified snapshot may
+      // not silently append a second term under the original approval.
+      if (term.reading && !rank({ ...term, name:term.reading, reading:'' }, indexed)) return false
+    }
     if (!scan) return true
     if (!checked.has(scan))
       checked.set(scan, Number.isInteger(scan.ocrConfidence) && scan.ocrConfidence <= 100 && !!source(scan))
     if (!checked.get(scan) || term.reading) return false
     if (!supported) {
-      const origins = new Map()
-      const independent = sections.filter(s => {
-        if (scans.has(s.id)) return false
-        const origin = source(s)
-        if (origin) origins.set(s.id, origin)
-        return !!origin
-      })
-      const all = [...origins.values()].map(s => s.body).join('\n')
-      supported = new Set(presentationTerms(independent, [])
-        .filter(t => rank(t, origins.get(t.sectionId), all))
+      const independent = sections.filter(s => !scans.has(s.id))
+      const typed = evidence(independent)
+      supported = new Set(presentationTerms(independent.filter(s => typed.sources.has(s.id)), [])
+        .filter(t => rank(t, typed))
         .map(t => t.name.normalize('NFKC')))
     }
     return supported.has(term.name.normalize('NFKC'))
   }
-  return { allowTerm, allowCard: card => !scans.has(card.sectionId) }
+  return { allowTerm, allowCard: card =>
+    ![card.title, card.keywords, card.credit].some(printRestriction) &&
+    (!card.sectionId || (usable.has(card.sectionId) && !scans.has(card.sectionId))) }
 }
 
 // Return identities from doc.terms. Applying the grant is the caller's action.
@@ -120,9 +164,8 @@ export function recommendedTerms(doc, manualHints = '') {
   const terms = doc?.terms || []
   const chosen = new Set()
   if (!terms.length) return chosen
-  const sources = new Map((doc.sections || []).map((s) => [s.id, source(s)]))
+  const index = evidence(doc.sections || [])
   const { allowTerm } = scanApproval(doc)
-  const all = Array.from(sources.values(), (x) => x?.body || '').join('\n')
   const plan = (extra) => {
     const picked = terms.filter((t) => t.selected || chosen.has(t) || t === extra)
     const { hints } = presentationHintList(
@@ -135,18 +178,15 @@ export function recommendedTerms(doc, manualHints = '') {
     }
   }
   let baseline = plan()
-  const excluded = new Set(terms.filter((t) => t.excluded).map((t) => fold(t.name)))
   const candidates = []
   for (const term of terms) {
     if (
       term.selected ||
       !allowTerm(term) ||
-      excluded.has(fold(term.name)) ||
-      (term.reading && excluded.has(fold(term.reading))) ||
-      (term.sectionId && !sources.get(term.sectionId))
+      (term.sectionId && !index.sources.has(term.sectionId))
     )
       continue
-    const score = rank(term, sources.get(term.sectionId), all)
+    const score = rank(term, index)
     if (score) candidates.push({ term, score })
   }
   candidates.sort((a, b) => b.score - a.score)

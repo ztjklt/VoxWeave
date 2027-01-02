@@ -292,7 +292,7 @@ export function useArtMist(root, change, motion, { selection, topic } = {}) {
     const last = previous.current
     previous.current = { change, topic }
     const incoming = topic && topic !== last?.topic
-    if (!host || motion === false || (!shelf && !incoming && (!last || change === last.change))) return
+    if (!host || host.hasAttribute('data-page-return') || motion === false || (!shelf && !incoming && (!last || change === last.change))) return
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
     if (reduce.matches || document.hidden) return
     const selector = shelf

@@ -1,3 +1,10 @@
+import { visiblePoint } from './pen/placement.js'
+import { projectionReturn } from './projectionReturn.js'
+import { ArchiveNotice } from './ArchiveNotice.jsx'
+import { useArchivePublication } from './useArchivePublication.js'
+import { archiveCurtain } from './archiveCurtain.js'
+import { projectionReview } from './projectionReview.js'
+import { ModalLayer } from './ModalLayer.jsx'
 import { accountProviders } from './accountScope.js'
 import { useArtMist } from './useArtMist.js'
 import { mapSetting, topicTiming } from './stageMotion.js'
@@ -22,7 +29,8 @@ import {
 import { styleTokens } from './visualSystem.js'
 import React, { useState, useRef, useMemo, useEffect, useLayoutEffect, useCallback } from 'react'
 import { flushSync } from 'react-dom'
-import { Captions, ArrowLeft, Play, Scan, Focus, Minus, Plus, Trash2 } from 'lucide-react'
+import { PresenterCaptionSwitch } from './PresenterCaptionSwitch.jsx'
+import { ArrowLeft, Play, Scan, Focus, Minus, Plus, Trash2 } from 'lucide-react'
 import { AiSettings, Minutes } from './AiPanel'
 import { reportSource, currentReport, serverAvailable, isDesktop } from './ai'
 import { savePoster } from './Poster'
@@ -33,6 +41,9 @@ import { missingImageCredit, publicMap } from './publicMap.js'
 import { publicStageGraph } from './stageGraph.js'
 import { placeCores, stabilizeField } from './fieldLayout.js'
 import { bookmarkTarget, editingText, followShortcut, layoutLocks } from './fieldCamera.js'
+import { releasePicturePlates } from './motion/picturePlates.js'
+import { backInField } from './overviewBack.js'
+import { useReviewOverview } from './useReviewOverview.js'
 import { fieldVisit, restoreFieldBookmark, restoreSectionVisit, selectedSection } from './fieldBookmark.js'
 import { SessionSections } from './engine/SessionSections.jsx'
 import { ProjectedAtlas } from './engine/SessionAtlas.jsx'
@@ -224,6 +235,8 @@ export default function App() {
   const legacyGraph = useRef(null)
   const rights = useRef(null)
   const posterRevision = useRef(0)
+  const checkingFrame = useRef({ blackout: true })
+  const [curtain] = useState(archiveCurtain)
   const [wire] = useState(publisher)
   const [receiver] = useState(() => subscriber(crypto.randomUUID()))
   const [fieldArt, setFieldArt] = useState(null)
@@ -239,8 +252,20 @@ export default function App() {
   const [savedRepair, rememberRepair] = useState(null)
   const sceneOrigins = useRef(new WeakMap())
   const [held, hold] = useState(null)
-  const [blackout, darken] = useState(false)
+  const [manualBlack, darken] = useState(false)
+  const [screenGate] = useState(projectionReview)
+  const [screenCheck, setScreenCheck] = useState(null)
+  const [resumeCheck, askToResume] = useState(null)
+  const protectDisplay = useRef(null)
+  const blackout = manualBlack || !!screenCheck
   function toggleBlackout() {
+    if (archive.blocked()) return say('请先在画布库核对原件')
+    if (screenGate.blocked()) {
+      if (stage) return say('请退出全屏，在讲者端核对投影')
+      if (screenCheck?.state === 'unconfirmed') return protectDisplay.current?.()
+      if (screenCheck?.state === 'ready') askToResume(screenCheck)
+      return
+    }
     if (blackout && pendingRepair) {
       say('有校对原话待核对，请在工作台继续核对或仅保存记录')
       if (!modal) openModal('director')
@@ -285,9 +310,12 @@ export default function App() {
       if (held || blackout) say('仅本机预览，投影保持锁定')
     },
     captionInput: voice,
+    pauseProjection: () => protectDisplay.current?.(),
     narrating,
+    presenting: stage || isAudience,
     fieldArt,
     canvasView,
+    overviewFocus: !isAudience && canvasView?.fit ? canvasRef.current?.overviewFocus?.(canvasView) : undefined,
     fieldPosition,
     fieldDecision,
     artBlocked: !!(held || blackout || isAudience),
@@ -315,6 +343,36 @@ export default function App() {
     },
   })
   const live = isAudience ? projected : studio.session
+  const correctingArchive = !isAudience && studio.correctingArchive()
+  const archive = useArchivePublication(studio.archiveCursor, !isAudience && live?.saving, () => {
+    // A second speaker changed the authority, not the private working copy.
+    // Close public outputs while retaining the microphone and pending edits.
+    latest.current = { blackout: true }
+    sendAudience({ type: 'show', data: latest.current })
+    posterRevision.current++
+    activeMinutes.current = null
+    voice.clear('revoked')
+    handset.stop()
+    hold(null)
+    setQuote(null)
+    setCaptionSession(null)
+    setFieldArt(null)
+    setMenu('')
+    setModal(value => ['minutes', 'remote', 'director', 'interview'].includes(value) ? '' : value)
+    studio.hidePicture()
+    darken(true)
+  }, (mask, signal) => curtain.protect(mask, signal, stage,
+    () => sendAudience({ type: 'show', data: checkingFrame.current })),
+  (signal, begin, finish) => room.protect(signal, begin, finish), () => {
+    // A refused write in another tab cannot implicitly authorize an old
+    // frame. Keep the separate audience screen blank during local inspection.
+    latest.current = sent.current = checkingFrame.current
+    sentAtlas.current = null
+    voice.clear('revoked')
+    hold(null)
+    setQuote(null)
+    darken(true)
+  })
   const pendingRepair = live && savedRepair && freshRepair(savedRepair, live) ? savedRepair : null
   useLayoutEffect(() => {
     if (savedRepair && !pendingRepair) rememberRepair(null)
@@ -412,14 +470,26 @@ export default function App() {
   )
   const demoVoice = !isAudience && live?.voiceDemo && live.showcase && live.speech === 'local'
   const captionKey = live && live.id + '/' + studio.mode
-  const canCaption = !!(!isAudience && infinite && live && (demoVoice || live.speech !== 'local'))
+  const canCaption = !!(!isAudience && !archive.paused && infinite && live && (demoVoice || live.speech !== 'local'))
   const captionsOn = !!(canCaption && captionKey && captionSession === captionKey)
-  const suspended = !!(held || blackout || permission?.failed || quote || !canvasGraph)
+  const captionPaused = !!(held || blackout || permission?.failed || quote || !canvasGraph)
+  const suspended = archive.checking || captionPaused
+  useReviewOverview({
+    ticket: studio.finishingReview,
+    sessionId: live?.id,
+    state: studio.state,
+    camera: canvasRef,
+    view: screenView,
+    blocked: !!(isAudience || home || modal || !infinite || !rawGraph || studio.mode !== 'on' ||
+      invalid || suspended || cameraHeld || reviewingSection || excerpt || previewOnly ||
+      archive.paused || studio.quickFocus || studio.reviewViewBusy ||
+      !studio.projection || studio.projection.blocked?.size !== 0 || studio.projection.failed),
+  })
   useLayoutEffect(() => {
     if (isAudience) return
-    voice.configure(captionKey, captionsOn && !suspended, !previewOnly)
+    voice.configure(captionKey, captionsOn && !captionPaused, !previewOnly, archive.checking)
     if (!canCaption || captionSession !== captionKey) setCaptionSession(null)
-  }, [voice, captionKey, captionsOn, captionSession, canCaption, suspended, previewOnly])
+  }, [voice, captionKey, captionsOn, captionSession, canCaption, captionPaused, archive.checking, previewOnly])
   const autoCaption = useRef(null)
   useLayoutEffect(()=>{
     if (!live) { autoCaption.current=null; return }
@@ -428,16 +498,11 @@ export default function App() {
     setCaptionSession(captionKey)
   },[canCaption,live?.id,live?.startWithCaptions,captionKey,studio.mode])
   const captionSwitch = canCaption && (
-    <button
-      type="button"
-      aria-pressed={captionsOn}
-      className="voice-switch"
-      aria-label={previewOnly ? '讲者字幕' : '字幕上屏'}
-      title={
-        previewOnly
-          ? '仅在讲者画布显示临时原话'
-          : '本场向在场观众展示实时原话，包含可能改动的临时识别。请先征得同意。'
-      }
+    <PresenterCaptionSwitch
+      notice={voice.notice}
+      enabled={captionsOn}
+      suspended={suspended}
+      previewOnly={previewOnly}
       onClick={() => {
         setCaptionSession(captionsOn ? null : captionKey)
         say(
@@ -448,13 +513,7 @@ export default function App() {
               : '下一句起，画布和大屏将显示临时原话，识别可能有误',
         )
       }}
-    >
-      <Captions size={17} />
-      <span>
-        {previewOnly ? '讲者字幕' : '字幕上屏'}
-        {captionsOn ? (suspended ? ' · 暂停' : ' · 开') : ' · 关'}
-      </span>
-    </button>
+    />
   )
   useLayoutEffect(() => {
     previousGraph.current = positionedGraph
@@ -786,7 +845,7 @@ export default function App() {
   const activeMinutes = useRef(null)
   const allowedMinutes = useMemo(() => modal === 'minutes' && !isAudience &&
     currentReport(minutesSource, reportSource(live, transcript)), [minutesSource, live, transcript, modal, isAudience])
-  activeMinutes.current = allowedMinutes ? minutesSource : null
+  activeMinutes.current = !archive.paused && !archive.checking && allowedMinutes ? minutesSource : null
   useEffect(() => {
     if (minutesSource && modal !== 'minutes' && !(modal === 'ai' && aiHome)) setMinutesSource(null)
   }, [modal, aiHome, minutesSource])
@@ -796,6 +855,8 @@ export default function App() {
     setModal(modal === 'ai' && aiHome ? 'minutes' : '')
   }
   function openModal(type) {
+    if (archive.blocked() && ['minutes', 'remote', 'director', 'interview'].includes(type))
+      return say('请先在画布库核对原件')
     if (type === 'ai') {
       setAiTab('routes')
       setAiHome(null)
@@ -846,6 +907,7 @@ export default function App() {
     go(group)
   }
   function download() {
+    if (archive.blocked()) return say('原件待核对，已暂停导出')
     const text = live ? liveMarkdown(live) : exportMarkdown(doc.name, nodes, transcript)
     const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }))
     const link = document.createElement('a')
@@ -857,6 +919,7 @@ export default function App() {
     say(missingImageCredit(live) ? '已导出纪要。有图片的来源或许可无法核对，已略过该图及其署名。' : '已导出 Markdown 纪要')
   }
   async function poster() {
+    if (archive.blocked()) return say('原件待核对，已暂停导出')
     setMenu('')
     say('正在绘制全景图…')
     const omitted = missingImageCredit(live) ? '。有图片的来源或许可无法核对，已隐藏该图。请在配图中重新选择。' : ''
@@ -871,7 +934,7 @@ export default function App() {
       }
       const raw = live ? liveMap(displayMap, positions) : createMap(doc.positions, doc.extras)
       const saved = await savePoster(raw, live ? displayMap.title + '-' + (live.page + 1) : doc.name,
-        visuals, () => !live || (revision === posterRevision.current && !revoked(permission, rights.current)))
+        visuals, () => !live || (!archive.blocked() && revision === posterRevision.current && !revoked(permission, rights.current)))
       if (!saved) return say('导出时原文或公开范围已变更，未保存图片')
       say('已导出当前页全景图' + omitted)
     } catch {
@@ -921,6 +984,7 @@ export default function App() {
     if (node.user) setSelection(node)
   }
   function toggleStage() {
+    if (!stage && archive.blocked()) return say('请先在画布库核对原件')
     setMenu('')
     toggleSide(false)
     setInstant(false)
@@ -935,6 +999,10 @@ export default function App() {
     }
   }
   function sendAudience(data) {
+    if ((archive.blocked() || studio.correctingArchive() || screenGate.blocked()) && data.type !== 'pulse') {
+      if (data.type !== 'show') return
+      data = { type: 'show', data: { blackout: true } }
+    }
     // The optional probe is independent of content and the session. Neither
     // transcript identifiers nor the shadow journal cross the window boundary.
     const probe =
@@ -943,10 +1011,13 @@ export default function App() {
     if (probe) data = { ...data, probe }
     data = wire.issue(data)
     if (!data) return
+    curtain.stamp(data)
+    screenGate.stamp(data)
     relay?.postMessage(data)
     if (!relay) directPort.current?.postMessage(data)
   }
   function openAudience() {
+    if (archive.blocked()) return say('请先在画布库核对原件')
     const url = new URL(location.href)
     url.hash = channelId
     const win = window.open(url.href, 'forma-' + channelId, 'popup,width=1280,height=760')
@@ -1032,12 +1103,79 @@ export default function App() {
   // Only public frames reach the map room and snapshot. Opt-in ephemeral
   // captions have their own sequenced messages to the projection window.
   const room = useMapRoom({
+    onUnconfirmed(message) {
+      // The aborted writer can leave the old archive revision in place.
+      // Never restore it automatically on the projection or a fresh phone.
+      latest.current = checkingFrame.current
+      sent.current = checkingFrame.current
+      sentAtlas.current = null
+      voice.clear('revoked')
+      hold(null)
+      setQuote(null)
+      darken(true)
+      say(message)
+    },
     sessionId:
-      !isAudience && serverAvailable && location.protocol === 'http:' && infinite && studio.mode === 'on'
-        ? live?.id
+      !isAudience && !archive.paused && serverAvailable && location.protocol === 'http:' && infinite && studio.mode === 'on'
+        ? live?.localArchiveId || live?.id
         : null,
+    copy: !!live?.localArchiveId && live.localArchiveId !== live.id,
     shadow: studio.shadow,
   })
+  // A storage fork keeps the same live take, but its audience must opt in
+  // again. Only replace the ordinary save notice if there was a live link.
+  const sharedCanvas = useRef(null)
+  const archiveId = live?.localArchiveId || live?.id
+  useLayoutEffect(() => {
+    const prior = sharedCanvas.current
+    if (prior && prior.take === live?.id && prior.id !== archiveId) {
+      say('已另存副本。原扫码链接已结束，请重新开启「扫码浏览」。')
+    }
+    sharedCanvas.current = room.sharing && live?.id ? { take: live.id, id: archiveId } : null
+  }, [live?.id, archiveId, room.sharing, say])
+  // Capture callbacks outlive the render that started the microphone.
+  // Get the current projector, room and full-screen state at the event.
+  useLayoutEffect(() => {
+    protectDisplay.current = () => screenGate.pause({
+      present: stage,
+      guard: (signal, mask, finish) => room.protect(signal, mask, finish),
+      resend: () => sendAudience({ type: 'show', data: checkingFrame.current }),
+      mask: ticket => {
+        latest.current = sent.current = checkingFrame.current
+        sentAtlas.current = null
+        posterRevision.current++
+        voice.clear('revoked')
+        flushSync(() => {
+          askToResume(null)
+          setScreenCheck(ticket)
+          setCaptionSession(null)
+          setQuote(null)
+          hold(null)
+          setFieldArt(null)
+          studio.hidePicture()
+        })
+        sendAudience({ type: 'show', data: checkingFrame.current })
+      },
+      changed: setScreenCheck,
+    })
+  })
+  useLayoutEffect(() => () => {
+    protectDisplay.current = null
+    screenGate.reset()
+  }, [screenGate])
+  function approveDisplay() {
+    if (archive.blocked() || studio.correctingArchive() || pendingRepair || stage) {
+      askToResume(null)
+      return say('请先回到讲者窗口核对原件与校对状态')
+    }
+    if (!screenGate.allow(resumeCheck)) return askToResume(null)
+    setScreenCheck(null)
+    askToResume(null)
+    // Never restore the frozen scene, quote or caption that preceded the pause.
+    hold(null)
+    setQuote(null)
+    if (manualBlack) say('原有黑屏已保留，可另行恢复投影')
+  }
   const frame = displayQuote
     ? { quote: displayQuote, motion: visuals.motion, theme: visuals.theme }
     : canvasGraph
@@ -1067,15 +1205,26 @@ export default function App() {
           instant,
         }
   latest.current =
-    pendingRepair || blackout || permission?.failed || (invalid && (held || quote || !infinite))
+    archive.paused || archive.interrupted || pendingRepair || blackout || permission?.failed || (invalid && (held || quote || !infinite))
       ? { blackout: true }
       : held || frame
+  if (archive.checking || correctingArchive || screenGate.blocked()) latest.current = checkingFrame.current
   if ((room.qr || cameraHeld) && latest.current.infinite) {
     latest.current = {
       ...latest.current,
       infinite: { ...latest.current.infinite, ...(room.qr && { joinQR: room.qr }), ...(cameraHeld && { held: true }) },
     }
   }
+  useLayoutEffect(() => {
+    if (!archive.checking && !correctingArchive) return
+    // Keep both edges. The actual archive check still needs a separate
+    // stamped cover and a fresh receipt after our early local blackout.
+    // Cancel a poster even if its async renderer outlasts the check.
+    posterRevision.current++
+    sent.current = checkingFrame.current
+    sentAtlas.current = null
+    sendAudience({ type: 'show', data: checkingFrame.current })
+  }, [archive.checking, correctingArchive])
   useLayoutEffect(() => {
     if (!isAudience) room.publish(latest.current)
   })
@@ -1121,6 +1270,9 @@ export default function App() {
     sendAudience({ type: 'show', data: next })
   }, [
     atlas.card,
+    archive.paused,
+    archive.checking,
+    correctingArchive,
     audienceConnected,
     room.qr,
     blackout,
@@ -1150,6 +1302,9 @@ export default function App() {
   useEffect(() => {
     let sleeping = false
     let projectionLost = false
+    const showFrame = projectionReturn(
+      isAudience && performance.getEntriesByType?.('navigation')?.[0]?.type === 'reload',
+    )
     function disconnected() {
       sentAtlas.current = null
       atlas.reset.current?.()
@@ -1190,6 +1345,10 @@ export default function App() {
         return
       const { type, data } = e.data || {}
       if (isAudience && !receiver.accept(e.data)) return
+      if (!isAudience && type === 'covered') {
+        curtain.accept(e.data)
+        screenGate.accept(e.data)
+      }
       if (!isAudience && type === 'paintAck') studio.shadow.current?.painted(e.data.probe)
       if (type === 'hello' && !isAudience) {
         if ((!relay && !e.ports?.[0]) || !wire.connect(e.data.challenge)) return
@@ -1203,13 +1362,31 @@ export default function App() {
         setAudienceConnected(true)
         if (projectionLost) say('投影已重新连接')
         projectionLost = false
-        sendAudience({ type: 'show', data: latest.current })
-        narration.current?.attachProjection?.()
+        // The old window may have been frozen when a different speaker
+        // withdrew content. Do not send its snapshot on a new challenge.
+        const checked = archive.reconnect()
+        if (checked) {
+          sendAudience({ type: 'show', data: { blackout: true } })
+          checked.then(allowed => {
+            if (!allowed) return
+            sendAudience({ type: 'show', data: latest.current })
+            narration.current?.attachProjection?.()
+          })
+        } else {
+          sendAudience({ type: 'show', data: latest.current })
+          narration.current?.attachProjection?.()
+        }
       }
       if (type === 'gone' && !isAudience && wire.disconnect(e.data.challenge)) disconnected()
       if (type === 'caption' && isAudience) voice.receive(data)
-      if (type === 'canvas-view' && isAudience) setPublishedCanvas((old) => old && { ...old, view: data })
-      if (type === 'show' && isAudience) flushSync(() => {
+      if (type === 'canvas-view' && isAudience) {
+        // A discrete takeover must reach the stage before another show can
+        // replace it. Keep ordinary pan/zoom samples on the batched path.
+        const apply = () => setPublishedCanvas((old) => old && { ...old, view: data })
+        if (data == null || data.fit || canvasRef.current?.current?.mode?.fit) flushSync(apply)
+        else apply()
+      }
+      if (type === 'show' && isAudience) showFrame(viewport.current, data, () => flushSync(() => {
         if (data.blackout) return clearScreen()
         pendingPaint.current =
           data.infinite && !data.infinite.atlas && e.data.probe ? { graph: data.infinite.graph, probe: e.data.probe } : null
@@ -1236,14 +1413,17 @@ export default function App() {
         setTime(data.ended ? duration : transcript[data.index].at)
         setRemote(data.manual)
         setInstant(data.instant)
+      }))
+      if (isAudience && type === 'show') curtain.shown(e.data, (challenge, receipt) => {
+        if (!sleeping && receiver.challenge === challenge) signal('covered', receipt)
       })
     }
     // file: windows may have opaque origins. Only exchange a port in the
     // handshake. Actual frames are sent to that port, including after reload.
     let direct = isAudience && !relay ? new MessageChannel() : null
     if (direct) direct.port1.onmessage = handle
-    function signal(type) {
-      const message = { type, challenge: receiver.challenge }
+    function signal(type, receipt) {
+      const message = { type, challenge: receiver.challenge, ...receipt }
       if (relay) relay.postMessage(message)
       else
         window.opener?.postMessage({ ...message, id: channelId }, '*', type === 'hello' ? [direct.port2] : [])
@@ -1414,13 +1594,29 @@ export default function App() {
       setInstant(false)
     }
   }
-  useEffect(() => {
+  // An Escape hint describes the specific overview left on screen. The
+  // normal toast timeout can outlive a successful return or even a session.
+  const canHintOverview = section && !suspended && !invalid && !cameraHeld &&
+    !canvasGraph?.closing && !atlas.mode && !archive.reason
+  const showBackHint = message => say({
+    kind: 'overview-back', message, session: live?.id, page: section.index, anchor: sectionAnchor,
+    view: canvasRef.current?.current.mode,
+  })
+  const expiredHint = toast?.kind === 'overview-back' &&
+    (!canHintOverview || toast.session !== live?.id || toast.page !== sectionIndex ||
+      toast.anchor !== sectionAnchor || !screenView?.fit || toast.view !== screenView)
+  useLayoutEffect(() => {
+    if (expiredHint) notify(old => old === toast ? '' : old)
+  }, [expiredHint, toast])
+  // Pair the keyboard scope with the mounted camera and overlay state.
+  useLayoutEffect(() => {
     function keys(e) {
       if (e.defaultPrevented || document.querySelector('dialog[open]')) return
       if (isAudience) {
         if (e.key.toLowerCase() === 'f') document.fullscreenElement ? closeFull() : full()
         return
       }
+      if (e.isComposing || e.keyCode === 229) return
       if (
         e.key.toLowerCase() === 'b' &&
         (audienceConnected || blackout) &&
@@ -1429,7 +1625,6 @@ export default function App() {
         !studio.picture &&
         !editingText(e) &&
         !e.repeat &&
-        !e.isComposing &&
         !e.altKey &&
         !e.metaKey &&
         !e.ctrlKey
@@ -1442,8 +1637,14 @@ export default function App() {
         if (e.key === 'Escape') studio.hidePicture()
         return
       }
+      const overview = () => {
+        // Like G and section jumps, finish the presenter's menu command.
+        // A later Esc can then return from the map in one step.
+        if (canvasGraph && menu === 'presenter') setMenu('')
+        all()
+      }
       if (atlas.enabled && (!menu || menu === 'presenter') && !editingText(e) &&
-        !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.isComposing && !e.repeat) {
+        !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.repeat) {
         const shortcut = e.key.toLowerCase()
         const action = shortcut === 'o' ? () => atlas.open('directory')
           : atlas.locked ? null
@@ -1452,7 +1653,7 @@ export default function App() {
           : shortcut === ']' ? () => visitSection(sectionIndex + 1)
           : atlas.card && shortcut === 'escape' ? atlas.close
           : atlas.card && shortcut === 'g' ? followSpeech
-          : atlas.card && shortcut === '0' ? () => { atlas.close(); all() }
+          : atlas.card && shortcut === '0' ? () => { atlas.close(); overview() }
           : null
         if (action) {
           e.preventDefault()
@@ -1478,7 +1679,10 @@ export default function App() {
           toggleSide(false)
           return
         }
-        if (canvasGraph && !displayQuote && canvasRef.current?.back()) return
+        if (canvasGraph && !displayQuote && backInField(e, canvasRef.current, {
+          leaveStage: stage || focus !== 'root' || !!manual,
+          hint: canHintOverview && !toast ? showBackHint : undefined,
+        })) return
         if (stage) {
           toggleStage()
           return
@@ -1491,18 +1695,27 @@ export default function App() {
         return
       }
       if (displayQuote && !['f', 't'].includes(e.key.toLowerCase())) return
-      if (home || modal || editingText(e) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      if (home || modal || editingText(e) || e.metaKey || e.ctrlKey || e.altKey) return
       const key = e.key.toLowerCase()
+      if (canvasGraph && key === '0' && (e.repeat || e.shiftKey || (menu && menu !== 'presenter'))) return
       if (key === 'm' && screenView?.fit && canvasGraph?.engineVersion === 2 && !canvasGraph.closing &&
         !atlas.card && !e.shiftKey && !e.repeat && !displayQuote && (!menu || menu === 'presenter')) {
         e.preventDefault()
         canvasRef.current?.switchOverview()
         return
       }
-      if (canvasGraph && (!menu || menu === 'presenter') && followShortcut(e, canvasView || reviewingSection)) {
-        e.preventDefault()
-        followSpeech()
-        return
+      if (key === 'g' && canvasGraph && (!menu || menu === 'presenter')) {
+        // fit/back mutate the mounted camera before React echoes its view.
+        // Only use that local signal on the same unobscured section.
+        const camera = canvasRef.current?.current
+        const pending = !suspended && !invalid && !pendingRepair && !cameraHeld && !atlas.mode &&
+          !archive.reason && !canvasGraph.closing && camera?.world?.sessionSection === canvasGraph.sessionSection &&
+          camera?.mode
+        if (followShortcut(e, canvasView || reviewingSection || pending)) {
+          e.preventDefault()
+          followSpeech()
+          return
+        }
       }
       if (canvasGraph && key === 's') {
         e.preventDefault()
@@ -1524,7 +1737,7 @@ export default function App() {
         arrowright: () => moveStep(1),
         pagedown: () => moveStep(1),
         pageup: () => moveStep(-1),
-        0: all,
+        0: overview,
         '+': () => zoomTo(1.2),
         '=': () => zoomTo(1.2),
         '-': () => zoomTo(1 / 1.2),
@@ -1574,14 +1787,25 @@ export default function App() {
   function materials() {
     if (!live) return openModal('shelf')
     setMenu('')
-    studio.showPicture(group === 'root' ? '' : topicKey(group))
+    const id = screenView ? bookmarkTarget(screenView, canvasRef.current?.current) : canvasGraph?.activeId
+    const point = !reviewingSection && !previewOnly && !invalid && !held && !blackout &&
+      !permission?.failed && visiblePoint(canvasGraph,id)
+    studio.showPicture(group === 'root' ? '' : topicKey(group),point)
   }
-  function returnHome() {
-    if (live && !studio.exit()) return
+  async function returnHome() {
+    if (live && !(await studio.exit())) return
     sectionViews.current.clear()
+    // A completed exit can unmount the pressed node before pointerup.
+    // Drop its cached artwork and the last published directory card.
+    gestures.current = { pointers: new Map() }
+    blockClick.current = false
+    sentAtlas.current = null
     voice.connect(false)
     if (audienceWindow.current) sendAudience({ type: 'show', data: { blackout: true } })
     wire.endSession()
+    screenGate.reset()
+    askToResume(null)
+    setScreenCheck(null)
     setCaptionSession(null)
     studio.clearDesk()
     setInfinite(false)
@@ -1602,6 +1826,7 @@ export default function App() {
     audienceWindow.current?.close()
     audienceWindow.current = null
     applyVisuals((current) => ({ ...current, theme: preferredTheme.current }))
+    releasePicturePlates()
     setHome(true)
   }
   function startVoiceDemo(kind) {
@@ -1716,17 +1941,19 @@ export default function App() {
     share: room.trigger,
   }
   const handleFocus = focus !== 'root' || manual
-  const showProjectionBar = !stage && (audienceConnected || displayQuote || blackout)
+  const showProjectionBar = !stage && !archive.reason && (audienceConnected || displayQuote || blackout)
   const liveCaption = captionsOn && !suspended
   const besideProjection = liveCaption && showProjectionBar && !home && !restoring
-  const notice = toast && !isAudience && (
+  const appTokens = styleTokens(visuals.theme)
+  const notice = toast && !expiredHint && !isAudience && (
     <div className={'toast' + (liveCaption ? ' toast-live' : '')} role="status">
-      {toast}
+      {toast.kind === 'overview-back' ? toast.message : toast}
     </div>
   )
   return (
     <div
-      {...styleTokens(visuals.theme)}
+      {...appTokens}
+      style={stage && archive.checking ? { ...appTokens.style, opacity: 0, pointerEvents: 'none' } : appTokens.style}
       onClick={releasePointerFocus}
       className={
         'app is-' +
@@ -1797,6 +2024,7 @@ export default function App() {
               toggleInfinite={toggleInfinite}
               handset={handset}
               capturing={studio.state}
+              spoken={studio.spoken}
               startLive={returnHome}
               exitLive={returnHome}
               menu={menu}
@@ -1887,9 +2115,23 @@ export default function App() {
               </span>
             </div>
           )}
+          {resumeCheck && resumeCheck === screenCheck && !stage && (
+            <ModalLayer label="核对投影范围" close={() => askToResume(null)}>
+              <section className="dialog">
+                <h3>哪些话可以投影？</h3>
+                <p>两次听写对禁投范围理解不同。请先核对前后发言，撤下不想公开的内容。原记录未改动。</p>
+                <p>确认后，当前画布和后续更新可在投影和手机分享中显示。原有手动黑屏会保留。</p>
+                <div className="cta">
+                  <button className="secondary" data-initial-focus onClick={() => askToResume(null)}>继续暂停</button>
+                  <button className="confirm" onClick={approveDisplay}>已核对，允许展示</button>
+                </div>
+              </section>
+            </ModalLayer>
+          )}
           {showProjectionBar && (
             <ProjectionBar
               notice={besideProjection && notice}
+              screenCheck={screenCheck?.state}
               blackout={blackout}
               toggleBlackout={toggleBlackout}
               capturing={studio.state}
@@ -1923,7 +2165,32 @@ export default function App() {
                 if (!canvasGraph && !e.target.closest('button, .dock, .caption')) all()
               }}
             >
-              {isAudience && (blackout || !ready) ? (
+              {stage && screenCheck && !isAudience ? (
+                <div className="ca-paused" onPointerDown={e => e.stopPropagation()}>
+                  <section>
+                    <h2 role="alert">展示已暂停</h2>
+                    <button onClick={toggleStage}>退出演示</button>
+                  </section>
+                </div>
+              ) : archive.reason ? (
+                <ArchiveNotice reason={archive.reason} retry={archive.retry}
+                  stage={stage} leaveStage={toggleStage} studio={studio} home={returnHome} />
+              ) : !isAudience && !archive.paused && (archive.interrupted || (stage && blackout && room.unconfirmed)) ? (
+                <div className="ca-paused" onPointerDown={e => e.stopPropagation()}>
+                  <section>
+                    <h2 role="alert">展示已暂停</h2>
+                    <p>{room.unconfirmed
+                      ? '部分设备还没确认清空。手机分享已结束，请检查设备，再重试刚才的操作。'
+                      : '原件变更未能确认。请先回到修改的窗口检查保存结果。'}</p>
+                    <div className="ca-actions">
+                      {stage ? <button onClick={toggleStage}>退出演示</button> :
+                        <button onClick={async () => {
+                          if (await archive.inspect()) say('仅在本机查看，投影保持黑屏')
+                        }}>核对本机原件</button>}
+                    </div>
+                  </section>
+                </div>
+              ) : archive.paused || (stage && correctingArchive) || (isAudience && (blackout || !ready)) ? (
                 <div className="audience-blackout" />
               ) : displayQuote ? (
                 <PublicCard
@@ -1948,7 +2215,9 @@ export default function App() {
                       playing={rawGraph && !isAudience ? studio.playingOriginal : undefined}
                       onSettled={!isAudience && rawGraph ? planned.onSettled : undefined}
                       view={isAudience ? publishedCanvas.view : screenView}
+                      splitFocus={carry && section && !section.manual ? studio.splitFocus : undefined}
                       exportRevoked={invalid}
+                      exportPaused={archive.checking || archive.interrupted}
                       exportRevision={section ? studio.sessionGraph : undefined}
                       motion={visuals.motion}
                       apiRef={canvasRef}
@@ -2160,7 +2429,7 @@ export default function App() {
                   )}
                 </>
               )}
-              {stage && !isAudience && (
+              {stage && !isAudience && !archive.reason && (
                 <StageControls
                   expanded={expanded}
                   expand={() => setExpanded(true)}
@@ -2204,8 +2473,8 @@ export default function App() {
                 />
               )}
             </section>
-            {!isAudience && sidebar && (
-              <TranscriptWindow>
+            {!isAudience && sidebar && !(stage && archive.reason) && (
+              <TranscriptWindow follow={!!(live && infinite && !screenView && !reviewingSection)}>
                 {live ? (
                   studio.panel(download, group !== 'root' ? topicKey(group) : null)
                 ) : (
@@ -2297,6 +2566,7 @@ export default function App() {
               return next
             },
             send: (scene, index) => {
+              if (screenGate.blocked()) return say('请先在讲者窗口核对投影范围')
               if (!sceneAllowed(deskView, scene, [index])) return say('原话已变更或未公开，未发送')
               const next = { scene: { ...scene, revision: Date.now() } }
               if (!audienceConnected || !audienceWindow.current || audienceWindow.current.closed) {
@@ -2336,6 +2606,15 @@ export default function App() {
           openAudience={openAudience}
           recording={studio.state}
           partial={studio.partial}
+          spoken={studio.spoken}
+          reviewGap={studio.gap && !studio.state ? {
+            time: studio.gap.time,
+            conflict: studio.gap.conflict,
+            short: studio.gap.short,
+            inspect() {
+              if (studio.gap.inspect()) closeModal()
+            },
+          } : null}
           warning={studio.warning}
           stop={studio.toggle}
           publish={(slide, revision = Date.now(), indices = []) => {

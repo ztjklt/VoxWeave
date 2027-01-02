@@ -28,6 +28,8 @@ import {
   renameSession,
   renameVersion,
   restoreVersion,
+  reviewVersion,
+  reviewWorkingCopy,
 } from './sessions.js'
 import { ListeningArchive } from './ListeningArchive.jsx'
 import { CanvasBackup } from './CanvasBackup.jsx'
@@ -65,7 +67,65 @@ function Facts({ item }) {
   )
 }
 
-function Confirm({ action, back, run, busy, error }) {
+function VersionReview({ action, back }) {
+  const { canvas, version } = action
+  const [data, set] = useState(action.review || null)
+  const [error, fail] = useState('')
+  const [query, search] = useState('')
+  const [limit, show] = useState(60)
+  const input = useRef(null)
+  useEffect(() => {
+    let active = true
+    if (action.review) return
+    const request = version ? reviewVersion(canvas.id, version.id, version)
+      : reviewWorkingCopy(canvas.id, canvas)
+    request
+      .then(result => { if (active) set(result) })
+      .catch(e => { if (active) fail(archiveMessage(e)) })
+    return () => { active = false }
+  }, [canvas, version, action.review])
+  useLayoutEffect(() => { input.current?.focus() }, [data])
+  const needle = query.trim().toLowerCase()
+  const records = data?.records.filter(line => !needle || line.toLowerCase().includes(needle))
+  return (
+    <section className="ca-confirm ca-read">
+      <h3>本机核对 · {version ? version.name : '工作档'}</h3>
+      {!version && <p>工作档格式与本版不兼容。这里只显示能读取的部分，请用保存它的版本继续编辑。</p>}
+      <p>旧内容可能已更正或撤回，仅供讲者查看。不会投影、联网或改动画布。</p>
+      {error && <p role="alert" className="ca-error">{error}</p>}
+      {!data && !error && <p role="status">正在读取本机存档…</p>}
+      {data && <>
+        <strong>{data.title}</strong>
+        <details><summary>提纲 · {data.outline.length}</summary>
+          {data.outline.map((line, index) => <p key={index}>{line}</p>)}
+        </details>
+        {data.draft && <details>
+          <summary>{data.outlineDraft ? '提纲草稿' : '补充发言草稿'}</summary>
+          <p>{data.draft}</p>
+        </details>}
+        {!!data.interrupted.length && <details><summary>收音中断时的草稿 · 未确认</summary>
+          {data.interrupted.map((line, index) => <p key={index}>{line}</p>)}
+        </details>}
+        {data.notes && <details><summary>讲者备注</summary><p>{data.notes}</p></details>}
+        {!!data.materials.length && <details><summary>备用文档文字</summary>
+          {data.materials.map((line, index) => <p key={index}>{line}</p>)}
+        </details>}
+        {!!data.images.length && <details><summary>内嵌图片 · {data.images.length}</summary>
+          {data.images.map((src, index) => <img key={index} src={src} loading="lazy"
+            alt={'存档内嵌图片 ' + (index + 1)}/>)}
+        </details>}
+        <input type="search" placeholder="查找旧版原话" aria-label="查找旧版原话" ref={input}
+          value={query} onChange={event => { search(event.target.value); show(60) }} />
+        <p role="status">原文 · {records.length} 段</p>
+        {records.slice(0, limit).map((line, index) => <p key={index}>{line}</p>)}
+        {records.length > limit && <button onClick={() => show(limit + 60)}>查看更多原文</button>}
+      </>}
+      <div className="ca-actions"><button onClick={back}>返回画布库</button></div>
+    </section>
+  )
+}
+
+function Confirm({ action, back, run, busy, error, review }) {
   const { type, canvas, version } = action
   const isName = type === 'rename'
   const restoring = type === 'restore'
@@ -81,9 +141,9 @@ function Confirm({ action, back, run, busy, error }) {
     e.preventDefault()
     if (busy) return
     const id = canvas.id
-    if (restoring) return run(() => restoreVersion(id, version.id), true)
-    if (isName) return run(() => (version ? renameVersion(id, version.id, draft) : renameSession(id, draft)))
-    return run(() => (version ? removeVersion(id, version.id) : removeSession(id, canvas)))
+    if (restoring) return run(() => restoreVersion(id, version.id, version), true)
+    if (isName) return run(() => (version ? renameVersion(id, version.id, draft, version) : renameSession(id, draft, canvas)))
+    return run(() => (version ? removeVersion(id, version.id, version) : removeSession(id, canvas)))
   }
   return (
     <form className="ca-confirm" onSubmit={submit}>
@@ -101,7 +161,7 @@ function Confirm({ action, back, run, busy, error }) {
           maxLength={version ? 42 : 11}
         />
       ) : restoring ? (
-        <p>将在本机新建一个副本，保留当前画布和所有存档。打开后可以继续编辑。</p>
+        <p>将在本机新建副本，保留当前画布和所有存档。已用的提炼和配图次数不会退回。</p>
       ) : version ? (
         <p>只会移除这个版本。当前画布和其他存档会保留。删除后无法恢复。</p>
       ) : (
@@ -116,6 +176,7 @@ function Confirm({ action, back, run, busy, error }) {
         </p>
       )}
       <div className="ca-actions">
+        {restoring && <button type="button" disabled={busy} onClick={review}>本机核对</button>}
         <button autoFocus={!isName} type="button" disabled={busy} onClick={back}>
           取消
         </button>
@@ -171,6 +232,10 @@ export function Library({ close, enter, archive, showArchive }) {
     try {
       const result = await operation()
       if (open) return enter(result)
+      if (action?.type === 'backup' && result?.review) {
+        select({ type: 'review', review: result.review, version: { name: '加密备份' } })
+        return
+      }
       select(null)
       await reload()
       if (action?.type === 'backup') {
@@ -180,8 +245,8 @@ export function Library({ close, enter, archive, showArchive }) {
         }
         if (result?.editingCopy) {
           notify(result.retry
-            ? { retry: result.retry, text: '已创建旧版编辑副本，备份下载未启动。' }
-            : '已在本机创建旧版编辑副本。请确认加密备份已保存，在旧版只编辑副本。')
+            ? { retry: result.retry, text: '已创建旧版编辑副本，备份下载未启动。请先保留备份，再切换旧版。' }
+            : '已创建旧版编辑副本，存档历史中保留了「旧版编辑前」。请确认备份已保存，在旧版只打开刚命名的副本。')
         } else {
           notify(action.canvas ? '已请求下载，请确认备份文件已保存。' : '已恢复为新副本，原画布未更改。')
         }
@@ -233,8 +298,11 @@ export function Library({ close, enter, archive, showArchive }) {
       </header>
       {action?.type === 'backup' ? (
         <CanvasBackup canvas={action.canvas} {...{ back, run, busy, error }} />
+      ) : action?.type === 'review' ? (
+        <VersionReview {...{ action, back }} />
       ) : action ? (
-        <Confirm {...{ action, back, run, busy, error }} />
+        <Confirm {...{ action, back, run, busy, error }}
+          review={() => ask('review', action.canvas, action.version)} />
       ) : (
         <>
           <button className="ca-auditions" onClick={() => showArchive(true)} disabled={busy}>
@@ -304,7 +372,8 @@ export function Library({ close, enter, archive, showArchive }) {
               return (
                 <article key={row.id} className="ca-item" data-open={show}>
                   <div className="loom-session">
-                    <button disabled={busy} onClick={() => run(() => loadSession(row.id), true)}>
+                    <button disabled={busy} onClick={() => row.workReadOnly
+                      ? ask('review', row) : run(() => loadSession(row.id), true)}>
                       <Layers size={18} />
                       <span>
                         <strong title={row.restoredFrom ? '恢复自「' + row.restoredFrom + '」' : row.title}>
@@ -312,12 +381,13 @@ export function Library({ close, enter, archive, showArchive }) {
                           {row.restoredFrom && (row.restoredFrom === '旧版编辑副本' ? ' · 旧版编辑副本' : '·副本')}
                         </strong>
                         <small>
+                          {row.workReadOnly && '格式不兼容 · 仅本机核对 · '}
                           {when(row.updated)} · {row.topics} 个话题{row.prepared && ' · 备用文档'}
                         </small>
                       </span>
                     </button>
                     <button
-                      disabled={busy}
+                      disabled={busy || row.workReadOnly}
                       aria-label={'重命名画布' + row.title}
                       title="重命名画布"
                       onClick={() => ask('rename', row)}
@@ -325,7 +395,7 @@ export function Library({ close, enter, archive, showArchive }) {
                       <Pencil size={15} />
                     </button>
                     <button
-                      disabled={busy}
+                      disabled={busy || row.workReadOnly}
                       aria-label={'删除' + row.title}
                       title="删除画布"
                       onClick={() => ask('delete', row)}
@@ -346,10 +416,11 @@ export function Library({ close, enter, archive, showArchive }) {
                   </button>
                   {show && (
                     <section aria-label="存档历史" className="ca-history">
-                      <button className="ca-backup-link" disabled={busy} onClick={() => ask('backup', row)}>
+                      <button className="ca-backup-link" disabled={busy || row.workReadOnly} onClick={() => ask('backup', row)}>
                         <Download size={14} />加密备份当前画布
                       </button>
-                      {!row.versions.length && (
+                      {!row.workReadOnly && <p>要用旧版编辑，请在加密备份中先创建旧版编辑副本，保留原画布。</p>}
+                      {!row.workReadOnly && !row.versions.length && (
                         <p>还没有命名存档。打开画布，点击底部「存档」保存当前版本。</p>
                       )}
                       {versions.map((v) => (
@@ -359,6 +430,7 @@ export function Library({ close, enter, archive, showArchive }) {
                             <button
                               title="重命名存档"
                               aria-label={'重命名存档' + v.name}
+                              disabled={busy || row.workReadOnly}
                               onClick={() => ask('rename', row, v)}
                             >
                               <Pencil size={14} />
@@ -366,6 +438,7 @@ export function Library({ close, enter, archive, showArchive }) {
                             <button
                               title="删除存档"
                               aria-label={'删除存档' + v.name}
+                              disabled={busy || row.workReadOnly}
                               onClick={() => ask('delete', row, v)}
                             >
                               <Trash2 size={14} />
@@ -382,10 +455,13 @@ export function Library({ close, enter, archive, showArchive }) {
                           )}
                           <div className="ca-row">
                             <Facts item={v} />
-                            <button className="ca-restore" onClick={() => ask('restore', row, v)}>
-                              <Undo2 size={14} />
-                              恢复为副本
-                            </button>
+                            <button className="ca-review-local" onClick={() => ask('review', row, v)}>本机核对</button>
+                            {v.reviewOnly || row.workReadOnly ? <small>仅供讲者查看</small> : (
+                              <button className="ca-restore" onClick={() => ask('restore', row, v)}>
+                                <Undo2 size={14} />
+                                恢复为副本
+                              </button>
+                            )}
                           </div>
                         </div>
                       ))}

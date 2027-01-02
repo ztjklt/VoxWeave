@@ -1,6 +1,7 @@
 import { matchingSections } from './presentationMaterials.js'
 import { hiddenSpeech } from './speechRelations.js'
 import { explicitRemoval } from './withdrawal.js'
+import { containsTerm } from './terms.js'
 
 // The document and speaker's notes stay on the desk. Send a small, ordered
 // intersection with the current public utterance, never a future claim.
@@ -20,18 +21,19 @@ export function speakerGuide(doc, text) {
   if (!section?.share || section.private || hiddenSpeech(section.text)) return
   const keys = new Set()
   const heard = text.toLowerCase()
+  const whole = section.title + ' ' + section.text
   function remember(value) {
     if (
       keys.size < 8 &&
       /^[\p{L}][\p{L} .+-]{1,23}$/u.test(value) &&
       !noise.test(value) &&
-      heard.includes(value.toLowerCase())
+      containsTerm(heard, value.toLowerCase()) &&
+      containsTerm(whole, value)
     )
       keys.add(value)
   }
-  const whole = section.title + ' ' + section.text
   for (const t of doc.terms || []) {
-    if (t.selected && whole.includes(t.name)) remember(t.name)
+    if (t.selected) remember(t.name)
   }
   if (words) {
     for (const { segment, isWordLike } of words.segment(whole)) {

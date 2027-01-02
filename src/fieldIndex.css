@@ -78,6 +78,21 @@
   font-size: 1.4em;
 }
 .field-index-pages button:disabled {opacity: .45}
+.field-index-box header[data-later] {
+  gap: .3em;
+  padding-inline: 0;
+  white-space: nowrap;
+}
+.field-index-box header[data-later] .field-index-pages { gap: .24em }
+.field-index-box header [data-new-point] {
+  color: var(--directory-active);
+  font-size: max(14px,.88em);
+  font-weight: 650;
+  padding: .18em .24em;
+  min-height: 24px;
+  border-radius: .28em;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
 .field-index-entries {
   display: grid;
   grid-auto-flow: column;
@@ -101,6 +116,15 @@
   font: 620 max(12px,.72em)/1 system-ui, sans-serif;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+.field-index-entry .index-place {
+  display: block;
+  margin-top: .25em;
+  font: 600 max(11px, .86em)/1.16 system-ui, "PingFang SC", sans-serif;
+  white-space: nowrap;
+}
+.field-index-entry [data-index-item] > span:has(.index-place) {
+  min-width: 2.1em;
 }
 .field-index-entry[data-place] {
   color: var(--directory-active);
@@ -159,6 +183,7 @@
 }
 .field-index-points ol {
   flex: 1 1 auto;
+  min-height: 0;
   margin: 0;
   padding: 0 .6em 0 2.5em;
   overflow: auto;
@@ -171,8 +196,42 @@
   padding: .72em .5em;
   border-bottom: 1px solid var(--directory-rule);
   overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: max(16px, 1.07em);
   line-height: 1.5;
 }
+.field-index-points button[data-recall] {
+  --recall-color: var(--directory-active);
+  background: color-mix(in srgb, var(--recall-color) 8%, transparent);
+  box-shadow: inset .16em 0 var(--recall-color);
+}
+.field-index-points button[data-recall="previous"] {
+  --recall-color: var(--directory-old);
+  background: transparent;
+  box-shadow: none;
+}
+.field-index-points button[data-recall="recent"] { background: color-mix(in srgb, var(--recall-color) 14%, transparent) }
+.field-index-points .index-words { display: block; min-width: 0 }
+.field-index-points .index-words > b {
+  display: inline-block;
+  margin-right: .55em;
+  font: 650 max(14px,.88em)/1.42 system-ui, sans-serif;
+  color: var(--recall-color);
+  white-space: nowrap;
+}
+.field-index-points .index-words > b::before {
+  content: '';
+  display: inline-block;
+  width: .55em; height: .55em;
+  margin: 0 .42em .08em .1em;
+  border-radius: 50%;
+  background: currentColor;
+}
+.field-index-points [data-recall="previous"] .index-words > b::before {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+.field-index-points [data-recall="recent"] .index-words > b::before { border-radius: 0 }
 .field-index-pins {
   position: absolute;
   left: 0;
@@ -205,6 +264,59 @@
 }
 .field-index-pins button:enabled:hover {box-shadow: 0 0 0 3px var(--directory-active)}
 .field-root:not([data-index-rest]) ~ .field-reading-index {visibility: hidden}
+
+/* The number has the same face on the paper and in the reading column.
+   Paint outside the digits, leaving the title's flex basis untouched. */
+.field-reading-index[data-ink-list] .field-index-box .field-index-entry [data-index-item] > span::before {
+  content: none;
+}
+.field-reading-index[data-ink-list] .field-index-entry .index-serial {
+  display: block;
+  margin-inline: auto;
+  width: max-content;
+  min-width: 1.7em;
+  border-radius: 46% 54% 41% 56% / 57% 44% 55% 42%;
+  box-shadow: 0 0 0 1.4px currentColor;
+}
+.field-reading-index[data-ink-list] .field-index-entry[data-place="current"] .index-serial {
+  color: var(--directory-paper);
+  background: var(--directory-active);
+  box-shadow: 0 0 0 1.5px var(--directory-active);
+}
+.field-reading-index[data-ink-list] .field-index-entry[data-place="previous"] .index-serial {
+  border-radius: 16% 7% 19% 8%;
+  box-shadow: none;
+  outline: 1.5px dashed currentColor;
+}
+.field-index-entry .index-direction {
+  display: block;
+  margin: .36em -.15em 0;
+  white-space: nowrap;
+  color: var(--directory-caption);
+  font: 500 max(11px, .86em)/1.16 system-ui, "PingFang SC", sans-serif;
+}
+.field-reading-index[data-ink-list] .field-index-entry[data-echo]:not([data-place]) .index-serial,
+.field-reading-index[data-ink-list] .field-index-pins [data-index-pin][data-echo]:not([data-place]) {
+  background: color-mix(in srgb, var(--stain) 16%, var(--directory-paper));
+}
+
+/* Trace only the chosen branch's existing ink and displaced leader. */
+.field-reading-index .field-index-pins .index-branch {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8px;
+  opacity: .85;
+}
+.field-reading-index[data-ink-list] .field-index-pins [data-paired] line {
+  stroke: var(--stain);
+  stroke-width: 2.25px;
+  stroke-opacity: 1;
+}
+.field-reading-index[data-ink-list] .field-index-pins [data-paired] circle {
+  fill: var(--stain);
+  stroke: var(--directory-paper);
+  stroke-width: 1px;
+}
 
 /* In dense maps a two-pixel line of text cannot be read. Draw the footprint
    and links of each real card, keep approved images and location marks. The
@@ -244,6 +356,14 @@
 .field-index-pins line[data-place="previous"] { stroke: var(--directory-old) }
 
 .field-index-box .index-token {white-space: nowrap; word-break: keep-all}
+.field-index-points .index-token {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
 .field-root[data-map-directory][data-index-rest] .field-layer
 .field-node:has(img):not(.is-cover) .field-piece :not(img):not(:has(img)) {visibility: hidden !important}
 
@@ -253,3 +373,55 @@
   transition: none;
 }
 .field-reading-index .field-index-entry > [data-index-item] {justify-content: flex-start}
+
+.field-index-points > button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4em;
+}
+.field-index-points > button small {
+  color: var(--directory-caption);
+  font: 520 max(12px, .8em)/1.4 system-ui, sans-serif;
+}
+.field-index-points > button[data-index-heading] {
+  font: 680 max(16px, 1.04em)/1.4 "Songti SC", "Microsoft YaHei", serif;
+  padding: .36em .7em;
+  max-height: 42%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  overscroll-behavior: contain;
+}
+.field-index-points > button[data-index-heading] .index-words {flex: 1 1 8em}
+.field-index-points li button.index-illustrated {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .8em;
+  padding-block: .43em;
+}
+.field-index-points .index-illustrated > span {
+  min-width: 0;
+  text-align: start;
+}
+.field-index-points .index-illustrated em {
+  font-style: normal;
+  color: var(--directory-old);
+  font-weight: 660;
+  text-decoration: underline;
+  text-decoration-thickness: .07em;
+  text-underline-offset: .22em;
+}
+.field-index-points .index-illustrated .directory-plate {
+  display: block;
+  flex: 0 0 auto;
+  width: min(28%,4.4em);
+  height: auto;
+  aspect-ratio: 8 / 7;
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .field-index-points .index-illustrated .directory-plate { display: none; }
+}

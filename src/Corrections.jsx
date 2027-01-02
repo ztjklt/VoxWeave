@@ -1,11 +1,11 @@
 import React, { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Scissors, Search, Pencil, ChevronUp, ChevronDown, ArrowRight, ListTree } from 'lucide-react'
-import { splitAt, reviewMatches } from './corrections.js'
-import { outlineCorrection } from './outlineCorrection.js'
+import { splitAt, reviewMatches, recoveryQueue } from './corrections.js'
+import { outlineCorrection, pendingNameHeading } from './outlineCorrection.js'
 import { speakerCheckFrom, speakerReviewLabel } from './listen.js'
 import './corrections.css'
 
-function OutlinePreview({ plan, draft, update, priorReview }) {
+function OutlinePreview({ plan, draft, update, priorReview, pending }) {
   const [editing, edit] = useState(false)
   if (!plan.entries.length) return <small>提纲要点未变，保留原有节点。</small>
   return (
@@ -17,7 +17,7 @@ function OutlinePreview({ plan, draft, update, priorReview }) {
         </span>
         <button onClick={() => edit(!editing)}>{editing ? '收起编辑' : '调整'}</button>
       </div>
-      {plan.entries.map(({ key, topic, heading, limit, before, value }) => {
+      {plan.entries.map(({ key, topic, heading, limit, before, value, suggestion }) => {
         const next = draft.overrides?.[key] ?? value ?? before
         return (
           <div className="correction-point" key={key}>
@@ -25,9 +25,17 @@ function OutlinePreview({ plan, draft, update, priorReview }) {
               {heading ? '分支标题' : topic}
               {!value && ' · 待核对'}
             </small>
+            {pending?.key === key && (
+              <small role="status">
+                {suggestion && !draft.overrides?.[key]
+                  ? '请确认新标题。其他段落的原话保持不变。'
+                  : '请填写新的、未占用的公开标题。'}
+              </small>
+            )}
             {editing || !value ? (
               <input
                 aria-label={(heading ? '校对标题 · ' : '校对要点 · ') + topic}
+                aria-invalid={pending?.key === key || undefined}
                 maxLength={limit}
                 value={next}
                 onChange={(e) =>
@@ -45,6 +53,22 @@ function OutlinePreview({ plan, draft, update, priorReview }) {
                 <ins>{next}</ins>
               </div>
             )}
+            {suggestion && next !== suggestion && (
+              <button
+                type="button"
+                className="correction-heading-choice"
+                onClick={(e) => {
+                  // Keep keyboard users at the field when the choice goes away.
+                  e.currentTarget.parentElement?.querySelector('input')?.focus()
+                  update({ overrides: { ...draft.overrides, [key]: suggestion }, checked: false })
+                }}
+              >
+                标题用「{suggestion}」
+              </button>
+            )}
+            {suggestion && next === suggestion && (
+              <small role="status">已填入新标题。其他段落的原话保持不变。</small>
+            )}
           </div>
         )
       })}
@@ -52,7 +76,8 @@ function OutlinePreview({ plan, draft, update, priorReview }) {
         <label className="correction-review">
           <input
             type="checkbox"
-            checked={!!draft.checked}
+            disabled={!!pending}
+            checked={!!draft.checked && !pending}
             onChange={(e) => update({ checked: e.target.checked })}
           />
           <span>我已核对标为「待核对」的内容</span>
@@ -65,7 +90,7 @@ function OutlinePreview({ plan, draft, update, priorReview }) {
   )
 }
 
-export function Corrections({ rows, session, draft, change, save, blocked, highlight, compact = false }) {
+export function Corrections({ rows, session, draft, change, save, blocked, highlight, spelling, trySpelling, compact = false }) {
   const input = useRef()
   const [notice, setNotice] = useState('')
   const original = rows[draft.index]
@@ -73,7 +98,8 @@ export function Corrections({ rows, session, draft, change, save, blocked, highl
   const count = rows.filter((r) => r.speaker === original.speaker).length
   const split = typeof draft.second === 'string'
   const plan = session && outlineCorrection(session, draft)
-  const awaiting = plan?.review && !draft.checked
+  const pending = pendingNameHeading(session, plan, draft)
+  const awaiting = !!pending || (plan?.review && !draft.checked)
   const update = (patch) => {
     setNotice('')
     // An approval and its local text overrides belong to this exact revision.
@@ -101,6 +127,7 @@ export function Corrections({ rows, session, draft, change, save, blocked, highl
   const changed = split || draft.speaker.trim() !== (original.speaker || '') || draft.text !== original.text
   function commit() {
     if (blocked || !changed) return
+    if (pending) return setNotice('请先填写新的公开标题。')
     if (awaiting) return setNotice('请先核对提纲中的要点。')
     try {
       save()
@@ -166,6 +193,25 @@ export function Corrections({ rows, session, draft, change, save, blocked, highl
         value={draft.text}
         onChange={(e) => update({ text: e.target.value })}
       />
+      {spelling && !changed && !blocked && (
+        <div className="spelling-clue">
+          <span>
+            <small>本场第 {spelling.index + 1}{spelling.support ? '、' + (spelling.support.index + 1) : ''} 段有近音写法</small>
+            {spelling.heard}<ArrowRight size={14} aria-hidden="true" /><strong>{spelling.spelling}</strong>
+          </span>
+          <button
+            type="button"
+            aria-label={'将“' + spelling.heard + '”改成“' + spelling.spelling + '”，仅修改校对草稿'}
+            onClick={() => {
+              const text = trySpelling?.()
+              if (!text) return setNotice('原话已更新，请重新核对。')
+              update({ text, nameRange: [spelling.start, spelling.start + spelling.spelling.length] })
+            }}
+          >
+            改入草稿
+          </button>
+        </div>
+      )}
       {compact ? null : split ? (
         <>
           <input
@@ -196,7 +242,7 @@ export function Corrections({ rows, session, draft, change, save, blocked, highl
           从光标拆成两段
         </button>
       )}
-      {plan && <OutlinePreview plan={plan} draft={draft} update={update} priorReview={session.needsReview} />}
+      {plan && <OutlinePreview pending={pending} plan={plan} draft={draft} update={update} priorReview={session.needsReview} />}
       {!plan &&
         session?.outline.length > 0 &&
         draft.text !== original.text &&
@@ -244,11 +290,18 @@ export function TranscriptReview({
   save,
   blocked,
   open,
+  hearing,
+  pinning,
+  spelling,
+  trySpelling,
+  inspectName,
   related,
   checks,
   openSpeakerCheck,
   notes,
   unpublished,
+  dismissNotice,
+  choiceApplied,
   selectRevision,
   retryRecord,
   canRetryLive = false,
@@ -257,18 +310,36 @@ export function TranscriptReview({
   const [speaker, choose] = useState(null)
   const [pending, filterPending] = useState(false)
   const [missed, filterMissed] = useState(false)
-  const missing = useMemo(
-    () => (unpublished?.size ? rows.filter((r) => unpublished.has(r)).length : 0),
-    [rows, unpublished],
-  )
+  const recovery = useMemo(() => recoveryQueue(rows, unpublished), [rows, unpublished])
+  const missing = recovery.waiting.size
+  const checked = !missing && recovery.chosen.size > 0
+  const queue = checked ? recovery.chosen : recovery.waiting
+  const recoveryButton = useRef(null)
+  useEffect(() => {
+    if (missed && !missing && !checked) filterMissed(false)
+  }, [missed, missing, checked])
+  // A duplicate floating prompt can cover the very choices it refers to.
+  // Dismiss just that message once the same instruction is in this panel.
+  const shownPrompt = useRef(null)
+  useEffect(() => {
+    if (draft || !selectRevision || !recovery.choices) {
+      shownPrompt.current = null
+      return
+    }
+    const entry = recovery.prompt
+    if (entry?.reason && entry !== shownPrompt.current) {
+      shownPrompt.current = entry
+      dismissNotice?.(entry.reason)
+    }
+  }, [dismissNotice, draft, recovery, selectRevision])
   const [current, select] = useState(0)
   const names = useMemo(() => [...new Set(rows.map((row) => row.speaker || ''))], [rows])
   const matches = useMemo(
     () =>
       reviewMatches(rows, { query, speaker, pending }).filter(
-        (hit) => !missed || !unpublished || unpublished.has(rows[hit.index]),
+        (hit) => !missed || !unpublished || queue.has(hit.index),
       ),
-    [rows, query, speaker, pending, missed, unpublished],
+    [rows, query, speaker, pending, missed, unpublished, queue],
   )
   const filtered = !!query.trim() || speaker !== null || pending || !!(missed && unpublished)
   const position = Math.max(
@@ -276,6 +347,11 @@ export function TranscriptReview({
     matches.findIndex((m) => m.index >= current),
   )
   const selected = matches[position]?.index
+  const revisionOptions = useRef(null)
+  const showChoices = missed && !draft && selected != null && !!unpublished?.get(rows[selected])?.choices?.length
+  useLayoutEffect(() => {
+    if (showChoices) revisionOptions.current?.scrollIntoView({ block: 'nearest' })
+  }, [selected, showChoices])
   const buttons = useRef([])
   const top = useRef(null)
   const target = useRef(null)
@@ -334,6 +410,8 @@ export function TranscriptReview({
       event.preventDefault()
       if (event.metaKey || event.ctrlKey) {
         if (!blocked && selected != null) open(selected)
+        else if (selected != null && pinning?.targets.get(rows[selected])?.index === selected)
+          pinning.pinRow(rows[selected], selected)
       } else next(event.shiftKey ? -1 : 1)
     }
     if (event.key === 'Escape') {
@@ -385,9 +463,11 @@ export function TranscriptReview({
           session={session}
           draft={draft}
           change={closeEditor}
+          spelling={spelling}
+          trySpelling={trySpelling}
           save={commit}
           blocked={blocked}
-          highlight={matches.find((m) => m.index === draft.index)?.ranges[0]}
+          highlight={draft.nameRange ?? matches.find((m) => m.index === draft.index)?.ranges[0]}
         />
       </>
     )
@@ -440,19 +520,28 @@ export function TranscriptReview({
             </button>
           )}
         </div>
-        {unpublished && (missing > 0 || missed) && (
+        {unpublished && (missing > 0 || missed || choiceApplied) && (
           <div className="outline-recovery">
-            <button
+            {(missing > 0 || missed) && <button
+              ref={recoveryButton}
+              className="recovery-toggle"
               aria-pressed={missed}
               onClick={() => {
                 filterMissed(!missed)
                 restart()
               }}
             >
-              {rows.some(r => unpublished.get(r)?.choices || unpublished.get(r)?.reviewOnly)
-                ? '待处理' : '未提炼'} {missing}
-            </button>
-            {missed && selected != null && retryRecord &&
+              {checked
+                ? '已选 ' + recovery.chosen.size
+                : (recovery.choices || recovery.review ? '待处理 ' : '未提炼 ') + missing}
+              {!!recovery.choices && (
+                <span>{blocked ? '收音和整理结束后再选' : '选择更正对象'}</span>
+              )}
+            </button>}
+            {choiceApplied && !blocked && (
+              <span className="recovery-result" role="status">已更正，点「撤销」可重选</span>
+            )}
+            {missed && !checked && selected != null && retryRecord &&
               !unpublished.get(rows[selected])?.choices && !unpublished.get(rows[selected])?.reviewOnly && (
               <button
                 disabled={blocked && !canRetryLive}
@@ -497,20 +586,34 @@ export function TranscriptReview({
       </div>
       {matches.map(({ index, ranges }) => {
         const r = rows[index]
+        const introduction = hearing?.get(r)
+        const canPin = pinning?.targets.get(r)?.index === index
+        const marked = canPin && pinning.index === index
+        const action = canPin && (marked ? '取消标记' : pinning.index != null ? '改标此句' : '标记')
         const pending = unpublished?.get(r)
         const notice = pending?.reason || pending
         return (
           <React.Fragment key={index}>
+            {introduction && introduction.index === index && (
+              <div className="lc-name-intro">
+                <span>听写名称 <strong>{introduction.name}</strong></span>
+                {canPin ? <small>点原文{action}</small> : blocked ? <small>停收并整理后可校对</small> :
+                  <button type="button" onClick={() => inspectName(introduction)}>核对用字</button>}
+              </div>
+            )}
             <button
               ref={(el) => {
                 buttons.current[index] = el
               }}
               className={'record-item' + (related?.includes(index) ? ' related' : '')}
-              title={blocked ? '收音和整理完成后可校对' : '校对这段发言'}
+              title={canPin ? marked ? action : '仅标记这一段，停收后核对' :
+                blocked ? '收音和整理完成后可校对' : '校对这段发言'}
               aria-current={filtered && index === selected ? 'true' : undefined}
-              disabled={blocked}
+              aria-pressed={canPin ? marked : undefined}
+              disabled={blocked && !canPin}
               onClick={() => {
                 select(index)
+                if (canPin) return pinning.pinRow(r, index)
                 open(index)
               }}
             >
@@ -518,29 +621,57 @@ export function TranscriptReview({
                 <small>#{index + 1}</small>
                 {r.speaker || '未署名'}　{r.at}
                 {r.to && ' – ' + r.to}
-                <Pencil size={13} />
+                {canPin ? <b className="record-pin">{action}</b> : <Pencil size={13} />}
               </span>
               {checks.length > 0 && r.speakerReview && (
                 <span className="check-speaker">待核对 · {speakerReviewLabel(r.speakerReview, notes)}</span>
               )}
-              {notice && (
+              {notice && !pending.verifiedConversion && (
                 <span className="check-speaker">
-                  {pending.localChoice ? '本场已选 · ' : pending.reviewOnly ? '待核对 · ' : pending.choices ? '待确认 · ' :
+                  {pending.localChoice ? '本场已选 · ' : pending.choices?.length ? '待确认 · ' : pending.reviewOnly ? '待核对 · ' :
                     notice.startsWith('部分已整理') ? '' : '未提炼 · '}
                   {notice}
                 </span>
               )}
               <HitText text={r.text} ranges={ranges} />
             </button>
-            {pending?.choices && selectRevision && (
-              <div className="outline-recovery" role="group" aria-label={'第 ' + (index+1) + ' 段的更正对象'}>
+            {pending?.verifiedConversion && (
+              <div className="outline-recovery verified-conversion">
+                <span>{notice}</span>
+                {rows[pending.origin] && (
+                  <button
+                    type="button"
+                    aria-label={'查看换算前的原话，第 ' + (pending.origin + 1) + ' 段'}
+                    onClick={() => {
+                      jump(pending.origin, true)
+                      buttons.current[pending.origin]?.focus({ preventScroll: true })
+                    }}
+                  >
+                    查看原话 #{pending.origin + 1}
+                  </button>
+                )}
+              </div>
+            )}
+            {pending?.choices?.length > 0 && selectRevision && (
+              <div
+                ref={index === selected ? revisionOptions : null}
+                className="outline-recovery revision-options"
+                role="group"
+                aria-label={'第 ' + (index + 1) + ' 段的更正对象'}
+              >
                 {pending.choices.map(({ label, token }, i) => (
                   <button
                     key={i}
                     type="button"
                     disabled={blocked}
                     title={blocked ? '收音和整理完成后可选择' : '只更正这一项，原话仍可查看'}
-                    onClick={() => selectRevision(index, token)}
+                    onClick={() => {
+                      // The choice buttons disappear on confirmation. Leave the
+                      // keyboard on a stable control, never on the next choice.
+                      const back = missed ? recoveryButton.current : buttons.current[index]
+                      back?.focus({ preventScroll: true })
+                      selectRevision(index, token)
+                    }}
                   >
                     {label}
                   </button>

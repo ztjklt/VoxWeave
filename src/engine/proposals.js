@@ -1,5 +1,5 @@
 import { hiddenSpeech } from '../speechRelations.js'
-import { evidenceIndex, refFor, validRef, versionKey } from './evidence.js'
+import { evidenceIndex, refFor, validRef, versionKey } from './transcript.js'
 
 export const relationLabels = Object.freeze({
   related: '关联',

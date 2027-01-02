@@ -1,7 +1,11 @@
+import { statedDirection } from './relations.js'
+import { causal, causalPair, disclaimedRelation, oralReport, quotedAt } from './claimScope.js'
+import { adjacentScope, evidenceScope, quotedScope, unprovenCause } from './transcript.js'
+
 // Independent semantic checks over versioned public points and original
 // clauses. Offsets are UTF-16 offsets into an existing, revocable turn.
 const kinds = {
-  example: ['举例', /为例|例子|举.{0,6}例|案例|例如|举例|比如|就拿|比方说|举个|譬如|典型的是/u],
+  example: ['举例', /为例|例子|例证|示例|实例|举.{0,6}例|案例|例如|举例|比如|就拿|比方说|举个|譬如|典型的是/u],
   compare: [
     '对照',
     /相似|相同|相像|类似|共性|共同点|共同之处|共同特征|一样|相比|比较|对比|对照|相较|差别|区别|差异|不同于|不同之处|不同点|相反/u,
@@ -13,8 +17,8 @@ const kinds = {
   sequence: ['先后', /第[一二三四五六七八九十\d]+步|下一步|随后|接下来|然后|接着|之后再|先.{1,80}再/u],
   application: ['应用', /用在|应用到|应用于|用于|沿用|推广到|套用|照搬|用到|迁移到|运用到|借鉴/u],
   support: ['支持', /说明了|这说明|支持|表明|印证|证明|证实|证据|佐证|可见/u],
-  cause: ['导致', /导致|引发|造成|使得|因而|由于|因为|所以|原因是|致使/u],
-  contains: ['包含', /包括|包含|组成|分为|属于|其中之一|由.{1,50}构成/u],
+  cause: ['导致', causal],
+  contains: ['包含', /包括|包含|组成|分为|属于|其中之一|的一部分|由.{1,50}构成/u],
 }
 const similar = /相似|相同|相像|类似|共性|共同点|共同之处|共同特征|一样/u
 const unsafe =
@@ -79,7 +83,7 @@ function side(x, y, passages) {
     (p) => p.t.row.sourceId === x.row.sourceId && overlap(distinct, compact(p.context)) >= 1,
   )
   const supported = wordMatch >= 2 || nameMatch >= 2 || local || (wordMatch === 1 && distinct.length <= 3)
-  return { supported, local, distinct }
+  return { supported, local, distinct, literal: compact(x.p.text) }
 }
 // Locally recover the order of literals on the two sides of a connective.
 // With separate turns use the speaker's sequence; do not use id numbering.
@@ -98,6 +102,42 @@ function precedence(a, b, left, right, spans, token) {
   }
   return Math.sign(b.pos - a.pos)
 }
+// Read the grammatical operands of the actual causal statement. The
+// order in which two topics were first drawn is never evidence. In
+// particular the predicate in "B 由 A 造成" follows *both* arguments.
+function causeOrder(spans, left, right) {
+  const markers = spans.filter(p => causal.test(p.quote))
+  if (markers.length !== 1) return 0
+  const marker = markers[0]
+  // Only two adjacent finals of one speaker can complete a predicate
+  // that starts the second final. Never borrow a word from an earlier turn.
+  let previous = ''
+  if (spans.length === 2 && marker === spans[1]) {
+    const prior = spans[0].t, current = marker.t
+    if (prior.row.speaker === current.row.speaker &&
+        (prior.row.order ?? prior.pos) + 1 === (current.row.order ?? current.pos) &&
+        prior.row.sourceId !== current.row.sourceId &&
+        current.row.text.trimStart().startsWith(marker.context.trim()) &&
+        prior.row.text.trimEnd().endsWith(spans[0].context.trimEnd()))
+      previous = spans[0].quote
+  }
+  const operands = causalPair(marker.context, marker.quote, previous)
+  if (!operands) return 0
+  const [reason, result] = operands.map(compact)
+  // In an unpunctuated final a named event followed by a time
+  // postposition is a time reference for the next event, not its cause.
+  const fit = (side, operand) => {
+    const at = operand.indexOf(side.literal)
+    if (at >= 0 && /^(?:之|以)?[前后]/u.test(operand.slice(at + side.literal.length))) return 0
+    return overlap(side.distinct, operand)
+  }
+  const cause = fit(left, reason) - fit(right, reason)
+  const effect = fit(right, result) - fit(left, result)
+  if (cause > 0 && effect > 0) return 1
+  if (cause < 0 && effect < 0) return -1
+  return 0
+}
+
 const symmetric = (k) => k === 'compare' || k === 'parallel'
 const family = (k) => (k === 'progress' ? 'sequence' : k)
 const same = (kind, a, b, c, d) => (a === c && b === d) || (symmetric(kind) && b === c && a === d)
@@ -237,7 +277,24 @@ export function evaluateProof(tuple, index, links, connections) {
     kind,
   }
   const skip = (reason, status = 'rejected') => ({ ...out, reason, status })
-  if (spans.some((p) => unsafe.test(p.context)) || [a, b].some((x) => unsafe.test(x.p.text)))
+  const directed = ['contains', 'support', 'application'].includes(kind)
+  const contested = text => {
+    const frame = evidenceScope(text)
+    return unsafe.test(text) || oralReport(text) || disclaimedRelation(text) || frame === 'rhetorical' ||
+      (kind === 'cause' && unprovenCause(text)) ||
+      (kind === 'example' && /反例|反面(?:的)?例子|反证|错误(?:示例|示范|例子|案例)/u.test(text)) ||
+      (directed &&
+        (frame === 'conditional' || frame === 'denial' || /不支持|不包含|不包括|未支持|未包含|未应用|并无|有争议/u.test(text)))
+  }
+  const endpoint = x => {
+    const text = x.row.text, at = text.indexOf(x.p.text)
+    return at >= 0 && at === text.lastIndexOf(x.p.text) ? clause(text, at, at + x.p.text.length) : text
+  }
+  if (spans.some(p => contested(p.context) || quotedAt(p.t.row.text, p.start) ||
+      adjacentScope(p.t.row.text, p.start, p.start + p.quote.length)) ||
+      [a, b].some(x => contested(x.p.text) || quotedScope(x.row.text, x.p.text) ||
+        quotedAt(x.row.text, x.row.text.indexOf(x.p.text)) ||
+        ((kind === 'cause' || kind === 'example' || directed) && contested(endpoint(x)))))
     return skip('contested')
   if (
     spans.some((p) => p.t.row.speaker && a.row.speaker && p.t.row.speaker !== a.row.speaker) ||
@@ -268,11 +325,27 @@ export function evaluateProof(tuple, index, links, connections) {
             r.t.row.sourceId === [...index.values()].find((n) => n.p.text === e.statement)?.row.sourceId,
         ),
     )
+  let direction
+  if (marker && strength === 'explicit') {
+    if (kind === 'cause') direction = causeOrder(spans, left, right)
+    if (directed) direction = statedDirection(kind, marker.context, a.p.text, b.p.text)
+    if (kind === 'example') {
+      // In "X 是 Y 的例子" both arguments precede the cue. A suffix
+      // match cannot distinguish that from the reverse proposal.
+      const literal = statedDirection(kind, marker.context, a.p.text, b.p.text)
+      if (literal === -1) return skip('reversed-case')
+      if (literal === 1) direction = literal
+    }
+  }
+  if (direction !== undefined) {
+    if (direction < 0) return skip('reversed-direction')
+    if (!direction) return skip('unclear-direction', 'pending')
+  }
   if ((existing || crossMatch) && marker) return skip(existing ? 'same-points' : 'same-claim', 'corroborates')
   // An exact existing edge and evidence local to both endpoints need
   // no second insertion. This says nothing about the cue's sufficiency
   // to publish a previously unknown relationship.
-  if (existing && left.local && right.local && strength === 'explicit')
+  if (existing && kind !== 'cause' && left.local && right.local && strength === 'explicit')
     return skip('same-points', 'corroborates')
   if (!left.supported || !right.supported) return skip('unresolved-endpoint', 'pending')
   if (strength === 'inferred') {
@@ -282,7 +355,7 @@ export function evaluateProof(tuple, index, links, connections) {
     return skip('context-only', 'affinity')
   }
   if (!marker) return skip('no-explicit-cue', 'pending')
-  const order = precedence(a, b, left, right, spans, cue)
+  const order = kind === 'cause' ? direction : precedence(a, b, left, right, spans, cue)
   // Explicit relation verbs have a direction. A rhetorical question, a
   // same-paragraph coincidence or two weak references cannot establish it.
   switch (kind) {
@@ -308,6 +381,7 @@ export function evaluateProof(tuple, index, links, connections) {
       const intro =
         /(?:拿|用|以).{1,26}(?:案例|个案|事例|例子).{0,5}(?:分享|说一下|介绍|来讲)$|(?:分享|介绍|讲述).{1,30}(?:例子|故事|经历|案例)$|从.{1,32}说起$/u
       if (intro.test(a.p.text) || intro.test(b.p.text)) return skip('presentation-only', 'pending')
+      if (direction === 1) break
       const before = marker.context.slice(0, marker.context.search(cue))
       const subject = marker.context.slice(marker.context.search(cue))
       const aligns = (x) => overlap(x.distinct, compact(subject))
@@ -320,39 +394,13 @@ export function evaluateProof(tuple, index, links, connections) {
       if (a.pos === b.pos && aligns(left) === 0) return skip('case-not-grounded', 'pending')
       break
     }
-    case 'cause':
     case 'support':
     case 'contains':
     case 'application': {
-      // When the speaker gives the result first ("B, because A"), require
-      // both distinct subjects on the correct sides of the same connective.
-      if (kind === 'cause' && !/所以|导致|造成|引发|致使|使得/u.test(quoted)) {
-        const cause = marker.quote.match(/^(.{2,90}?)(?:是?因为|由于)(.{2,90})$/u)
-        if (
-          cause &&
-          overlap(right.distinct, compact(cause[1])) > 0 &&
-          overlap(left.distinct, compact(cause[2])) > 0 &&
-          order === -1
-        )
-          break
-        if (
-          cause &&
-          overlap(left.distinct, compact(cause[1])) > 0 &&
-          overlap(right.distinct, compact(cause[2])) > 0 &&
-          order === 1
-        )
-          return skip('reversed-direction')
-      }
-      const reversed =
-        kind === 'contains'
-          ? /属于|其中之一/u.test(marker.quote)
-          : kind === 'cause'
-            ? /原因是/u.test(marker.quote)
-            : false
+      if (direction === 1) break
+      const reversed = kind === 'contains' && /属于|其中之一/u.test(marker.quote)
       if ((reversed && order > 0) || (!reversed && order < 0)) return skip('reversed-direction')
       if (order === 0) return skip('unclear-direction', 'pending')
-      if (kind === 'cause' && !/导致|造成|引发|致使|使得|原因是|(?:因为|由于).{2,90}所以/u.test(quoted))
-        return skip('insufficient-cause', 'pending')
       break
     }
   }

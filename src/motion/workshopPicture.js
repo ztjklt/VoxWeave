@@ -1,3 +1,5 @@
+import { picturePlates } from './picturePlates.js'
+
 // A tiny mechanical letterpress. A single clock controls the paper, the
 // print carriage and the two arms so seeks, live playback and still exports
 // can all draw a complete frame without replaying the preceding ones.
@@ -111,7 +113,6 @@ function glint({ g, path }, x, y, r, c = brass) {
 // Reuse the inked layers, not the animation. Browsers can retain five
 // small plates at twice the working scale. The vector fallback is also
 // available to print contexts with no offscreen surface.
-const sheets = new WeakMap()
 function sheet(b, paint, x, y, w, h) {
   const g = b.g
   const Surface =
@@ -121,8 +122,7 @@ function sheet(b, paint, x, y, w, h) {
         ? g.canvas.constructor
         : null
   if (!Surface || !g.drawImage) return paint(b)
-  if (!sheets.has(Surface)) sheets.set(Surface, new Map())
-  const map = sheets.get(Surface)
+  const map = picturePlates(Surface).workshop
   if (!map.has(paint)) {
     const surface = new Surface(2 * w, 2 * h)
     const c = surface.getContext('2d')

@@ -1,7 +1,9 @@
 import { api as call, isDesktop, isCloud } from './ai.js'
 import { levelFromRms } from './listen.js'
+import { releaseCaptureInput } from './releaseCapture.js'
 import { microphoneLink } from './recording.js'
 import worklet from './pcm.js?raw'
+import { inputStartup } from './inputStartup.js'
 
 export function microphone(
   service,
@@ -17,6 +19,8 @@ export function microphone(
 ) {
   let context,
     stream,
+    track,
+    source,
     link,
     disconnected,
     stopTimer,
@@ -25,20 +29,45 @@ export function microphone(
     closed = false,
     reconnecting = false,
     stopping = false
+  const ended = () => interrupted('麦克风已断开，已停止收音')
+  const processorError = () => interrupted('麦克风处理异常，已停止收音', true)
+  const startup = inputStartup(meta.onInput, setTimeout, clearTimeout)
+  const available = () => track?.readyState === 'live' && track.enabled && !track.muted && context?.state === 'running'
+  const checkDevice = () => {
+    if (!available()) startup.blocked()
+  }
+  function observePacket(data) {
+    if (stopping || !(data instanceof ArrayBuffer)) return
+    const active = available()
+    if (!active) startup.blocked()
+    startup.packet(data.byteLength, active)
+  }
   const release = () => {
-    inputClock?.detach()
-    stream?.getTracks().forEach((t) => t.stop())
-    worker?.disconnect()
-    context?.close().catch(() => {})
-    context = null
+    clearTimeout(stopTimer)
+    startup.stop()
+    // An input revoked by the OS must not prevent the rest of teardown.
+    try { track?.removeEventListener?.('mute', checkDevice) } catch {}
+    try { context?.removeEventListener?.('statechange', checkDevice) } catch {}
+    // Take only what we own now. A late getUserMedia resolution after
+    // cancellation still has to release its stream, even on a second call.
+    const owned = { inputClock, track, ended, worker, processorError, source, stream, context }
+    inputClock = track = worker = source = stream = context = null
+    releaseCaptureInput(owned)
   }
   const close = (msg) => {
     if (closed) return
     closed = true
     release()
-    clearTimeout(stopTimer)
-    link?.cancel()
-    finish(msg || disconnected)
+    // Only final completion or cancellation severs the Studio callbacks.
+    // Keep them during backoff and while the last transcript is pending.
+    const done = finish
+    const transport = link
+    link = report = finish = meter = captions = contextPayload = hints = meta = null
+    try {
+      transport?.cancel()
+    } finally {
+      done(msg || disconnected)
+    }
   }
   function interrupted(message, processor = false) {
     if (closed || stopping) return
@@ -51,6 +80,7 @@ export function microphone(
     })
     if (!processor) return stop()
     stopping = true
+    startup.stop()
     report({ stopping: true })
     drain()
   }
@@ -63,6 +93,7 @@ export function microphone(
       const localMic = isDesktop && (service === 'whisper' || service === 'whisper-speakers')
       context = new AudioContext({ sampleRate: 24000, ...(localMic && { latencyHint: 0.04 }) })
       await context.resume()
+      if (closed) return
       const url = URL.createObjectURL(new Blob([worklet], { type: 'text/javascript' }))
       try {
         await context.audioWorklet.addModule(url)
@@ -85,8 +116,11 @@ export function microphone(
         release()
         return
       }
-      stream.getAudioTracks()[0].onended = () => interrupted('麦克风已断开，已停止收音')
-      link = microphoneLink({
+      track = stream.getAudioTracks()[0]
+      track.onended = ended
+      track.addEventListener?.('mute', checkDevice)
+      context.addEventListener?.('statechange', checkDevice)
+      const transport = microphoneLink({
         service,
         rehearsal: meta.rehearsal === true,
         hints,
@@ -96,22 +130,34 @@ export function microphone(
         speakers: meta.speakers,
         finish: close,
         report(item) {
+          if (closed) return
           if (item.reconnecting) reconnecting = true
           if (item.restart) reconnecting = false
           if (item.stopping) stopping = true
           if (item.limit) release()
+          if (stopping) startup.stop()
+          else if (item.reconnecting) startup.reconnecting()
+          else if (!reconnecting && (item.ready || item.restart)) {
+            startup.connected()
+            checkDevice()
+          } else if (!reconnecting && !item.vocabularyBoundary && !item.replayed && Number.isFinite(item.elapsed)) {
+            if (available()) startup.progress(item.elapsed)
+            else startup.blocked()
+          }
           report(item)
           if (item.ready || item.final || item.restart || item.changedVocabulary) link?.updateContext(contextPayload())
         },
         start() {
+          if (closed) return
           try {
             inputClock = captions?.timing?.attach(() => context?.currentTime * 1000)
             worker = new AudioWorkletNode(context, 'mic-frames', {
               processorOptions: { meter: true, clock: !!inputClock },
             })
             worker.port.onmessage = ({ data }) => {
-              if (closed) return
+              if (closed || !worker) return
               if (data === 'stop') return drain()
+              observePacket(data)
               if (data instanceof ArrayBuffer) return link.frame(data)
               const rms = typeof data === 'number' ? data : data?.rms
               if (!Number.isFinite(rms) || rms < 0) return
@@ -120,13 +166,16 @@ export function microphone(
               meter.current?.style.setProperty('--strength', String(strength))
               if (!stopping && !reconnecting) captions?.level(strength)
             }
-            worker.addEventListener('processorerror', () => interrupted('麦克风处理异常，已停止收音', true))
-            context.createMediaStreamSource(stream).connect(worker).connect(context.destination)
+            worker.addEventListener('processorerror', processorError)
+            source = context.createMediaStreamSource(stream)
+            source.connect(worker).connect(context.destination)
           } catch {
             close('麦克风处理器启动失败，请重试')
           }
         },
       })
+      // The link can synchronously finish if opening fails.
+      if (!closed) link = transport
     } catch (e) {
       if (e.name === 'NotAllowedError') close('未获麦克风权限，请在系统隐私设置中允许使用麦克风后重试')
       else if (e.name === 'NotFoundError') close('没有找到麦克风，请连接设备后重试')
@@ -134,14 +183,15 @@ export function microphone(
     }
   }
   function drain() {
-    clearTimeout(stopTimer)
+    if (closed || !worker) return
     release()
     link?.stop()
   }
   function stop() {
-    if (!worker) return close()
     if (stopping || closed) return
+    if (!worker) return close()
     stopping = true
+    startup.stop()
     report({ stopping: true })
     // A detached device can suspend the worklet before its 'stop' reply.
     stopTimer = setTimeout(drain, 400)
@@ -153,6 +203,8 @@ export function microphone(
     stop,
     changeVocabulary: () => link?.changeVocabulary() ?? false,
     updateContext(payload) {
+      // Material access may be withdrawn while the input device opens.
+      if (!link && typeof payload?.hints === 'string') hints = payload.hints
       link?.updateContext(payload)
     },
   }

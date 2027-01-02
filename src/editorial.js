@@ -1,3 +1,4 @@
+import { namingOnly } from './namingOrigin.js'
 import { lakeAsset, rootAsset, coverFor } from './model.js'
 import { catalogue as artworks } from './inkArt.js'
 import { chartFor } from './live.js'
@@ -89,6 +90,9 @@ export function matchPhotos(s, emphasis = {}, reactions = {}, localHits = new Se
     })) {
       // A local print reserved by another branch still counts as a match.
       localHits.add(label)
+      if (!candidate.manual && (candidate.anchor
+        ? namingOnly(candidate.anchor, label)
+        : points.some(point => namingOnly(point, label)))) continue
       if (candidate.manual || !reactions[label] || gestureIsAction(reactions[label].mood))
         matches.push(candidate)
     }

@@ -116,6 +116,7 @@ test(
     let importedFrames = 0
     await page.routeWebSocket('**/*', (ws) => {
       const importing = new URL(ws.url()).searchParams.get('live') === '0'
+      let received = 0
       // Real speech sockets send the finalized record before its matching
       // animation. Orphaned or stale frames must never form a replay.
       send = (item) => {
@@ -127,6 +128,8 @@ test(
         if (data === ' ') send({ ready: true })
         if (data === 'animation:1') page.evaluate(() => { window.__animationEnabled = true })
         if (importing && Buffer.isBuffer(data)) importedFrames++
+        if (!importing && Buffer.isBuffer(data) && data.byteLength === 4800 && ++received % 10 === 0)
+          ws.send(JSON.stringify({ elapsed: received / 10 }))
         if (importing && data === 'stop') {
           for (const i of [1, 2, 3]) send(beat(i))
           send({ end: true })
@@ -268,9 +271,12 @@ test(
           ws.send(JSON.stringify({ final: item.text, id: item.id, at: item.at }))
         ws.send(JSON.stringify(item))
       }
+      let received = 0
       ws.onMessage((data) => {
         if (data === ' ') send({ ready: true })
         if (data === 'animation:1') page.evaluate(() => { window.__animationEnabled = true })
+        if (Buffer.isBuffer(data) && data.byteLength === 4800 && ++received % 10 === 0)
+          ws.send(JSON.stringify({ elapsed: received / 10 }))
         // Let the last animation frames arrive before the socket's end frame,
         // matching the server's animation-queue drain before { end: true }.
         if (data === 'stop') setTimeout(() => send({ end: true }), 300)

@@ -307,7 +307,12 @@ function draw() {
   }
   controls()
 }
-function receive(next, version, ack) {
+let pendingPaint
+function receive(next, version, ack, cleared) {
+  // Drop the previous paint closure along with the visible map. A frozen
+  // page may otherwise retain its old drawing until a much later frame.
+  if (pendingPaint !== undefined) cancelAnimationFrame(pendingPaint)
+  pendingPaint = undefined
   const before = items.get(selected),
     old = map
   map = next
@@ -325,6 +330,20 @@ function receive(next, version, ack) {
     added = 0
     mode = 'follow'
     activeTap = null
+    // A detached tree alone does not show that the replacement has reached
+    // layout. Confirm a visible, empty pane on the next render opportunity
+    // before the protocol starts its two presentation frames. Receiving a
+    // newer version cancels this callback like a normal paint.
+    if (cleared && document.visibilityState === 'visible' && !document.hidden) {
+      pendingPaint = requestAnimationFrame(() => {
+        pendingPaint = undefined
+        if (map || document.hidden || document.visibilityState !== 'visible' ||
+            !pane.hidden || !detail.hidden || !footer.hidden ||
+            world.firstChild || contents.firstChild || !get('zoom').hidden) return
+        const surface = get('empty')
+        if (!surface.hidden && surface.clientWidth > 0 && surface.clientHeight > 0) cleared()
+      })
+    }
     return
   }
   items = new Map(map.nodes.map((n) => [n.id, n]))
@@ -341,11 +360,12 @@ function receive(next, version, ack) {
   draw()
   info(!!before && !!after)
   centre()
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      if (document.visibilityState === 'visible' && map === next) ack?.()
-    }),
-  )
+  if (ack) pendingPaint = requestAnimationFrame(() => {
+    pendingPaint = requestAnimationFrame(() => {
+      pendingPaint = undefined
+      if (document.visibilityState === 'visible' && map === next) ack()
+    })
+  })
 }
 get('close').onclick = () => selectMode('manual')
 get('overview').onclick = () => selectMode('all')

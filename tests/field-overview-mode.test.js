@@ -30,6 +30,8 @@ test('分栏与完整切换只换取景，不加历史、不改坐标、不让�
       overviewBounds:w=>({...w.extent,w:w.extent.w*3})})
     try{
       api.update(world,{focusId:'z1'},false)
+      assert.equal(api.fitDuringReview(), undefined)
+      assert.equal(api.current.mode.focusId, 'z1')
       api.fit()
       assert.deepEqual(api.current.mode,{fit:true})
       api.switchOverview()
@@ -43,6 +45,15 @@ test('分栏与完整切换只换取景，不加历史、不改坐标、不让�
         assert.equal(api.current.mode.focusId,'z1')
       }else assert.deepEqual(api.current.mode,{fit:true})
       assert.deepEqual(positions(),start)
+      api.update({ ...world, narration:true },null,false)
+      const automatic = api.fitDuringReview()
+      if (interactive) {
+        assert.equal(api.current.mode,automatic)
+        assert.deepEqual(automatic,{ fit:true })
+        assert.equal(api.fitDuringReview(),undefined)
+        api.follow()
+        assert.equal(api.current.mode,null)
+      } else assert.equal(automatic,undefined)
     } finally {api.destroy()}
   }
 })

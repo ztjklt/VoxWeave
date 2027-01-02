@@ -1,10 +1,13 @@
+import { manualPen } from './pen/manual.js'
+import { PenStamp } from './pen/PenStamp.jsx'
 import { systemFor } from './visualSystem.js'
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { brushArrival } from './brushArt.js'
 import { portraits, localPrints } from './inkArt.js'
 import { nativeTheme } from './visualIdentity.js'
 import { printFor } from './themeArt.js'
-import { bundledArtwork } from './publicMap.js'
+import { hasPixels, isGif, stillFrame } from './artFallback.js'
+export { decodeForExport, isGif, stillFrame } from './artFallback.js'
 import './brushArt.css'
 
 export const imageTypes = 'image/png,image/jpeg,image/webp,image/avif,image/gif'
@@ -29,36 +32,23 @@ export function readImage(blob, mb = 6) {
   })
 }
 
-export const isGif = (src) => /^data:image\/gif[;,]|\.gif$/i.test(src)
-export async function stillFrame(src) {
-  if (!isGif(src)) return src
-  const img = new Image()
-  img.src = src
-  try {
-    await img.decode()
-  } catch (error) {
-    if (bundledArtwork(src)) return
-    throw error
-  }
-  const canvas = document.createElement('canvas')
-  const scale = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight))
-  canvas.width = Math.ceil(img.naturalWidth * scale)
-  canvas.height = Math.ceil(img.naturalHeight * scale)
-  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
-  return canvas.toDataURL()
+function ArtText({ alt }) {
+  return typeof alt === 'string' && alt.trim() ? <span>{alt}</span> : null
 }
 function Frozen({ src, alt, className }) {
-  const [frame, set] = useState('')
+  const [frame, set] = useState()
   useEffect(() => {
     let active = true
     stillFrame(src)
-      .then((r) => active && set(r))
-      .catch(() => {})
+      .then((r) => active && set(r || null))
+      .catch(() => active && set(null))
     return () => {
       active = false
     }
   }, [src])
-  return <img className={className} src={frame || undefined} alt={alt} draggable="false" />
+  if (frame === null) return <ArtText alt={alt} />
+  return <img className={className} data-art-still="" src={frame} alt={alt} draggable="false"
+    onError={() => set(null)} onLoad={e => { if (!hasPixels(e.currentTarget)) set(null) }} />
 }
 function GifArtwork(props) {
   const [quiet, setQuiet] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -76,32 +66,33 @@ function GifArtwork(props) {
 export function Artwork(props) {
   return isGif(props.src) ? <GifArtwork {...props} /> : <Print {...props} />
 }
-// Some older releases shipped a different set of built-in pictures. Keep
-// the published text if a local resource is missing. Never retry online.
-export async function decodeForExport(img) {
-  try {
-    await img.decode()
-  } catch (error) {
-    if (!bundledArtwork(img.getAttribute('src'))) throw error
-    img.remove()
-  }
-}
-function Print({ src, alt, visuals, fieldClass }) {
-  const ref = useRef(null)
+function Print({ src, alt, visuals, fieldClass, preservePixels }) {
   // InfiniteStage already selected the approved source for this theme.
   const image = fieldClass ? src : printFor(src, visuals?.theme)
-  const motion = visuals?.motion !== false
+  // Keep the exact byte check per mounted source. An evidence board needs
+  // an actual image for its intrinsic size, even with a valid pen marker.
+  const drawn = useMemo(() => !preservePixels &&
+    (fieldClass === 'field-art' || fieldClass === 'album-original') && manualPen(image),
+    [preservePixels, fieldClass, image])
+  if (drawn) return <PenStamp id={drawn} fieldClass={fieldClass}/>
+  return <PrintImage key={image} image={image} alt={alt} fieldClass={fieldClass} motion={visuals?.motion !== false} />
+}
+function PrintImage({ image, alt, fieldClass, motion }) {
+  const ref = useRef(null)
+  const [unavailable, fail] = useState(false)
   useLayoutEffect(() => {
-    if (motion && !fieldClass) return brushArrival(ref.current)
-  }, [image, motion, fieldClass])
+    if (!unavailable && motion && !fieldClass) return brushArrival(ref.current)
+  }, [image, motion, fieldClass, unavailable])
+  if (unavailable) return <ArtText alt={alt} />
+  const lost = () => fail(true)
   return (
     <img
-      key={image}
       ref={ref}
       data-brush-print=""
       className={fieldClass || (localPrints.has(image) ? 'ink-print' : undefined)}
       src={image}
-      onError={bundledArtwork(image) ? e => { e.currentTarget.style.display = 'none' } : undefined}
+      onError={lost}
+      onLoad={e => { if (!hasPixels(e.currentTarget)) lost() }}
       alt={alt}
       draggable="false"
     />

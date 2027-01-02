@@ -4,8 +4,9 @@
   overflow: clip;
 }
 .field-root[data-caption-space] .field-camera-window {
-  /* A last-resort resting place for two lines during long flights. */
-  bottom: min(26%, clamp(66px, 13%, 136px));
+  /* Keep the short-screen limits. Beyond HD allow 3.75 em at board
+     width / 60, with a second cap against the actual stage height. */
+  bottom: min(26%, clamp(66px, 13%, max(136px, min(6.25cqw, 12.5%))));
 }
 .field-map-window {
   position: absolute;

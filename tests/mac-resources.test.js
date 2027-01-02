@@ -88,7 +88,9 @@ test('report all missing and stale runtime files without loading unverified code
     'desktop/preload.cjs',
     'server/mapViewer.html',
     'src/fieldWires.js',
-    'src/engine/evidence.js',
+    'src/engine/transcript.js',
+    'src/engine/readingGuard.js',
+    'src/engine/documentWords.js',
     'node_modules/ws/wrapper.mjs',
     'site' + wetland,
   ]

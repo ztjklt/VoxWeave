@@ -1465,7 +1465,8 @@ main,
   *,
   *::before,
   *::after {
-    transition-duration: 0.01ms !important;
+    /* A shorter duration leaves transitions that are already running in place. */
+    transition: none !important;
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
     scroll-behavior: auto !important;
@@ -1736,4 +1737,20 @@ main,
 .term-tools button:hover,
 .term-tools select:hover {
   border-color: #3659e2;
+}
+
+.term-entry {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.term-result:not(:empty) {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.loom-extra:has(.term-result:not(:empty)) .term-tools {
+  align-self: flex-start;
 }

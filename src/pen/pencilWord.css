@@ -1,0 +1,27 @@
+/* The ink, including the tiny lift, lives entirely inside the old .17em
+   underline slot. Retain the existing colour, resting baseline and width. */
+.ms-underline[data-pencil] {
+  pointer-events: none;
+}
+
+/* An existing word has the accent. Let that single spot carry the colour. */
+.field-root[data-simple-motion] .field-node[data-framed] .ms-score[data-typeset][data-pencil-word] .ms-copy::before {
+  display: none;
+}
+.field-root[data-simple-motion] .field-node[data-framed] .ms-score[data-typeset][data-pencil-word] .ms-etch {
+  opacity: .085 !important;
+}
+
+/* Preserve the two entrance clocks supplied by mindInk.css and spokenType.css.
+   Reveal the *filled* lead left to right, including the last little touch.
+   Only the SVG group is clipped. The actual word is never masked or delayed. */
+@keyframes pencil-word-wipe {
+  from { clip-path: inset(0 100% 0 0); }
+  to   { clip-path: inset(0); }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-border-ink='draw'] .ms-underline[data-pencil] .ms-stroke,
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-drawing='play'] .ms-underline[data-pencil][data-sketch] .ms-stroke {
+    animation-name: pencil-word-wipe !important;
+  }
+}

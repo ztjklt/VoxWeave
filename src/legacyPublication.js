@@ -1,7 +1,9 @@
+import { spokenRevision } from './engine/spokenEdits.js'
+import { conversionReview } from './engine/localConversion.js'
 import { correctionProofs, screenSources, unchangedPeer } from './engine/project.js'
-import { savedValueRows, valueJournal } from './engine/valueProjection.js'
+import { savedValueRows, valueJournal, visibleEdits } from './engine/valueProjection.js'
 import { excerptNumber, publicCover, publicPhoto } from './publicMap.js'
-import { reportPending, reportText } from './reportPolicy.js'
+import { pendingProjection, reportPending, reportText } from './reportPolicy.js'
 import { privatePhotoTerm } from './terms.js'
 
 const compact = text => text.normalize('NFKC').replace(/[\p{P}\s]/gu, '').toLowerCase()
@@ -141,6 +143,10 @@ function formerCommands(live) {
   return hidden
 }
 
+// A kept self-correction can affect the canvas even though none of its
+// words may enter the transcript. Only the canvas may use that exception.
+export const projectionOnly = row => reportPending(row) && !pendingProjection(row)
+
 // Keep transcript indices intact across all the exits that still use the
 // original editor. A hole must never turn a citation into a different row.
 // This object stays on the desk. Each exit selects the fields it can send.
@@ -155,8 +161,16 @@ export function publicSession(live, journal, screened) {
   const scoped = independentPick(live)
   const versions = valueJournal(scoped ? { ...live, spokenEdits: scoped.independent } : live, journal)
   const reuse = screened && records.every((row, i) => row === original[i] || screened.blocked.has(i))
-  const view = reuse ? screened : screenSources({ ...live, records, outline },
-    versions || journal || savedValueRows(live) || records)
+  const rows = reuse ? undefined : versions || journal || savedValueRows(live)
+  let view = reuse ? screened : screenSources({ ...live, records, outline }, rows || records)
+  // A repair can itself withdraw a previous line. Resolve both policies
+  // first: pre-hiding the target would make a second pass over "withdraw
+  // the last line" skip back another turn. Only merge additional vetoes.
+  let extra
+  if (!reuse && original.some(projectionOnly)) {
+    const stage = screened || screenSources({ ...live, outline }, rows || original)
+    extra = [...stage.withdrawn].filter(i => !view.withdrawn.has(i))
+  }
   let siblings
   if (versions && !scoped && !view.choices?.size && !view.withdrawn.size && !live.restoredFrom) {
     const topics = new Set(live.spokenEdits.map(e => e.topicId))
@@ -165,6 +179,7 @@ export function publicSession(live, journal, screened) {
   const replacements = releasedValues(live, versions, view, scoped, siblings)
   const superseded = replacements ? null : formerCommands(live)
   const blocked = new Set(view.blocked)
+  if (extra) for (const i of extra) blocked.add(i)
   const omittedText = []
   const localSlots = new Set()
   // The chosen statement has words the ambiguous command itself does
@@ -186,7 +201,11 @@ export function publicSession(live, journal, screened) {
       if (replacements.previous.has(i)) omittedText.push(compact(replacements.previous.get(i)))
       return { text: '', private: true }
     }
-    if (reportPending(row) || blocked.has(i) || view.choices?.has(i) || !reportText(row.text) || view.retired(row.text)) {
+    // The map can pair the original names with the new amounts. A
+    // transcript must never pass off a rewritten quote as spoken. Retire
+    // the earlier price list here, preserving its private recording.
+    if (reportPending(row) || blocked.has(i) || view.choices?.has(i) || view.receipt?.captions.has(i) ||
+        !reportText(row.text) || view.retired(row.text)) {
       blocked.add(i)
       if (typeof row.text === 'string' && row.text) omittedText.push(compact(row.text))
       return { text: '', private: true }
@@ -253,6 +272,13 @@ export function publicSession(live, journal, screened) {
   }
   if (retained.size) for (const e of live.spokenEdits) if (retained.has(e.topicId)) localSlots.add(e.pointId)
   const currentRefs = (key, refs) => restored.get(key) || refs
+  if (extra?.length) {
+    const withdrawn = new Set([...view.withdrawn, ...extra])
+    const fallback = { ...view.fallback, title, subtitle, records: visible, outline: branches }
+    if (Array.isArray(fallback.spokenEdits)) fallback.spokenEdits = visibleEdits(fallback.spokenEdits, blocked)
+    view = { ...view, withdrawn, blocked, fallback, masked: view.masked.filter(r => !blocked.has(r.order)),
+      metrics: new Map([...view.metrics].filter(([i]) => !blocked.has(i))) }
+  }
   return { view, visible, blocked, available, allowed, hidden, title, subtitle, branches, currentRefs, headingAllowed, localSlots }
 }
 
@@ -275,20 +301,49 @@ export function publicImageTerm(view, value) {
   return !view || (!view.failed && view.allowed(value) && view.policy.safe(value))
 }
 
+// An issue is a local capability, not a serializable copy of a transcript
+// or amount. Never carry even the presenter hint to a replaced source.
+const conversionNotes = new WeakMap()
+const selectionNotes = new WeakMap()
+
+// Reopening a transcript loses its ephemeral button tokens. Reconstruct
+// them only when the presenter needs the notes, from this exact journal.
+// A stale token still has to pass the ordinary revalidation on click.
+function currentSelection(issue, rows, index) {
+  const source = selectionNotes.get(issue)
+  if (!source || source.live.records !== rows || source.journal[index] !== source.version ||
+      source.version.text !== rows[index].text || source.version.speaker !== (rows[index].speaker || '')) return
+  const revision = spokenRevision(source.live, [index], source.journal)
+  if (revision?.choices?.length) return {
+    reviewOnly: true, reason: revision.reason, choices: revision.choices,
+  }
+  if (revision?.reviewOnly) return { reviewOnly: true, reason: revision.reason }
+}
+
 // Explain a decision already made by projectionPolicy. Checking the same
 // normalized run here never grants publication or rewrites the source.
 function presenterHolds(live, journal, view, blocked) {
   let issues = view.pendingClaims
   for (const [index, status] of view.choices || []) {
+    if (status === 'formula') continue
     const row = live.records?.[index]
-    if (!row?.recorded || reportPending(row) || view.withdrawn.has(index) ||
+    if (row && view.withdrawn.has(index)) {
+      if (issues === view.pendingClaims) issues = new Map(issues)
+      issues.set(index, { withdrawnChoice: new WeakSet([row]) })
+      continue
+    }
+    if (!row?.recorded || reportPending(row) ||
         !view.policy.safe(row.text) || (journal && journal[index]?.text !== row.text)) continue
     if (issues === view.pendingClaims) issues = new Map(issues)
-    issues.set(index, { choiceRow: new WeakSet([row]), status })
+    const issue = { choiceRow: new WeakSet([row]), status }
+    if (status === 'pending' && journal?.[index]?.sourceId)
+      selectionNotes.set(issue, { live, journal, version: journal[index] })
+    issues.set(index, issue)
   }
   for (const index of blocked) {
     const row = live.records?.[index]
     if (journal && row?.recorded && !row.imported && !reportPending(row) && !issues?.has(index) &&
+        view.choices?.get(index) !== 'formula' &&
         !view.withdrawn.has(index) && reportText(row.text) && view.policy.safe(row.text) &&
         (journal[index]?.text !== row.text || (journal[index]?.speaker || '') !== (row.speaker || ''))) {
       if (issues === view.pendingClaims) issues = new Map(issues)
@@ -303,7 +358,14 @@ function presenterHolds(live, journal, view, blocked) {
     if (issues === view.pendingClaims) issues = new Map(issues)
     // An edited line or another session may reuse this index. Keep only
     // a local identity check, never the number or a copy of the transcript.
-    issues.set(index, { numberRow: new WeakSet([row]) })
+    const issue = { numberRow: new WeakSet([row]) }
+    const conversion = conversionReview(live, journal, index, view)
+    if (conversion?.revisit && !blocked.has(conversion.ref)) {
+      conversionNotes.set(issue, { ref: conversion.ref, notice: conversion.notice,
+        source: new WeakSet([live.records[conversion.ref]]), journal,
+        prior: journal[conversion.ref], current: journal[index] })
+    } else if (conversion?.reviewOnly) conversionNotes.set(issue, conversion)
+    issues.set(index, issue)
   }
   return issues
 }
@@ -315,7 +377,11 @@ export function presenterSourceNotes(rows, pending, existing) {
   const notes = new Map(existing || [])
   for (const [index, issue] of pending) {
     const row = rows[index]
-    if (!row || reportPending(row) || notes.get(row)?.choices) continue
+    if (issue?.withdrawnChoice?.has(row)) {
+      notes.delete(row)
+      continue
+    }
+    if (!row || reportPending(row) || (notes.get(row)?.choices && !issue?.choiceRow)) continue
     if (issue?.staleRow) {
       if (issue.staleRow.has(row)) notes.set(row, {
         reviewOnly: true,
@@ -324,29 +390,44 @@ export function presenterSourceNotes(rows, pending, existing) {
       continue
     }
     if (issue?.choiceRow) {
-      if (issue.choiceRow.has(row)) notes.set(row, { reviewOnly: true, localChoice: issue.status === 'local',
+      if (!issue.choiceRow.has(row)) continue
+      const available = currentSelection(issue, rows, index)
+      notes.set(row, available || { reviewOnly: true, localChoice: issue.status === 'local',
         reason: issue.status === 'local'
           ? '仅在本机生效，重开后请重新核对。'
-          : issue.status === 'recheck'
-            ? '本机保留了手选记录，当前无法确认更正对象。请点这句核对原话和提纲。'
-            : '这句没有指明要改哪一项，暂不采用。请点这句核对原话。' })
+          : issue.status === 'review'
+            ? '尚未确认数值更正，请点这句核对原话、对象和单位。'
+            : issue.status === 'recheck'
+              ? '本机保留了手选记录，当前无法确认更正对象。请点这句核对原话和提纲。'
+              : '这句没有指明要改哪一项，暂不采用。请点这句核对原话。' })
       continue
     }
     if (issue?.numberRow) {
-      if (issue.numberRow.has(row)) notes.set(row, {
-        reviewOnly: true,
-        reason: '这句定稿含长数字，出于隐私保护未上屏。收音结束后可点此行核对原文。',
-      })
+      if (!issue.numberRow.has(row)) continue
+      const proof = conversionNotes.get(issue)
+      const prior = rows[proof?.ref]
+      const verified = proof?.source?.has(prior) && !reportPending(prior) &&
+        proof.journal[proof.ref] === proof.prior && proof.journal[index] === proof.current &&
+        proof.prior.text === prior.text && proof.current.text === row.text &&
+        proof.prior.speaker === (prior.speaker || '') && proof.current.speaker === (row.speaker || '')
+      notes.set(row, verified
+        ? { reviewOnly: true, verifiedConversion: true, origin: proof.ref, reason: proof.notice }
+        : { reviewOnly: true, reason: proof?.reason ||
+          '这句定稿含长数字，出于隐私保护未上屏。收音结束后可点此行核对原文。' })
       continue
     }
     const reason = issue === 'charge'
       ? '这笔费用的归属或合并关系缺少依据，已暂停展示。请核对原话和提纲。'
       : issue === 'heading'
         ? '标题单独看可能改变原意，已暂停展示。请在提纲中对照原话核对标题。'
+      : issue === 'price'
+        ? '价格更正尚未核实，原价已暂停展示。请对照相邻两句核对。'
       : issue === 'statement'
         ? '这句有一项提炼与原话不符，已暂时隐藏该项。请对照提纲核对原话。'
+      : issue === 'denial' || issue === 'denialLink'
+        ? '前后有否定，这句话单独看可能意思相反。已暂停展示，请对照相邻两句核对。'
       : '这句可能在转述他人的意见，已暂停展示。请在原话和提纲中核对来源。'
-    notes.set(row, { reviewOnly: true, reason })
+    notes.set(row, { reviewOnly: true, reason, ...(issue === 'denial' && { denial:true }) })
   }
   return notes
 }
@@ -362,8 +443,8 @@ export function legacyProjection(live, journal, screened) {
   const names = new Set(outline.map(b => b.label))
   const fallback = {
     ...clean,
-    ...(Array.isArray(clean.spokenEdits) && (localSlots.size || clean.spokenEdits.some(e => e?.editSession)) && {
-      spokenEdits: clean.spokenEdits.filter(e => !localSlots.has(e?.pointId)).map(e => {
+    ...(Array.isArray(clean.spokenEdits) && (blocked.size || localSlots.size || clean.spokenEdits.some(e => e?.editSession)) && {
+      spokenEdits: visibleEdits(clean.spokenEdits, blocked).filter(e => !localSlots.has(e?.pointId)).map(e => {
         if (!e?.editSession) return e
         const { editSession, ...visibleEdit } = e
         return visibleEdit

@@ -249,3 +249,39 @@ test('同页重开和前面插入一整段后，按来源复原摘录位置，�
     }
   }
 })
+
+test('自动分段仅可带走本控制器全图下方刚核对过的公开点，原坐标和更深历史均不复用', t => {
+  const { camera } = mount(t)
+  camera.update(world(), { focusId: 'first' }, false)
+  camera.focus('second')
+  camera.fit()
+  const mode = camera.current.mode
+  assert.equal(camera.overviewFocus(mode), 'second')
+  assert.equal(camera.overviewFocus({ ...mode }), undefined)
+  camera.update(world(1, 2), { fit: true }, false, 'second')
+  assert.equal(camera.current.mode.fit, true)
+  assert.equal(camera.current.backFocus, 'second')
+  assert.ok(camera.back())
+  assert.deepEqual(camera.current.mode, { focusId: 'second' })
+  assert.ok(camera.current.view.x > 3000)
+  assert.equal(camera.current.backFocus, undefined)
+})
+
+test('无证明、目标不一致、较旧版本、原点失效或手动切段时清除历史', t => {
+  const { camera } = mount(t)
+  for (const [key, version, drop, fit] of [
+    [undefined, 3, false, true], ['second', 3, false, true], ['first', 1, false, true],
+    ['first', 3, true, true], ['first', 3, false, false],
+  ]) {
+    camera.update(world(0, 2), { focusId: 'first' }, false)
+    camera.fit()
+    const next = world(1, version)
+    if (drop) {
+      next.byId.delete('first')
+      next.nodes = next.nodes.filter(n => n.id !== 'first')
+    }
+    camera.update(next, fit ? { fit: true } : null, false, key)
+    assert.equal(camera.current.backFocus, undefined)
+    assert.equal(camera.current.canBack, false)
+  }
+})

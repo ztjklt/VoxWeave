@@ -1,9 +1,47 @@
+import { recordingSpan } from '../recordingSpan.js'
 import { createJournal } from './events.js'
 import { reportPending } from '../reportPolicy.js'
+import { withholdScreen } from '../withdrawal.js'
+import { followsScreenOrder } from '../nextScreen.js'
 
 const ms = (seconds) => (Number.isFinite(seconds) ? Math.round(seconds * 1000) : undefined)
 const key = (n) => 'r' + n
 export const shadowEnabled = (search) => new URLSearchParams(search).get('engine') === 'shadow'
+
+// Only the local poster veto needs the fractional part of a restored clock.
+// Never copy it to a journal event, a public seek time or a trace.
+const restoredClocks = new WeakMap()
+export const posterClock = row => restoredClocks.get(row) || row
+
+export function posterSecond(label) {
+  return typeof label === 'string' && /^\d{1,3}:\d\d(?::\d\d)?$/u.test(label)
+    ? label.split(':').reduce((total, n) => total * 60 + Number(n), 0) * 1000 : undefined
+}
+
+export function posterInterval(a, b, prior, next) {
+  const begin = prior?.beginMs ?? posterSecond(a.at)
+  const end = prior?.endMs ?? posterSecond(a.to)
+  const start = next?.beginMs ?? posterSecond(b.at)
+  return start == null || ((begin == null || start >= begin) && (end == null || start - end <= 3500))
+}
+
+// Only a decision on these two recording edges may survive an edit.
+// A new recording at the same index or with the same words is unrelated.
+export function posterAdjacent(adapter, records, i) {
+  const a = records[i - 1], b = records[i]
+  return adapter.posterJoin?.(a, b) ??
+    posterInterval(a, b, posterClock(adapter.rows[i - 1]), posterClock(adapter.rows[i]))
+}
+
+function restoreClocks(records, rows, times) {
+  for (const [i, from, to] of times || []) {
+    const row = rows[i]
+    restoredClocks.set(row, {
+      beginMs: from == null ? row.beginMs : posterSecond(records[i].at) + from,
+      endMs: to == null ? row.endMs : posterSecond(records[i].to) + to,
+    })
+  }
+}
 
 // A desk can rebuild its current projection over the exact same live
 // array. A copied queue, a restore and a second sync are not that case.
@@ -33,6 +71,10 @@ export function createShadow(sessionId, now = () => performance.now()) {
   const trace = [],
     identities = new WeakMap(),
     seenVersions = new WeakMap(),
+    // Only undo and explicit edits carry the local recording edges.
+    originalClocks = new WeakMap(),
+    joins = new WeakMap(),
+    splitParents = new Map(),
     frames = new Map()
   let serial = 0,
     order = [],
@@ -57,7 +99,7 @@ export function createShadow(sessionId, now = () => performance.now()) {
       eventId: id + '.' + revision,
       after,
       text: row?.text,
-      private: row?.private,
+      private: withholdScreen(row?.heard) || row?.private,
       withdrawn: row?.withdrawn,
       draft: row?.draft,
       partial: row?.partial,
@@ -94,6 +136,10 @@ export function createShadow(sessionId, now = () => performance.now()) {
     // Keep append identity lookup constant-time. Record object identity also tracks
     // unchanged rows through a split and their original slots on undo.
     const count = records.length
+    // Check the original local snapshot unchanged. Only the publishable
+    // journal inherits a missing next-turn restriction on legacy rows.
+    const screened = (row, i) => !row.private && followsScreenOrder(records, i)
+      ? { ...row, private: true } : row
     if (count && !serial && !order.length && !restoring && !snapshot && split < 0 &&
         !journal.rows.length && typeof WeakRef === 'function') {
       initialBatches.set(journal.rows, { sessionId, records: new WeakRef(records), identities, current: journal.read })
@@ -103,18 +149,36 @@ export function createShadow(sessionId, now = () => performance.now()) {
       for (const [i, row] of records.entries()) {
         const [id, rev, context] = snapshot.sources[i]
         const allowed = new Set(context)
+        const source = screened(row, i)
         order.push(id)
         identities.set(row, id)
         receive(
           id,
-          row,
+          source,
           topics.filter((t) => allowed.has(t.id)),
           at,
           order[i - 1],
           rev,
         )
-        seenVersions.set(row, { revision: rev, held: held(row) })
+        seenVersions.set(row, { revision: rev, held: held(source) })
       }
+      restoreClocks(records, journal.rows, snapshot.posterTimes)
+      // A transaction can recheck the same objects before IndexedDB clones
+      // them. Resolve their edges exactly as sync and posterJoin do on read.
+      for (const [i] of snapshot.posterTimes || []) {
+        const span = recordingSpan(records[i]), bounds = span.bounds ?? span
+        const current = posterClock(journal.rows[i]), prior = originalClocks.get(bounds)
+        originalClocks.set(bounds, {
+          beginMs: current.beginMs ?? prior?.beginMs,
+          endMs: current.endMs ?? prior?.endMs,
+        })
+      }
+      for (const link of snapshot.posterLinks || []) {
+        const i = Math.abs(link)
+        const a = recordingSpan(records[i - 1]), b = recordingSpan(records[i])
+        joins.set(b.start ?? b, { prior: a.finish ?? a, linked: link > 0 })
+      }
+      for (const [i, parent] of snapshot.posterSplits || []) splitParents.set(order[i], key(parent))
       return
     }
     const append =
@@ -126,8 +190,12 @@ export function createShadow(sessionId, now = () => performance.now()) {
       const id = key(++serial)
       order.push(id)
       identities.set(row, id)
-      receive(id, { ...row, begin: begin ?? row.begin, end: end ?? row.end }, topics, at)
-      seenVersions.set(row, { revision: journal.version(id), held: held(row) })
+      const source = screened(row, count - 1)
+      receive(id, { ...source, begin: begin ?? row.begin, end: end ?? row.end }, topics, at)
+      const event = journal.read(id)
+      if (event && row.recorded && (event.beginMs != null || event.endMs != null))
+        originalClocks.set(recordingSpan(row), { beginMs: event.beginMs, endMs: event.endMs })
+      seenVersions.set(row, { revision: journal.version(id), held: held(source) })
       return
     }
     const next = records.map(
@@ -137,18 +205,28 @@ export function createShadow(sessionId, now = () => performance.now()) {
         key(++serial),
     )
     const retained = new Set(next)
+    // The journal gives the second half a new id for editing. It is not
+    // a fresh request to publish a page from a disputed recording.
+    if (split >= 0 && count === order.length + 1 && next[split] === order[split] &&
+        records[split + 1] && recordingSpan(records[split + 1]).finish) {
+      splitParents.set(next[split + 1], splitParents.get(order[split]) ?? order[split])
+    }
     for (const id of order) if (!retained.has(id)) receive(id, null, [], at)
     for (const [i, row] of records.entries()) {
       const id = next[i],
         old = journal.read(id)
       const seen = seenVersions.get(row)
+      const source = screened(row, i)
       // A caller can edit a row in place and later restore the original
       // words. Both writes must advance the version and retire old picks.
-      if (old && identities.get(row) === id && seen?.revision === old.revision && seen.held === held(row) &&
+      if (old && identities.get(row) === id && seen?.revision === old.revision && seen.held === held(source) &&
           (!old.text || (old.text === row.text && old.speaker === (row.speaker || '')))) continue
       identities.set(row, id)
-      receive(id, row, old?.topics || topics, at, next[i - 1])
-      seenVersions.set(row, { revision: journal.version(id), held: held(row) })
+      receive(id, source, old?.topics || topics, at, next[i - 1])
+      const span = recordingSpan(row)
+      const original = originalClocks.get(span.bounds ?? span)
+      if (original && journal.read(id)) restoredClocks.set(journal.read(id), original)
+      seenVersions.set(row, { revision: journal.version(id), held: held(source) })
     }
     order = next
   }
@@ -201,6 +279,12 @@ export function createShadow(sessionId, now = () => performance.now()) {
     },
     get serial() {
       return serial
+    },
+    posterOrigin: id => splitParents.get(id),
+    posterJoin(a, b) {
+      const first = recordingSpan(a), second = recordingSpan(b)
+      const saved = joins.get(second.start ?? second)
+      if (saved?.prior === (first.finish ?? first)) return saved.linked
     },
     valid: journal.valid,
     record,

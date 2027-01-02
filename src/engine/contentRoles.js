@@ -1,5 +1,6 @@
+import { uncertainAction } from '../spokenAction.js'
 import { isQuestion } from '../statementChecks.js'
-import { evidenceScope, validRef } from './evidence.js'
+import { evidenceScope, quotedScope, reportedVoice, validRef } from './evidence.js'
 import { compact } from './spokenValues.js'
 
 // Classify an utterance only around the actual quoted words. One final can
@@ -51,15 +52,95 @@ export function scopedWords(text, point) {
   return before + point + (end.test(point.at(-1)) ? '' : tail)
 }
 
+// ASR can use a comma or full stop between a report and an objection.
+// Only a complete, verbatim first-person objection with its own reason
+// can take the floor back. Quoted or nested speech stays with its source.
+export function directReply(point, source) {
+  if (!reportedVoice(source) || /[“”「」『』"‘’？?]/u.test(source)) return false
+  const parts = source.trim().match(
+    /^([^。！!；;\n]+?)[。；;，,]\s*(?:可是|但是|然而)[，,\s]*((?:我们|我)(?:却|并|都|也|坚决|完全)*(?:不相信|不同意|不赞同|不认同|反对|不这么认为)[，,：:][^。！!；;\n]+)[。！!]?$/u,
+  )
+  if (!parts || parts[2] !== point.replace(/[。！!]$/u, '')) return false
+  return clearReply(parts[1], parts[2])
+}
+
+function clearReply(report, reply) {
+  const who = reportedVoice(report)
+  if (who?.index !== 0 || reportedVoice(reply)) return false
+  const claim = report.slice(who[0].length)
+  if (compact(claim).length < 2 || reportedVoice(claim)) return false
+  return evidenceScope(report) === 'reported' &&
+    !/据说|听说|如果|要是|假如|假设|假定|可能|或许|是否|能否|尚未|待核|传闻|转述|反例/u.test(report + reply)
+}
+
+// An older outline may spell out the object of "I disagree" after a
+// pause. Require one explicit report and the speaker's whole objection,
+// including their reason. A neighbouring statement is checked separately.
+export function savedReply(point, source) {
+  if (!/^我(?:们)?/u.test(point) || /[“”「」『』"‘’]/u.test(source)) return false
+  const match = point.match(/^(我(?:们)?(?:却|并|都|也|坚决|完全)*(?:不相信|不同意|不赞同|不认同|反对|不这么认为))(?:上述说法|这种说法)([，,：:][^。！？!?；;\n]+)[。！!]?$/u)
+  if (!match) return false
+  const reply = match[1] + match[2]
+  const parts = source.trim().match(
+    /^([^。！？!?；;\n]+)[。；;]\s*(?:可是|但是|然而|不过)[，,\s]*([^。！？!?；;\n]+)(?:[。！!；;\n]|$)/u,
+  )
+  if (!parts || parts[2] !== reply || source.indexOf(reply) !== source.lastIndexOf(reply) ||
+      quotedScope(source, reply)) return false
+  const report = parts[1].replace(/^(?:回到|说回|接着|再说|谈到)[\p{L}]{2,14}[，,]\s*/u, '')
+  return evidenceScope(parts[1]) === 'reported' &&
+    !/(?:否认|原话|复述|引述|转述|例如|比如|假设|如果|可能|据说|听说|传闻|反例)/u.test(parts[1]) &&
+    !evidenceScope(parts[1].slice(0, parts[1].length - report.length)) &&
+    clearReply(report, reply)
+}
+
+// A full stop inside quotation marks cannot promote the next sentence
+// to the presenter's own claim. Matched quotes before it are harmless.
+function insideQuotation(text, at) {
+  const closing = { '“': '”', '‘': '’', '「': '」', '『': '』', '"': '"' }
+  const stack = []
+  for (let i = 0; i < at; i++) {
+    const c = text[i]
+    if (c === stack.at(-1)) stack.pop()
+    else if (closing[c]) stack.push(closing[c])
+  }
+  return !!stack.length
+}
+
+// A different speaker can also be classified as "reported". Compare the
+// actual attribution, including any qualifier in front of a role name.
+// Do this for old outlines as well as new provider spans.
+export function alteredAttribution(point, source) {
+  if (!source || !point || point === source) return false
+  const at = source.indexOf(point)
+  if (at > 0 && /[“‘「『"]/u.test(source) && insideQuotation(source, at)) return true
+  if (!reportedVoice(source) && !reportedVoice(point)) return false
+  const local = at >= 0 && at === source.lastIndexOf(point) ? scopedWords(source, point) : source
+  const before = reportedVoice(local), after = reportedVoice(point)
+  if (!before && !after) {
+    const scope = evidenceScope(local)
+    return !!quotedScope(source, point) || (scope === 'denial' && evidenceScope(point) !== scope)
+  }
+  if (directReply(point, source)) return false
+  if (!before || !after) return true
+  const owner = (s, match) =>
+    s.slice(0, match.index + match[0].length).split(/[，,。；;！!：:\n]/u).at(-1).trim()
+  if (owner(local, before) !== owner(point, after)) return true
+  // Matching the actor alone cannot justify changing what they said.
+  // Require a literal source. Punctuation can change, polarity cannot.
+  return !compact(local).includes(compact(point))
+}
+
 export function contentRole(point, source = point) {
+  if (point !== source && directReply(point, source)) return
   const scope = scopedWords(source, point)
   const words = body(scope)
-  if (pastQuestion.test(scope)) return 'reported'
+  if (pastQuestion.test(scope) || reportedVoice(scope) ||
+      (point !== source && quotedScope(source, point) === 'reported')) return 'reported'
   if (isQuestion(scope)) return 'question'
   const framing = evidenceScope(scope)
   if (framing === 'reported') return 'reported'
   if (counter.test(words)) return 'counterexample'
-  if (unresolved.test(words) || tentative.test(words)) return 'tentative'
+  if (unresolved.test(words) || tentative.test(words) || uncertainAction(scope)) return 'tentative'
   if (example.test(words)) return 'example'
   if (support.test(words)) return 'evidence'
   if (decision.test(words) && (!framing || framing === 'denial')) return 'decision'

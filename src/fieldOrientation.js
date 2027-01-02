@@ -2,7 +2,9 @@
 // current claim an independently sized reading line. Look up both references
 // in this public revision; never carry a previous label through a withdrawal.
 const allowed = (n) => n?.label && !n.private && !n.withdrawn && !n.provisional &&
-  !n.speakerReview && !n.draft && !n.opening
+  !n.speakerReview && !n.draft && !n.opening && n.public !== false && n.visible !== false && n.allowed !== false &&
+  !n.redacted && !n.masked && !n.hidden && !n.removed && !n.revoked && !n.suppressed &&
+  !n.captionCheck && !n.gapReview && !n.partial && n.final !== false
 const point = (n) => allowed(n) && n.kind === 'note' && n.role !== 'question'
 const generic = /^(?:片段|原文片段|话题)\s*\d+$/u
 

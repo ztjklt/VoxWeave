@@ -2,7 +2,9 @@ import React, { useState } from 'react'
 import { BookOpen, Images, ChevronRight } from 'lucide-react'
 import { routeDefaults, serverAvailable } from './ai.js'
 import { accountScope, requestAccounts } from './accountScope.js'
-import { drawingAllowed, drawingOffer, imageProviderName, initialIllustration } from './artProvider.js'
+import {
+  drawingAllowed, drawingOffer, imageProviderName, initialIllustration, photoChoice, photoModeLabel,
+} from './artProvider.js'
 import { imageLimitLabel } from './imageLimits.js'
 import { Illustrate } from './Illustrate.jsx'
 import { presentationHintList } from './presentationMaterials.js'
@@ -29,19 +31,25 @@ export function useArtChoice(status, visuals, manualHints = '', speech, preferre
   const offer = drawingOffer(services, routeDefaults)
   const library = choice ?? initialIllustration(services, offer)
   const paused = !prepared && exploreChoice === false
+  // Applying a document resumes the canvas. It must not resume paid defaults.
+  // Respect an explicit choice made in the library during this same pause.
+  const [chosenWhilePaused, markChoice] = useState(false)
+  React.useLayoutEffect(() => { if (!paused) markChoice(false) }, [paused])
+  const pauseFill = paused && !chosenWhilePaused
   const name = offer ? imageProviderName(offer.provider) : '云端'
   const canDraw =
     !!offer && library?.artGrant?.provider === offer.provider && drawingAllowed(library, routeDefaults)
   const options = launchArt(prepared ? { presentation: doc } : library, canDraw && !paused)
   const fill = prepared ? docFill : library
-  const photos = !!fill?.photos && services.includes('deepseek')
+  const search = photoChoice(services.includes('deepseek') && fill)
+  const { photos } = search
   const grant = prepared ? docFill?.grant : canDraw && library?.artGrant
   const approved = grant && grant.provider === offer?.provider
   function release() {
     if (!doc && !choice && !changedAccount.current) return
     setDoc((old) => releaseRecommendations(old))
     setDocFill(undefined)
-    setLibrary((old) => ({ ...old, artLimit: 0, artGrant: null, photos: false }))
+    setLibrary((old) => ({ ...old, artLimit: 0, artGrant: null, photos: false, photoMode: undefined }))
     inform('服务已切换，手选项保留。一键授权和云端补图需重新确认。')
   }
   React.useLayoutEffect(() => {
@@ -68,7 +76,7 @@ export function useArtChoice(status, visuals, manualHints = '', speech, preferre
   })
   if (!paused && (photos || approved)) {
     options.startFill = {
-      photos,
+      ...search,
       photoLimit: fill.photoLimit,
       grant: approved ? offer : null,
       limit: prepared ? docFill.limit : library?.artLimit,
@@ -79,7 +87,7 @@ export function useArtChoice(status, visuals, manualHints = '', speech, preferre
     options.startFill &&
     [
       approved && name + ' 生图' + imageLimitLabel(options.startFill.limit),
-      photos && 'DeepSeek 搜实景' + imageLimitLabel(fill.photoLimit),
+      photos && 'DeepSeek 搜实景' + imageLimitLabel(fill.photoLimit) + ' · ' + photoModeLabel(search.photoMode),
       '按量计费',
     ]
       .filter(Boolean)
@@ -113,7 +121,7 @@ export function useArtChoice(status, visuals, manualHints = '', speech, preferre
             (options.autoArt === false
               ? '自动配图已关闭'
               : paused && (photos || approved)
-                ? '开启无限画布后可自动补图'
+                ? '开启无限画布后可按设置补图'
                 : '素材库 · 云端补图未开启')}
       </small>
       {notice && <small role="status">{notice}</small>}
@@ -124,11 +132,13 @@ export function useArtChoice(status, visuals, manualHints = '', speech, preferre
       preparing
       initialTab={tab}
       prepared={prepared}
+      resumeCanvas={paused}
       visuals={visuals}
       session={{
         ...library,
         ...(prepared && { artGrant: docFill?.grant, artLimit: docFill?.grant ? docFill.limit : 0 }),
-        canvasFill: { photos, photoLimit: fill?.photoLimit },
+        ...(pauseFill && { artGrant: null }),
+        canvasFill: { ...(pauseFill ? { photos: false } : search), photoLimit: fill?.photoLimit },
         manualHints,
         speech,
         writer,
@@ -144,11 +154,12 @@ export function useArtChoice(status, visuals, manualHints = '', speech, preferre
         setDocFill(access)
         setDoc(value)
         activate(!!value)
-        setLibrary((old) => ({ ...old, artLimit: 0, artGrant: null, photos: false }))
+        setLibrary((old) => ({ ...old, artLimit: 0, artGrant: null, photos: false, photoMode: undefined }))
         select('')
       }}
       setLibrary={(library, autoArt, access) => {
         inform('')
+        markChoice(paused)
         setDocFill(undefined)
         setDoc((old) => releaseRecommendations(old))
         setLibrary({
@@ -156,7 +167,7 @@ export function useArtChoice(status, visuals, manualHints = '', speech, preferre
           autoArt,
           artLimit: access?.grant ? access.limit : 0,
           artGrant: access?.grant,
-          photos: access?.photos,
+          ...photoChoice(access),
           photoLimit: access?.photoLimit,
         })
         activate(false)

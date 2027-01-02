@@ -1,11 +1,61 @@
 import React, { memo, useEffect, useRef, useLayoutEffect, useMemo } from 'react'
-import { createLandscape } from './ridges.js'
+import { releaseCanvasOnUnmount } from './releaseCanvas.js'
+import { createLandscape, sunMargins } from './ridges.js'
 import { filaments, stages } from './stageMotion.js'
+
+// Shade the sun behind lettering as well as paintings. Track the printed
+// line box so the disk can still show through empty card margins. The
+// compositor tracks pan and zoom without a per-frame bounds read.
+function watchStamps(area,w,h,rise,onChange) {
+  const selector = 'svg[data-pen], canvas[data-hand], .ms-phrase, .ms-amount, .ms-name'
+  const region = sunMargins(w,area.clientHeight,h,rise)
+  const occupied = new Set()
+  let stopped = false
+  const observer = new IntersectionObserver(entries=>{
+    if (stopped) return
+    for (const entry of entries) {
+      if (entry.isIntersecting && entry.target.isConnected) occupied.add(entry.target)
+      else occupied.delete(entry.target)
+    }
+    onChange(occupied.size>0)
+  },{root:area,rootMargin:region.map(value=>value+'px').join(' ')})
+  function update(el,added) {
+    if (added) observer.observe(el)
+    else {
+      observer.unobserve(el)
+      occupied.delete(el)
+    }
+  }
+  function visit(node,added) {
+    if (node.nodeType!==1) return
+    if (node.matches(selector)) update(node,added)
+    else if (node instanceof HTMLElement)
+      for (const el of node.querySelectorAll(selector)) update(el,added)
+  }
+  const mutations = new MutationObserver(records=>{
+    if (stopped) return
+    for (const record of records) {
+      if (record.type==='attributes') update(record.target,record.target.matches(selector))
+      for (const node of record.removedNodes) visit(node,false)
+      for (const node of record.addedNodes) visit(node,true)
+    }
+    onChange(occupied.size>0)
+  })
+  visit(area,true)
+  mutations.observe(area,{subtree:true,childList:true,attributeFilter:['data-hand','data-pen']})
+  return ()=>{
+    stopped=true
+    observer.disconnect()
+    mutations.disconnect()
+    occupied.clear()
+  }
+}
 
 // One small strip behind the live surface, independent of the pan/zoom
 // transform. No capture, audio, transcript or speaker state is read here.
 export const InkStage = memo(function InkStage({ setting, cue, motion, paused = false }) {
   const ref = useRef(null)
+  useEffect(() => releaseCanvasOnUnmount(ref.current), [])
   const pulse = useRef(null)
   const clock = useRef(0)
   const field = useRef({ ...stages[setting] })
@@ -15,7 +65,15 @@ export const InkStage = memo(function InkStage({ setting, cue, motion, paused = 
     if (!ctx) return
     const area = canvas.parentElement
     const profile = field.current
-    const target = stages[setting]
+    const target = { ...stages[setting] }
+    let stopStamps
+    function shade(occupied) {
+      const next = occupied ? 0 : stages[setting].sun
+      if (disposed || next===target.sun) return
+      target.sun = next
+      canvas.toggleAttribute('data-sun-rest',occupied)
+      if (!active()) refresh()
+    }
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
     const active = () => motion !== false && !reduce.matches && !paused
     const waves = []
@@ -23,6 +81,7 @@ export const InkStage = memo(function InkStage({ setting, cue, motion, paused = 
     const aim = { x: 0, y: 0, strength: 0 }
     let lastTick = 0,
       crowdedUntil = 0
+    let disposed = false
     let visible = true,
       frame,
       last = 0,
@@ -34,6 +93,7 @@ export const InkStage = memo(function InkStage({ setting, cue, motion, paused = 
       if (waves.length > 2) waves.shift()
     }
     function tick(now) {
+      if (disposed) return
       frame = requestAnimationFrame(tick)
       // Give text and foreground strokes the next paint after a slow
       // frame. Lower the landscape cadence only during a burst of load.
@@ -47,12 +107,14 @@ export const InkStage = memo(function InkStage({ setting, cue, motion, paused = 
       clock.current += dt
       const easing = 1 - Math.exp(-dt * 5.6)
       profile.rise += (target.rise - profile.rise) * easing
-      profile.sun += (target.sun - profile.sun) * easing
+      const hiddenByInk = !target.sun && stages[setting].sun
+      profile.sun += (target.sun - profile.sun) * (hiddenByInk ? 1-Math.exp(-dt*18) : easing)
       for (const k of ['x', 'y', 'strength']) hand[k] += (aim[k] - hand[k]) * (1 - Math.exp(-dt * 8))
       while (waves.length && clock.current - waves[0].start > 2) waves.shift()
       draw(clock.current, hand, waves)
     }
     function refresh() {
+      if (disposed) return
       cancelAnimationFrame(frame)
       last = 0
       lastTick = crowdedUntil = 0
@@ -67,9 +129,15 @@ export const InkStage = memo(function InkStage({ setting, cue, motion, paused = 
       if (active()) frame = requestAnimationFrame(tick)
     }
     function fit() {
+      if (disposed) return
       rect = canvas.getBoundingClientRect()
       const { clientWidth: w, clientHeight: h } = canvas
       if (!w || !h) return
+      stopStamps?.()
+      shade(false)
+      canvas.removeAttribute('data-sun-rest')
+      if (target.sun && area.classList.contains('field-root'))
+        stopStamps = watchStamps(area,w,h,target.rise,shade)
       const ratio = Math.min(devicePixelRatio || 1, 2, 2750 / w)
       canvas.width = Math.round(w * ratio)
       canvas.height = Math.round(h * ratio)
@@ -104,8 +172,11 @@ export const InkStage = memo(function InkStage({ setting, cue, motion, paused = 
     document.addEventListener('visibilitychange', refresh)
     reduce.addEventListener('change', refresh)
     return () => {
+      // An observer delivery may have been queued before disconnect().
+      disposed = true
       cancelAnimationFrame(frame)
       pulse.current = null
+      stopStamps?.()
       size.disconnect()
       viewport.disconnect()
       area.removeEventListener('pointermove', move)

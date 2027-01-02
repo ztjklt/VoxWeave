@@ -1,8 +1,18 @@
+import { OpeningStroke } from './motion/OpeningStroke.jsx'
+import { illustratedSize, inkPause, lineGroups } from './motion/wordJoins.js'
+import { pairBreak } from './spokenPair.js'
 import React, { useId, useLayoutEffect, useRef } from 'react'
 import { FieldIllustration } from './FieldIllustration.jsx'
 import { FieldGlyph } from './FieldGlyph.jsx'
 import { fieldIllustrations } from './fieldIllustrations.js'
 import './motionScore.css'
+import { PenStamp } from './pen/PenStamp.jsx'
+import { illustrationCue } from './pen/library.js'
+import { spokenType } from './motion/spokenType.js'
+import { SpokenType } from './SpokenType.jsx'
+import { MeasurePair } from './MeasurePair.jsx'
+import { wordPencil } from './pen/pencilMarks.js'
+import './pen/pencilWord.css'
 
 function Foil({ amount }) {
   return (
@@ -116,20 +126,36 @@ function Engraving({ shot }) {
 function Wave({ channel, quiet, compact = false }) {
   const pulse = useRef(null)
   useLayoutEffect(() => {
-    if (!channel || quiet || matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    let timer
-    const set = (v) => pulse.current?.style.setProperty('--audio', String(Math.min(1, Math.max(0, v))))
-    const detach = channel.subscribe((event) => {
-      if (event.clear || event.final) set(0)
-      else if (Number.isFinite(event.level)) {
-        set(event.level)
-        clearTimeout(timer)
-        timer = setTimeout(() => set(0), 190)
-      }
-    })
-    return () => {
-      detach()
+    const el = pulse.current
+    if (!channel || quiet || !el) return
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    let timer, detach
+    const set = v => el.style.setProperty('--audio', String(Math.min(1, Math.max(0, v))))
+    function reset() {
       clearTimeout(timer)
+      el.style.removeProperty('--audio')
+    }
+    function stop() {
+      detach?.()
+      detach = undefined
+      reset()
+    }
+    function update() {
+      stop()
+      if (reduced.matches) return
+      detach = channel.subscribe(event => {
+        if (reduced.matches || event.clear || event.final) return reset()
+        if (!Number.isFinite(event.level)) return
+        clearTimeout(timer)
+        set(event.level)
+        timer = setTimeout(reset, 190)
+      })
+    }
+    reduced.addEventListener('change', update)
+    update()
+    return () => {
+      reduced.removeEventListener('change', update)
+      stop()
     }
   }, [channel, quiet])
   return (
@@ -158,39 +184,46 @@ export function MotionHub({ title, channel, motion }) {
   )
 }
 
-export function MotionScore({ shot, channel, motion, image }) {
+export function MotionScore({ shot, channel, motion, image, simpleType, firstStroke }) {
   if (!shot) return null
   const { node, opening, parts, featured, anchor, width } = shot
 
+  if (shot.measures) return <MeasurePair shot={shot} />
   if (opening)
     return (
       <span className="ms-score ms-opening" aria-hidden="true">
-        <Wave channel={channel} quiet={!motion} />
+        {simpleType ? <OpeningStroke channel={firstStroke} /> :
+          <Wave channel={channel} quiet={!motion} />}
         <span className="ms-name">
           {node.label && !/^(?:现场记录|现场试讲)$/u.test(node.label) ? node.label : '织语'}
         </span>
       </span>
     )
   if (shot.naming) {
-    const { label, font, intro, lead } = shot.naming
+    const { label, font, intro, lead, heard, dictated, phrase } = shot.naming
     return (
-      <span className="ms-score ms-naming" data-spot={node.id} data-origin={shot.parent.id}
+      <span className="ms-score ms-naming" data-spot={node.id} data-origin={shot.parent.id} data-dictated={dictated}
         style={{ '--size': font + 'px' }} aria-hidden="true">
         <span className="ms-copy">
+          {heard && <span className="ms-name-origin">字形待核</span>}
           {intro && <span className="ms-name-lead" style={{ fontSize: lead }}>{intro}</span>}
           <span className="ms-phrase">
-            <span style={{ '--rank': 0 }}>
-              {label}
-              <svg className="ms-name-stroke" viewBox="0 0 240 12" preserveAspectRatio="none" aria-hidden="true">
+            <span className="ms-token" style={{ '--rank': 0 }}>
+              {heard ? <>{phrase.slice(0, -label.length)}<span className="ms-bond">{label}</span></> : phrase || label}
+              {!dictated && <svg className="ms-name-stroke" viewBox="0 0 240 12" preserveAspectRatio="none" aria-hidden="true">
                 <path d="M3 7 Q88 0 184 4 L235 7 Q113 3 24 9 Z" fill="currentColor" />
                 <path d="M27 10 Q82 4 168 6" stroke="currentColor" fill="none" />
-              </svg>
+              </svg>}
             </span>
           </span>
         </span>
       </span>
     )
   }
+  const face = simpleType && !image && shot.text === node.label && spokenType({ ...node, performance: undefined })
+  if (face) return <SpokenType shot={shot} face={face} />
+  const stamp = simpleType && !image && !featured && !shot.amounts.length &&
+    node.w >= 540 && node.h >= 215 && (!node.compact || node.penKey) && illustrationCue(node)
   const art = fieldIllustrations([node.autoPhoto ? { ...node, image: undefined } : node]).get(node.id)
   const picture = node.autoPhoto && art ? null : image
   // Two independently spoken amounts. No total, relative size or arrow.
@@ -200,10 +233,11 @@ export function MotionScore({ shot, channel, motion, image }) {
     shot.amounts.length === 2 &&
     shot.amounts.every((s) => s.length <= 7) &&
     !picture
-  const longest = Math.max(1, ...parts.map(word =>
-    Array.from(word).reduce((n, c) => n + (/[\x00-\x7f]/u.test(c) ? .64 : 1), 0)))
-  const artWidth = (node.w - 48) * .66 - 16
-  const composed = !pair && (!!picture || (!!art && longest * 25 <= artWidth))
+  const widths = parts.map(word =>
+    Array.from(word).reduce((n, c) => n + (/[\x00-\x7f]/u.test(c) ? .64 : 1), 0))
+  const longest = Math.max(1, ...widths)
+  const artWidth = stamp ? (node.w - 60) * .55 - 11 : (node.w - 48) * .66 - 16
+  const composed = !pair && (!!picture || ((!!stamp || !!art) && longest * 25 <= artWidth))
   const wide = node.w >= 540
   const font = pair
     ? width > 28
@@ -233,18 +267,75 @@ export function MotionScore({ shot, channel, motion, image }) {
                 ? 39
                 : 44
   const available = composed ? artWidth : node.w - 76
-  const bounded = Math.max(25, Math.min(wide ? font : 26, Math.floor(available / longest)))
+  const size = stamp && composed ? (width > 25 ? 29 : width > 17 ? 33 : width > 11 ? 37 : 41) : font
+  const fitted = Math.max(25, Math.min(wide ? size : 26, Math.floor(available / longest)))
+  const preferred = stamp && composed && shot.turn < 0 && shot.text === node.label
+    ? illustratedSize(parts, available, node.h, fitted) : fitted
+  // A stop belongs on the line with the subject, outside its underline.
+  const end = stamp && anchor >= 0 && /^[，,。!！？?、；;：:]+$/u.test(parts[anchor+1] || '')
+    ? parts[anchor+1] : ''
   const amountFocus = (word, i) =>
     !featured &&
     !pair &&
     (shot.amounts.length > 1 ? shot.amounts.some((s) => word.startsWith(s)) : i === anchor)
   const contrast = shot.turn > 0 && wide && !composed && !featured && !pair
-  const artFirst = composed && !featured && (node.index || 0) % 2 === 1
+  // Regrouping a sentence can renumber the whole branch. Keep its literal
+  // illustration on one side, without storing a previous sentence or view.
+  const side = stamp ? Array.from(stamp.id).reduce((n,c) => n + c.codePointAt(0), 0) : node.index || 0
+  const canPause = composed && stamp && !featured && !pair && shot.turn < 0 &&
+    width <= 23 && shot.text === node.label && node.h >= 266
+  const hinge = canPause ? pairBreak(parts,anchor,available/preferred) : undefined
+  const pause = canPause && hinge == null ? inkPause(parts, available, preferred) : undefined
+  const bounded = pause?.size ?? preferred
+  const breakAt = hinge ?? pause?.at
+  const artFirst = composed && !featured && side % 2 === 1
+  const pencil = wordPencil({
+    simpleType, amountCount: shot.amounts.length, featured,
+    kind: node.paired || pair ? 'pair' : node.role === 'question' ? 'question'
+      : composed ? 'art' : shot.turn > 0 ? 'turn' : 'idea',
+    units: widths[anchor], room: available / bounded, word: parts[anchor],
+  })
+  const groups = lineGroups(parts, available / bounded, contrast ? shot.turn : -1, breakAt)
+  function token(i) {
+    if (end && i === anchor + 1) return null
+    const word = parts[i]
+    return (
+      <span key={i} className="ms-token"
+        style={{ '--rank': Math.min(i, 14) + (contrast && i >= shot.turn ? 6 : 0) }}
+        data-setup={(contrast && i < shot.turn) || undefined}
+        data-context={i < hinge || undefined}
+        data-em={amountFocus(word, i) || undefined}
+      >
+        {word}{i === anchor && end && <span className="ms-after">{end}</span>}
+        {amountFocus(word, i) && (
+          <svg className="ms-underline" style={end && i===anchor ? {
+            width:'calc(100% - ' + Array.from(end).reduce((n,c)=>n+(/^[ -~]$/.test(c) ? .38 : 1),0)+'em)'
+          } : undefined} aria-hidden="true" data-pencil={pencil ? true : undefined}
+            viewBox={pencil ? '0 0 100 12' : '0 0 100 10'} preserveAspectRatio="none">
+            {pencil ? (
+              <g className="ms-stroke" fill="currentColor" stroke="none">
+                <path d={pencil.ink} />
+                <path d={pencil.grain} opacity=".62" />
+                {pencil.lift && <path d={pencil.lift} />}
+              </g>
+            ) : (
+              <path d="M2 8Q42 -1 98 4" className="ms-stroke" pathLength="1"
+                fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+            )}
+          </svg>
+        )}
+      </span>
+    )
+  }
   return (
     <span
       className="ms-score"
       style={{ '--size': bounded + 'px' }}
+      data-spoken-pair={hinge != null || undefined}
       data-illustrated={composed || undefined}
+      data-pencil-word={pencil ? true : undefined}
+      data-stamp={composed && stamp?.id || undefined}
+      data-brief={simpleType && !composed && !featured && !pair && !contrast && wide && width <= 9 || undefined}
       data-lyric={!composed && !featured && !pair && !contrast && width<=20 && wide || undefined}
       data-amount={!!featured || pair || undefined}
       data-pairing={pair || undefined}
@@ -266,34 +357,15 @@ export function MotionScore({ shot, channel, motion, image }) {
         )}
         {featured && <Foil amount={featured} />}
         <span className="ms-phrase" key={shot.text}>
-          {parts.map((word, i) => (
-            <React.Fragment key={i}>
-              {contrast && i === shot.turn && <br />}
-              <span
-                style={{ '--rank': Math.min(i, 14) + (contrast && i >= shot.turn ? 6 : 0) }}
-                data-setup={(contrast && i < shot.turn) || undefined}
-                data-em={amountFocus(word, i) || undefined}
-              >
-                {word}
-                {amountFocus(word, i) && (
-                  <svg className="ms-underline" viewBox="0 0 100 10" preserveAspectRatio="none">
-                    <path
-                      d="M2 8Q42 -1 98 4"
-                      className="ms-stroke"
-                      pathLength="1"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="4"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                )}
-              </span>
+          {groups.map((ids) => (
+            <React.Fragment key={ids[0]}>
+              {((contrast && ids[0] === shot.turn) || ids[0] === breakAt) && <br />}
+              {ids.length === 1 ? token(ids[0]) : <span className="ms-bond">{ids.map(token)}</span>}
             </React.Fragment>
           ))}
         </span>
       </span>
-      {composed && <Orrery image={picture} illustration={art} orientation={node.index} />}
+      {composed && (stamp ? <PenStamp id={stamp.id} pose={stamp.pose} landed={stamp.landed}/> : <Orrery image={picture} illustration={art} orientation={node.index} />)}
     </span>
   )
 }

@@ -20,6 +20,23 @@ export function publicTerms(text) {
   return [...terms]
 }
 
+// Only reuse segmentation of identical text on a retained knowledge node.
+// Never cache admissibility, membership, evidence or a prior public frame.
+// Weak keys let a discarded node and its words leave with the projection.
+function termsByNode(segment) {
+  const cache = new WeakMap()
+  return (node, text) => {
+    const last = cache.get(node)
+    if (last && last.text === text) return last.terms
+    const terms = Object.freeze(segment(text))
+    cache.set(node, { text, terms })
+    return terms
+  }
+}
+
+export const pointTerms = termsByNode(publicTerms)
+export const topicTerms = termsByNode(headingTerms)
+
 // A short common noun needs several independent sources. Only propose it
 // from a heading, with complete word boundaries (ICU may split proper names).
 export function headingTerms(label) {

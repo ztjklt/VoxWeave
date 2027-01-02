@@ -309,13 +309,14 @@ test('后台任务积压有界，定稿收齐后停止只提示未完成的复�
   assert.deepEqual(sent.at(-1), { end: true, incompleteReviews: 4 })
 })
 
-test('后台进程不可用时，下一个完整复听组恢复等待停顿，实时字幕仍可先到', async () => {
+test('后台进程不可用时，整个直播不抢主队，停讲后按序补齐所有复听', async () => {
   const { client, sent, feed, calls } = liveReviewPair(() => ({
     stop() {}, async run() { throw Error('background unavailable') },
   }))
   for (let i = 0; i < 4; i++) await feed(125)
   await feed(6)
-  assert.equal(calls.filter(([mode]) => mode === 'review').length, 1)
+  assert.equal(calls.filter(([mode]) => mode === 'review').length, 0)
+  assert.deepEqual(sent.filter(m => m.final).map(m => m.ack), [125, 250, 375, 500])
   assert.equal(sent.find((m) => m.partial)?.id, 'local-4')
   const done = once(client, 'close')
   client.emit('message', Buffer.from('stop'), false)
@@ -323,7 +324,8 @@ test('后台进程不可用时，下一个完整复听组恢复等待停顿，�
   assert.deepEqual(calls.filter(([mode]) => mode === 'review'), [
     ['review', 250], ['review', 250], ['review', 6],
   ])
-  assert.equal(sent.at(-1).end, true)
+  assert.deepEqual(sent.filter(m => m.review).map(m => [m.at, m.to]), [[0, 25], [25, 50], [50, 50.6]])
+  assert.deepEqual(sent.at(-1), { end: true })
 })
 
 test('本机麦克风跨越渲染块时按 100 毫秒交付，停录的尾包只补静音', () => {

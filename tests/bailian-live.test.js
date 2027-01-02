@@ -19,9 +19,10 @@ const services = {
   whisper: true,
   speakers: true,
 }
-test('现场优先选百炼和模型组，不受无限画布影响，文件从不继承远程麦克风', () => {
+test('现场优先选百炼和 DeepSeek Flash，不受无限画布影响，文件从不继承远程麦克风', () => {
   assert.equal(routeDefaults(services).speech, 'aliyun')
-  assert.deepEqual(routesFor(services, 'voice'), { speech: 'aliyun', writer: group2 })
+  assert.deepEqual(routesFor(services, 'voice'), { speech: 'aliyun', writer: 'deepseek' })
+  assert.deepEqual(routesFor(services, 'voice', { writer: group2 }), { speech: 'aliyun', writer: group2 })
   assert.deepEqual(routesFor(services, 'voice', { writer: 'excerpt' }), {
     speech: 'aliyun',
     writer: 'excerpt',

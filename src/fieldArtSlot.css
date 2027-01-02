@@ -12,70 +12,131 @@
     'Microsoft YaHei',
     sans-serif;
 }
+/* The two rows share one fixed footprint. A long credit borrows room
+   from the image, never from the speaker's text. */
 .field-slot-paper {
-  position: relative;
-  display: block;
-  height: 100%;
-}
-.field-slot-wash,
-.field-slot-print {
+  isolation: isolate;
   display: grid;
-  position: absolute;
-  inset: 0;
+  height: 100%;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 132px 34px;
-  gap: 4px;
-  place-items: center;
+  grid-template-rows: minmax(0, 1fr) minmax(34px, max-content);
+  row-gap: 4px;
 }
 .field-slot-wash {
-  color: var(--f-color);
-  background: radial-gradient(
-    ellipse closest-side,
-    color-mix(in srgb, var(--f-color) 7%, transparent),
-    transparent
-  );
+  grid-area: 1 / 1;
+  min-height: 0;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: 7px;
+  color: var(--f-color, var(--f-sub));
+  background-color: var(--f-surface);
+  background-image: linear-gradient(125deg,
+    color-mix(in srgb, currentColor 6%, transparent),
+    color-mix(in srgb, currentColor 2%, transparent) 62%,
+    color-mix(in srgb, currentColor 5%, transparent));
 }
 .field-slot-wash svg {
+  display: block;
   width: 100%;
-}
-.field-slot-wash span {
-  letter-spacing: 0.2em;
-}
-.field-root.is-readonly .field-slot-wash span {
-  display: none;
+  height: 100%;
 }
 .field-slot-print {
-  opacity: 0;
+  display: contents;
+}
+.field-slot-paper .field-slot-print .pen-stamp.field-slot-pen {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
 }
 .field-slot-print img {
+  grid-area: 1 / 1;
+  opacity: 0;
   display: block;
+  min-width: 0;
+  min-height: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
-  border-radius: 6px;
+  object-position: center;
 }
 .field-slot-print span {
-  max-width: 100%;
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  grid-area: 2 / 1;
+  min-width: 0;
+  align-self: center;
   text-align: center;
   overflow-wrap: anywhere;
+  text-wrap: balance;
+  color: var(--f-sub);
 }
-.field-slot-paper[data-loaded] .field-slot-print {
+.field-slot-print .field-slot-credit,
+.field-slot-credit bdi {
+  display: block;
+  width: 100%;
+}
+.field-slot-credit bdi {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Plain markup and export clones always settle to the final pixels. */
+.field-slot-paper[data-loaded] .field-slot-print img {
   opacity: 1;
 }
 .field-slot-paper[data-loaded] .field-slot-wash {
   opacity: 0;
 }
-@media screen and (prefers-reduced-motion: no-preference) {
-  .field-root[data-motion='true'] .field-slot-paper :is(.field-slot-wash, .field-slot-print) {
-    transition: opacity 240ms ease-out;
+@media print, (prefers-reduced-motion: reduce) {
+  .field-slot-paper[data-loaded] .field-slot-wash {
+    display: none;
   }
 }
 
 /* Keep the final word with the line above as the illustration settles. */
 .field-panel-main:has(.field-art-slot) .field-words strong {
   text-wrap: balance;
+}
+.field-panel-main .field-photo-name {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* A pencilled photo mount, shared by the empty, decoded and offline states.
+   Corner marks stay in the margin. The source pixels are never cropped. */
+.field-slot-mount {
+  display: none;
+}
+.field-root .field-node[data-scenery] .field-art-slot {
+  flex-basis: 288px;
+  width: 288px;
+  height: 264px;
+  font-size: 16px;
+  line-height: 20px;
+}
+.field-root .field-node[data-scenery] .field-slot-paper {
+  grid-template-rows: minmax(0, 1fr) minmax(40px, max-content);
+  row-gap: 6px;
+}
+.field-root .field-node[data-scenery] .field-slot-mount {
+  display: block;
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  stroke: var(--f-color);
+  stroke-linecap: round;
+  stroke-width: 1.8;
+  opacity: .68;
+}
+.field-root .field-node[data-scenery] .field-slot-wash,
+.field-root .field-node[data-scenery] .field-slot-print img {
+  box-sizing: border-box;
+  padding: 8px;
+  background-clip: content-box;
+}
+.field-root .field-node[data-scenery] .field-words {
+  flex: 1 1 auto;
+  min-width: 0;
 }

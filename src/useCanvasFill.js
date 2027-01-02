@@ -60,10 +60,10 @@ export function useCanvasFill({
   return {
     ...plan,
     reviewPaused: paused,
-    decide(job, publish) {
+    decide(job, publish, selection) {
       if (!enabled || paused || hidden || !canReview || current.current !== session ||
           latest.current?.plan !== plan || latest.current.paused) return
-      const patch = decidePhoto(session, plan, job, publish)
+      const patch = decidePhoto(session, plan, job, publish, selection)
       if (patch) update(patch)
     },
   }

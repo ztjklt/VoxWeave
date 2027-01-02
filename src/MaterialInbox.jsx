@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, FilePlus2, Plus, Undo2, AlertCircle, ArrowUp, X } from 'lucide-react'
-import { importNotices, currentNotices } from './materialIssues.js'
+import { materialHint } from './materialHint.js'
+import { currentNotices, imageContext, noticeTarget } from './materialIssues.js'
+import { checkSummary } from './imageReview.js'
 import { readImage } from './Media.jsx'
 import { recognizeScan } from './presentationOcr.js'
 import { indexPdf } from './presentationPdf.js'
-import { organizeMaterials, textMaterial, receivedFiles } from './materialIntake.js'
+import { textMaterial, receivedFiles } from './materialIntake.js'
+import { fileOutcome, finishImport, imageNoticeText, readMaterials, undoReceipt, warningImage } from './materialReceipt.js'
 import { ImportIndex } from './PresentationDoc.jsx'
 
 function FileSketch() {
@@ -50,6 +53,8 @@ export function MaterialInbox({
   busy,
   details,
   toggle,
+  checks,
+  reviewImages,
   onPending,
   picker,
   draft,
@@ -68,14 +73,30 @@ export function MaterialInbox({
   const [skipping, skip] = useState(false)
   const recent = report?.after === doc ? report : null
   const warnings = React.useMemo(() => currentNotices(report, doc), [report, doc])
+  const files = recent?.files || []
+  const positions = new Map(files.map((f, i) => [f.slot, i + 1]))
+  const showFiles = files.length > 1 || files.some(f => (!f.sections && !f.images) || f.skipped || f.duplicates)
+  const available = files.filter(f => f.sections || f.images).length
+  const unresolved = warnings.filter(w => w.label && !w.removed).length
+  const removed = warnings.filter(w => w.removed).length
+  const singleImage = checks.size === 1 ? doc.cards.findIndex(card => checks.has(card)) : -1
+  const noticeId = React.useId()
+  const undo = recent?.history[0]
+  const [expanded, expand] = useState(false)
   const full = !empty || details
   const hasScan = doc.sections.some((s) => s.ocrConfidence !== undefined)
   const quick = useRef(null)
   const focusNext = useRef(false)
+  const returnTo = useRef()
   React.useLayoutEffect(() => {
     if (!focusNext.current || busy || status || batch || !quick.current) return
     focusNext.current = false
-    quick.current.focus({ preventScroll: true })
+    const serial = returnTo.current
+    returnTo.current = undefined
+    const target = serial && (box.current.querySelector('[data-issue="' + serial + '"] button') ||
+      box.current.querySelector('.pd-warnings summary'))
+    if (target) target.focus()
+    else quick.current.focus({ preventScroll: true })
   }, [busy, status, batch])
   useEffect(
     () => () => {
@@ -91,20 +112,34 @@ export function MaterialInbox({
     onPending(false)
   }
 
+  function cancelImport() {
+    const job = active.current
+    if (!job) return
+    // A local decoder can complete after abort. Release the controls now.
+    // Late completion and cleanup must still belong to that original job.
+    active.current = null
+    job.all.abort()
+    job.scan.abort()
+    if (batch) clearPreview()
+    progress(undefined)
+    wait('')
+    say(job.queued ? '本批及排队的资料已取消，原有资料未改动。' : '已取消，原有资料未改动。')
+  }
+
   async function add(files, choose = false, selection, typed = false, retry) {
     if (!files.length && !selection) return
     const current = active.current
     if (current?.queue && !current.all.signal.aborted && !choose && !selection && current.queue.length < 12) {
       current.queue.push(files)
-      say('已加入队列，当前资料整理完成后继续。')
+      current.queued = true
+      say('已排队，取消本批会一并取消排队的资料。')
       return
     }
     if (current || busy || (batch && !selection)) {
+      if (current) current.declined = (current.declined || 0) + files.length
       say('请在本次整理结束后再添加。')
       return
     }
-    const issues = []
-    const onIssue = item => issues.push(item)
     const job = {
       queue: choose || selection ? null : [],
       all: new AbortController(),
@@ -112,57 +147,48 @@ export function MaterialInbox({
     }
     active.current = job
     focusNext.current = true
-    box.current.closest('.presentation-body').scrollTop = 0
+    returnTo.current = retry?.serial
+    if (!retry) box.current.closest('.presentation-body').scrollTop = 0
     wait('正在整理资料')
     say('')
     skip(false)
     try {
-      let result = await organizeMaterials(doc, files, {
-        batch,
-        onIssue,
-        link: retry?.link,
-        selection,
-        preview: choose,
-        readImage,
-        pdf: indexPdf,
-        recognize: recognizeScan,
-        yieldFrame: paint,
-        signal: job.all.signal,
-        scanSignal: job.scan.signal,
-        progress,
+      const options = {
+        readImage, pdf: indexPdf, recognize: recognizeScan, yieldFrame: paint,
+        signal: job.all.signal, scanSignal: job.scan.signal,
+        progress: value => { if (active.current === job) progress(value) },
+      }
+      const first = await readMaterials(doc, files, {
+        ...options, batch, link: retry?.link, selection, preview: choose,
       })
       if (active.current !== job || job.all.signal.aborted) {
-        result.preview?.dispose()
+        first.preview?.dispose()
         return
       }
-      if (result.preview) {
-        preview(result.preview)
+      if (first.preview) {
+        preview(first.preview)
         onPending(true)
       } else {
-        const addedText = typed && result.doc !== doc
-        while (job.queue?.length) {
-          const next = await organizeMaterials(result.doc, job.queue.shift(), {
-            readImage,
-            onIssue,
-            pdf: indexPdf,
-            recognize: recognizeScan,
-            yieldFrame: paint,
-            signal: job.all.signal,
-            scanSignal: job.scan.signal,
-            progress,
-          })
-          result = { doc: next.doc, warnings: [...result.warnings, ...next.warnings] }
-        }
+        const results = [first]
+        while (job.queue?.length)
+          results.push(await readMaterials(results.at(-1).doc, job.queue.shift(), options))
         job.all.signal.throwIfAborted()
-        if (addedText) setDraft('')
-        const notices = [...warnings.filter(w => w !== retry), ...importNotices(result.warnings, issues)]
-        say(retry && result.doc !== doc ? '已补入这一项，其他内容保持不变。' : '')
-        update({ before: doc, after: result.doc, notices, previous: recent && { ...recent, previous: undefined } })
-        if (result.doc !== doc) change(result.doc)
+        const next = finishImport(report, doc, results, retry, typed ? draft : undefined)
+        if (typed && first.added) setDraft('')
+        let message = ''
+        if (retry) {
+          expand(true)
+          if (!first.added) message = '这项还未补入，可重新选择或移除。'
+          else message = first.notices.some(n => n.label) ? '已补入可用部分，还有项目待处理。' : '已补入这一项。'
+        }
+        if (job.declined) message += '另有 ' + job.declined + ' 份未排入，请重新添加。'
+        say(message)
+        update(next)
+        if (next.after !== doc) change(next.after)
       }
     } catch (e) {
       if (active.current === job)
-        say(job.all.signal.aborted ? '已取消，原有资料未改动。' : e.message || '整理失败，请分批添加。')
+        say(job.all.signal.aborted ? '已取消，原有资料未改动。' : materialHint(e))
     } finally {
       if (active.current === job) {
         active.current = null
@@ -171,6 +197,10 @@ export function MaterialInbox({
         wait('')
       }
     }
+  }
+  function toggleFailure(item) {
+    update({ ...report, notices: report.notices.map(n => n === item ? { ...n, removed: !n.removed } : n) })
+    say(item.removed ? '已恢复这一项，可重新选择文件。' : '已从待处理项移除，可在原位恢复。')
   }
   function submitText() {
     if (draft.trim()) add([textMaterial(draft)], false, undefined, true)
@@ -250,7 +280,8 @@ export function MaterialInbox({
     <div className="pd-inbox" ref={box} data-dragging={drag} data-compact={full}>
       {input(picker, false)}
       {input(manual, true)}
-      <input type="file" hidden ref={replacement} aria-label="替换无法导入的文件" onChange={e => {
+      <input type="file" hidden ref={replacement} aria-label="替换无法导入的文件"
+        onCancel={() => { replacing.current = null }} onChange={e => {
         const file = e.target.files?.[0]
         const target = replacing.current
         e.target.value = ''
@@ -294,15 +325,7 @@ export function MaterialInbox({
                 跳过识字
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                active.current?.all.abort()
-                active.current?.scan.abort()
-              }}
-            >
-              取消
-            </button>
+            <button type="button" onClick={cancelImport}>取消</button>
           </div>
         </div>
       ) : batch ? (
@@ -372,19 +395,23 @@ export function MaterialInbox({
                 <Check size={17} />
               </span>
               <div role="status">
-                <strong>{recent && recent.after !== recent.before ? '整理完成' : '本场资料'}</strong>
+                <strong>{files.length === 1 && !showFiles && !warnings.length && available ? '本次导入 1 份' : '本场资料'}</strong>
                 <small>{summary}</small>
                 {hasScan && <small className="pd-scan-tip">图片识别的文字可在详情中核对</small>}
               </div>
-              {recent && recent.before !== recent.after && (
+              {undo && (
                 <button
                   type="button"
                   className="pd-undo"
                   disabled={!!busy}
                   onClick={() => {
-                    change(recent.before)
-                    update(recent.previous)
-                    say('已撤销上次添加。')
+                    if (undo.draft && draft) return say('请先处理输入框中的文字，再撤销以恢复原稿。')
+                    const restored = undoReceipt(recent, doc)
+                    if (!restored) return
+                    change(restored.after)
+                    if (undo.draft) setDraft(undo.draft)
+                    update(restored)
+                    say(restored.after === undo.before ? '已撤销上次添加。' : '已撤销添加，冲突图仍需核对。')
                   }}
                   title="撤销上次添加"
                   aria-label="撤销上次添加"
@@ -402,27 +429,68 @@ export function MaterialInbox({
                 {details ? '收起详情' : '查看整理详情'}
                 <ChevronDown size={15} />
               </button>
+              {checks.size > 0 && (
+                <button type="button" className="pd-review-images" disabled={!!busy}
+                  onClick={() => reviewImages(singleImage >= 0 ? singleImage : undefined)}>
+                  <AlertCircle size={16} aria-hidden="true" />
+                  <span aria-live="polite" aria-atomic="true">
+                    {singleImage >= 0 ? '第 ' + (singleImage + 1) : checks.size} 张图不参与本次一键授权
+                    <small>{checkSummary(checks)}</small>
+                  </span>
+                  <span>核对原图</span>
+                </button>
+              )}
             </div>
           )}
-          {!!warnings.length && (
-            <details className="pd-warnings">
+          {(showFiles || !!warnings.length) && (
+            <details className="pd-warnings" data-pending={!!unresolved} open={expanded}
+              onToggle={e => expand(e.currentTarget.open)}>
               <summary>
-                <AlertCircle size={15} />
-                {recent && recent.before === recent.after ? '本次没有新增资料' : '部分内容未导入或需核对'} · 查看{' '}
-                {warnings.length} 条说明
+                {unresolved ? <AlertCircle size={15} /> : <Check size={15} />}
+                <span aria-live="polite" aria-atomic="true">{[
+                  files.length && '本次可用 ' + available + ' / ' + files.length + ' 份',
+                  unresolved && unresolved + ' 项待处理',
+                  removed && removed + ' 项已移除',
+                  warnings.length > unresolved + removed && '查看说明',
+                ].filter(Boolean).join(' · ')}</span>
               </summary>
               <div className="pd-errors">
-                {warnings.map((w, i) => (
-                  <div key={i} className="pd-notice">
-                    <span>{w.text}</span>
-                    {w.label && <div>
-                      {w.retry && <button type="button" disabled={!!busy} aria-label={'重试 ' + w.label}
-                        onClick={() => add([w.retry], false, undefined, false, w)}>重试</button>}
-                      <button type="button" disabled={!!busy} aria-label={'重新选择 ' + w.label}
-                        onClick={() => { replacing.current = w; replacement.current.click() }}>重新选择</button>
-                    </div>}
-                  </div>
-                ))}
+                {warnings.map((w, i) => {
+                  const position = files.length > 1 && positions.get(w.slot)
+                  const { name, target, label } = noticeTarget(w, position, doc.sections)
+                  const image = warningImage(w, doc, checks)
+                  const context = image === undefined ? '' : imageContext(w, position, doc.cards[image], doc.sections)
+                  const description = noticeId + '-' + i
+                  return (
+                    <div key={w.serial ?? 'note' + i} className="pd-notice" data-issue={w.serial} data-removed={!!w.removed}>
+                      <span id={description}>
+                        {w.label && target + ' · '}
+                        {context && context + ' · '}
+                        {w.removed ? name + ' · 已移除' : imageNoticeText(w, image)}
+                        {!w.removed && w.detail && <small>{w.detail}</small>}
+                      </span>
+                      {image !== undefined && <div>
+                        <button type="button" disabled={!!busy} aria-describedby={description}
+                          onClick={() => reviewImages(image)}>
+                          核对第 {image + 1} 张图
+                        </button>
+                      </div>}
+                      {w.label && <div>
+                        {!w.removed && <>
+                          {w.retry && <button type="button" disabled={!!busy} aria-label={'重试 ' + label}
+                            onClick={() => add([w.retry], false, undefined, false, w)}>重试</button>}
+                          <button type="button" disabled={!!busy} aria-label={'重新选择 ' + label}
+                            onClick={() => { replacing.current = w; replacement.current.click() }}>重新选择</button>
+                        </>}
+                        <button type="button" disabled={!!busy} aria-label={(w.removed ? '恢复 ' : '移除 ') + label}
+                          onClick={() => toggleFailure(w)}>{w.removed ? '恢复' : '移除'}</button>
+                      </div>}
+                    </div>
+                  )
+                })}
+                {!!files.length && <ol className="pd-outcomes" aria-label="本次文件去向">
+                  {files.map((file, i) => <li key={i}>{file.name} · {fileOutcome(file)}</li>)}
+                </ol>}
               </div>
             </details>
           )}

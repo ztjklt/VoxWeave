@@ -8,6 +8,7 @@ import {
   correctionUndo,
   matchRanges,
   reviewMatches,
+  recoveryQueue,
   splitAt,
   transcriptRows,
 } from '../src/corrections.js'
@@ -163,4 +164,26 @@ test('Long transcript search intersects speaker and review filters without chang
   ])
   assert.equal(reviewMatches(rows, { query: '地铁' }).length, 0)
   assert.equal(reviewMatches(rows).length, 160)
+})
+
+test('已选更正保留在原话旁，不计入其他待处理或计费重试', () => {
+  const rows = [first, first, second, second].map((text) => ({ text }))
+  const notes = new Map([
+    [rows[0], { localChoice: true, reviewOnly: true }],
+    [rows[1], { choices: [{ label: '甲' }, { label: '乙' }] }],
+    [rows[2], { reviewOnly: true }],
+    [rows[3], '服务连接中断'],
+    [{ text: first }, { choices: [{ label: '过期' }] }],
+  ])
+  const initial = recoveryQueue(rows, notes)
+  assert.deepEqual([...initial.waiting], [1, 2, 3])
+  assert.deepEqual([...initial.chosen], [0])
+  assert.equal(initial.choices, 1)
+  assert.equal(initial.review, true)
+  const undo = new Map(notes)
+  undo.set(rows[0], notes.get(rows[1]))
+  assert.equal(recoveryQueue(rows, undo).choices, 2)
+  assert.equal(recoveryQueue(rows, notes).choices, 1)
+  assert.equal(recoveryQueue(rows.slice(0, 1), notes).waiting.size, 0)
+  assert.equal(recoveryQueue(rows, undefined).chosen.size, 0)
 })

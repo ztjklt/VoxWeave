@@ -29,6 +29,15 @@ export function drawingOffer(services, defaults) {
   return provider ? { provider, status } : null
 }
 
+// A display mode never grants search. Only fresh forms propose auto. A live
+// choice without a known mode retains the original presenter review step.
+export function photoChoice(value) {
+  if (value?.photos !== true) return { photos: false }
+  return { photos: true, photoMode: value.photoMode === 'auto' ? 'auto' : 'manual' }
+}
+
+export const photoModeLabel = (mode) => mode === 'auto' ? '自动上屏' : '手选后上屏'
+
 // Fresh launch forms only. An explicit local choice, a different image
 // provider, or an unavailable key must not silently start a Gemini request.
 export function initialIllustration(services, offer) {
@@ -37,7 +46,7 @@ export function initialIllustration(services, offer) {
     autoArt: true,
     artGrant: generate ? offer : null,
     artLimit: generate ? unlimited : 0,
-    photos: services.includes('deepseek'),
+    ...photoChoice({ photos: services.includes('deepseek'), photoMode: 'auto' }),
     photoLimit: unlimited,
   }
 }

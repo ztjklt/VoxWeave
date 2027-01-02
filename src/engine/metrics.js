@@ -1,16 +1,15 @@
 import { chartTurn, timeComparison, metricsFor, durationPair } from '../live.js'
 import { seriesFor } from '../series.js'
-import { hiddenSpeech } from '../speechRelations.js'
+import { reportPending, reportText } from '../reportPolicy.js'
 import { conditionalClause } from '../captionScope.js'
 import { disputed, isQuestion, unreliable } from '../statementChecks.js'
+import { pairUnitPattern, protectedDigits } from './spokenValues.js'
+import { evidenceScope } from './evidence.js'
 
 // A single literal measure with two endpoints. Never borrow a missing unit
 // from another clause or silently interpret an interval as a change.
 const amount = '(0|[1-9]\\d{0,5})(\\.\\d{1,2})?'
-// Match 人次 before 人. The final endpoint permits a trailing clause, so
-// an early 人 match would incorrectly treat 次 as that clause.
-const unit =
-  '(分钟|小时|秒|天|公里|千米|米|元|万元|亿元|美元|人次|万人|人|次|个|件|份|台|家|场|单|辆|吨|千克|公斤|%)'
+const unit = '(' + pairUnitPattern + ')'
 const unitName = new RegExp('^' + unit + '$', 'u')
 const direction =
   '(减少|下降|降低|降|缩短|下跌|增|升|增加|提高|上升|增长|上涨|延长)了?[到至]|变成|变为|调整为|→'
@@ -19,9 +18,36 @@ const change = new RegExp(
   'u',
 )
 const correction = new RegExp(
-  '^(?:刚才|这里|最后)?(?:更正|改|修正)(?:一下)?(?:成|为|到|[:,])' + amount + unit + '?$',
+  '^(?:刚才|这里|最后)?(?:更正|改|修正|调整|修改|纠正)(?:一下)?(?:成|为|到|至|[:,])' + amount + unit + '?$',
   'u',
 )
+const possibleChange = new RegExp('^[\\p{Script=Han}a-zA-Z]{0,18}' + correction.source.slice(1), 'u')
+// This wider match can only withhold a command. To change a chart we
+// still require the exact label, both source rows and the spoken unit.
+export function pairInstruction(text) {
+  return typeof text === 'string' && possibleChange.test(clean(text))
+}
+export function finalUnit(metric) {
+  const spoken = metric.text.match(change)
+  if (spoken) return spoken[8]
+  const duration = timeComparison(metric.text)
+  return (duration && metricsFor(duration)?.[1]?.unit) || metric.mark.unit
+}
+// A concealed comparison can still veto a guess. Never return its
+// amounts, assert it as a fact or use it as the destination of an edit.
+export function possiblePairOwner(text) {
+  if (typeof text !== 'string' || !text) return
+  const line = clean(text)
+  const pair = line.match(change)
+  if (pair) return { label: subject(pair[1]), unit: pair[8] }
+  const duration = timeComparison(line)
+  if (duration) return { unit: metricsFor(duration)?.[1]?.unit }
+}
+// A name may only repeat the complete preceding label. A shared suffix
+// or the same number in another subject is never sufficient.
+function replacementFor(text, label) {
+  return correction.exec(text) || (label && text.startsWith(label) && correction.exec(text.slice(label.length)))
+}
 const difference = new RegExp(
   '^,(?:仅仅|只|仅|共)?(减少|下降|降低|缩短|增加|上升|提高|增长|延长)了?' +
     amount +
@@ -47,23 +73,18 @@ const clean = (s) =>
 const splitSubject = (s) =>
   s.replace(/(^|[。!;])(?:但是?|然而)(?=[^。!;,:]+[,:][^。!;,:]+$)/u, '$1')
 const safe = (s, priorTitle = false) =>
-  !hiddenSpeech(s) &&
+  (!s || (reportText(s) && !protectedDigits(s))) &&
+  !evidenceScope(s) &&
   !isQuestion(s) &&
   !disputed.test(s) &&
   !unreliable.test(s) &&
   !ambiguous.test(s) &&
   (!s || (!conditionalClause(priorTitle ? splitSubject(s) : s) && !/比如|例如|举例|假想/u.test(s)))
 const ready = (r) =>
-  !!r?.text &&
-  !r.partial &&
-  !r.draft &&
-  r.final !== false &&
+  !reportPending(r) &&
   !['draft', 'withdraw'].includes(r.kind) &&
   !['draft', 'withdraw'].includes(r.event) &&
-  !r.speakerReview &&
-  !r.withdrawn &&
-  !r.private &&
-  !hiddenSpeech(r.text)
+  reportText(r.text) && !protectedDigits(r.text)
 const subject = (s) => {
   // Only an unfinished final clause is eligible as the subject of the
   // next turn. A title followed by ':' is also explicit.
@@ -197,31 +218,60 @@ function percentage(s) {
   return { label: match[1], points: [s], text: s, mark: { kind: 'percent', value: pct.values[0].count } }
 }
 
-export function fastMetric(row, previousRow, previousMetric) {
+function revisedEndpoints(original, replacement) {
+  const { a, unit } = original.mark
+  const count = replacement[1] + (replacement[2] || '')
+  const spoken = original.text.match(change)
+  if (spoken && spoken[4] === spoken[8]) {
+    if (replacement[3] && replacement[3] !== unit) return
+    return { a, unit, b: Number(count) }
+  }
+  const pair = !spoken && timeComparison(original.text)
+  const [from, to] = spoken
+    ? [{ count: spoken[2] + (spoken[3] || ''), unit: spoken[4] }, { unit: spoken[8] }]
+    : (pair && metricsFor(pair)) || []
+  // An omitted unit could refer to the last spoken endpoint or to the
+  // chart's common scale. Preserve the first spoken duration verbatim.
+  if (!from || !to || replacement[3] !== to.unit) return
+  const revised = durationPair(from, { count, unit: to.unit })
+  if (!revised || revised.unit !== unit || revised.a !== a) return
+  const verb = a > revised.b ? '降至' : a < revised.b ? '升至' : '变为'
+  const left = from.count + from.unit, right = count + to.unit
+  return { ...revised, caption: spoken ? '从' + left + verb + right : from.label + left + '，' + to.label + right }
+}
+
+export function fastMetric(row, previousRow, previousMetric, precedingPair) {
   if (!ready(row)) return null
   const s = clean(row.text)
   const adjacent =
     ready(previousRow) &&
     (row.speaker || '') === (previousRow.speaker || '') &&
     (row.order == null || previousRow.order == null || row.order === previousRow.order + 1)
-  const replacement = s.match(correction)
+  const replacement = replacementFor(s, previousMetric?.label)
   if (replacement) {
     const old = previousMetric?.mark
-    if (!adjacent || old?.kind !== 'pair' || (replacement[3] && old.unit !== replacement[3])) return null
+    const live = !!(row.sourceId || row.recorded)
+    if (!adjacent || old?.kind !== 'pair' ||
+        (!replacement[3] && (live || /^[万亿]/u.test(old.unit))) ||
+        (live && previousMetric.usesPrevious && !previousMetric.corrected) ||
+        [row, previousRow].some(r => r.imported || r.replayed || (r.sourceId && r.revision !== 1)) ||
+        (precedingPair?.mark?.kind === 'pair' && precedingPair.mark.unit === old.unit &&
+          !s.startsWith(previousMetric.label))) return null
     const prior = clean(previousRow.text)
+    // Check the actual endpoints, too. A mark can belong to an earlier
+    // version of the caption. A mixed-unit comparison needs both spoken
+    // units, so never inherit its internal bar scale as the speaker's unit.
+    const original = metricForPoint(previousMetric.label, previousMetric.corrected ? previousMetric.text : prior)
+    if (original?.mark?.kind !== 'pair' || original.label !== previousMetric.label ||
+        original.text !== previousMetric.text || original.mark.a !== old.a ||
+        original.mark.b !== old.b || original.mark.unit !== old.unit) return null
+    const revised = revisedEndpoints(original, replacement)
+    if (!revised) return null
     if (previousMetric.corrected) {
-      const fixed = prior.match(correction)
-      if (!fixed || Number(fixed[1] + (fixed[2] || '')) !== old.b) return null
-    } else {
-      const original = metricForPoint(previousMetric.label, prior)
-      if (!original || original.label !== previousMetric.label || original.text !== previousMetric.text)
-        return null
+      const fixed = replacementFor(prior, previousMetric.label)
+      if (!fixed || (live && !fixed[3]) || revisedEndpoints(original, fixed)?.b !== old.b) return null
     }
-    return pairResult(
-      previousMetric.label,
-      { ...old, b: Number(replacement[1] + (replacement[2] || '')) },
-      { usesPrevious: true, corrected: true },
-    )
+    return pairResult(previousMetric.label, revised, { usesPrevious: true, corrected: true })
   }
   if (!safe(s)) return null
   const list = chartTurn(s)
@@ -260,10 +310,11 @@ export function metricForPoint(label, text) {
   const measure = parsePair(s) || parseDuration(s)
   if (measure) {
     const { prefix } = measure
-    return pairResult(prefix ? subject(prefix) : label, measure)
+    const owner = prefix ? subject(prefix) : label
+    if (prefix && label && owner !== clean(label)) return null
+    return pairResult(owner, measure)
   }
-  return (
-    percentage(s) ||
-    (typeof label === 'string' && /^\d{1,3}(?:\.\d{1,2})?%$/u.test(s) ? percentage(label + s) : null)
-  )
+  const share = percentage(s)
+  if (share) return !label || share.label === clean(label) ? share : null
+  return typeof label === 'string' && /^\d{1,3}(?:\.\d{1,2})?%$/u.test(s) ? percentage(label + s) : null
 }

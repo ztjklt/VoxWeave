@@ -11,7 +11,7 @@ export function reopenMaterials(desk, session) {
   const fresh = releaseRecommendations(doc)
   const manual = session.manualHints ?? (doc ? '' : session.hints ?? '')
   return {
-    desk: released ? { ...desk, presentation: fresh } : desk,
+    desk: fresh !== doc ? { ...desk, presentation: fresh } : desk,
     released,
     hints: fresh && !desk.presentationOff ? presentationHints(fresh, manual) : manual,
     manualHints: manual,

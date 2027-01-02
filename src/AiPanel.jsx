@@ -36,7 +36,7 @@ import {
 } from './ai'
 import { saveModelChoices, talkModels, talkModelState } from './modelPreferences.js'
 import { CostPanel } from './CostPanel'
-import { group2, groupSummary } from './modelGroup.js'
+import { group2, groupSummary, reviewOptions } from './modelGroup.js'
 import { downloadFile } from './sessions'
 import { KeySettings } from './KeySettings'
 
@@ -136,12 +136,34 @@ export function SessionModels({
   )
 }
 
+// Opt-ins expire with this launch form. A route change must never carry
+// one service's checkboxes into the next provider's form.
+export function useModelReviews(writer) {
+  const [choice, setChoice] = useState(null)
+  const { structure, relations, changed } = reviewOptions(writer, choice)
+  useEffect(() => {
+    setChoice(previous => previous?.writer === writer ? previous : null)
+  }, [writer])
+  return {
+    structure, relations, changed,
+    setStructure: value => setChoice({ writer, structure: value, relations }),
+    setRelations: value => setChoice({ writer, structure, relations: value }),
+    reset: () => setChoice(null),
+  }
+}
+
 export function ModelReviews({ writer, structure, relations, setStructure, setRelations, direction }) {
   return (
     <div className="model-reviews">
-      {direction && (
+      {writer === 'deepseek' && (
         <div className="model-direction">
-          {writer === group2 ? 'GPT-6 Luna' : 'DeepSeek Flash'} 随定稿提炼要点，建议强调词、插画和镜头。情绪以讲者原话为准。
+          实时提炼使用 DeepSeek Flash。{direction && '可建议强调词、插图和镜头，情绪以讲者原话为准。'}
+          {structure || relations ? '本场已选的 Pro 复核单独计费。' : '下方两项按需开启，仅限本场。'}
+        </div>
+      )}
+      {direction && writer !== 'deepseek' && (
+        <div className="model-direction">
+          GPT-6 Luna 随定稿提炼要点，建议强调词、插画和镜头。情绪以讲者原话为准。
         </div>
       )}
       <label>

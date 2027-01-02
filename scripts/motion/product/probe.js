@@ -37,7 +37,8 @@ function run(bridge) {
     warnings: 0,
     shots: 0,
   }
-  let context, dest, used, readyAt, nextTime, inputEnd, stopAt, idleSince, closed
+  let context, dest, used, readyAt, nextTime, inputEnd, stopAt, idleSince, closed, silence
+  const inputOpening = {}
   let pending = 0,
     lastActivity = now(),
     nextReport = 0,
@@ -153,7 +154,10 @@ function run(bridge) {
       const send = ws.send.bind(ws)
       ws.send = (data) => {
         send(data)
-        if (data?.byteLength === 4800) sentFrames++
+        if (data?.byteLength === 4800) {
+          sentFrames++
+          inputOpening.firstFrameMs ??= Math.round(now() - launched)
+        }
       }
       ws.addEventListener('message', ({ data }) => {
         if (closed || typeof data !== 'string') return
@@ -163,7 +167,12 @@ function run(bridge) {
         } catch {
           return
         }
-        if (packet.ready) listening = true
+        if (packet.ready) {
+          listening = true
+          inputOpening.handshakeMs ??= Math.round(now() - launched)
+        }
+        if (Number.isInteger(packet.elapsed) && packet.elapsed >= 1 && packet.elapsed * 10 <= sentFrames)
+          inputOpening.receiptMs ??= Math.round(now() - launched)
         if (packet.end) drained = true
         if (packet.error) return finish('实时语音服务返回错误')
         if (packet.partial) totals.partials++
@@ -310,6 +319,7 @@ function run(bridge) {
       if (
         listening &&
         used &&
+        inputOpening.receiptMs != null &&
         context.state === 'running' &&
         studio.state === '正在收音' &&
         studio.mode === 'on' &&
@@ -319,7 +329,7 @@ function run(bridge) {
         stage
       ) {
         readyAt = t
-        report('start', { ready: true })
+        report('start', { ready: true, inputOpening: { ...inputOpening, confirmedMs: Math.round(t - launched) } })
       }
       return
     }
@@ -367,6 +377,12 @@ function run(bridge) {
         context = new AudioContext({ sampleRate: 24000 })
         dest = context.createMediaStreamDestination()
         await context.resume()
+        // Closing the context in finish() also releases this zero-valued
+        // node. Keeping it active avoids dropping a partial final block.
+        silence = context.createConstantSource()
+        silence.offset.value = 0
+        silence.connect(dest)
+        silence.start()
         return dest.stream
       },
     })

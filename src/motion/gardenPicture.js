@@ -283,7 +283,7 @@ const layers = [
   [8, 86, 41, 0.18],
   [6, 64, 31, 0.25],
 ]
-function bloom(g, x, y, scale, open, t, light = false) {
+function bloom(g, x, y, scale, open, t, light = false, visitor) {
   g.save()
   g.translate(x, y)
   g.rotate((light ? 0.27 : -0.13) + 0.04 * sin(t * 2))
@@ -308,11 +308,14 @@ function bloom(g, x, y, scale, open, t, light = false) {
   g.scale(radius, radius)
   g.translate(0, -4)
   dot(g, 0, -5, 27, 18, '#8c1b18')
+  let perch
   for (let j = 0; j < 34; j++) {
     const a = j * 2.4
     const d = 19 + 12 * err(j)
     const x = d * cos(a),
       y = d * 0.68 * sin(a) - 10
+    // The outermost upper-right anther leaves the centre of the bloom visible.
+    if (visitor === 'bee' && (!perch || x - y > perch[0] - perch[1])) perch = [x, y]
     mark(g, j % 2 ? '#ffa540' : '#ffdc76', 1.32, [x * 0.21, 1], [x * 0.92, 1 + y * 0.18, x, y])
     dot(g, x, y, 2.7, 1.6, j % 3 ? '#ffdb73' : '#fcb249', a)
     dot(g, x - 0.4, y - 0.69, 1.66, 0.66, cream, a)
@@ -320,6 +323,12 @@ function bloom(g, x, y, scale, open, t, light = false) {
   dot(g, 0, -4, 8.6, 6.7, '#c2671c')
   for (let i = 0; i < 8; i++) dot(g, 6 * cos(i * 0.8), 4 * sin(i * 0.8) - 5, 2.4, 2.6, '#e9b345')
   dot(g, 0.2, -7, 3, 2.9, cream)
+  if (perch) {
+    // Follow the flower in its own frame without growing the bee as the petals open.
+    g.translate(...perch)
+    g.scale(0.95 / radius, 0.95 / radius)
+    bee(g, t)
+  }
   g.restore()
 }
 function bud(g, x, y, a, k) {
@@ -345,6 +354,132 @@ function bud(g, x, y, a, k) {
   mark(g, '#a6af70', 1, [-1, -4], [-13, -24, -18, -27])
   mark(g, '#96af77', 1, [2, -4], [9, -21, 15, -26])
   g.restore()
+}
+
+// Seen in three-quarter profile. Each small hindwing follows the trailing
+// edge of its forewing, with both pairs hinged at the thorax.
+function beeWings(g, near, flex) {
+  g.save()
+  g.translate(near ? 22 : 20, -22)
+  g.rotate(near ? -0.52 + flex : -1.16 - flex * 0.7)
+  if (!near) g.scale(0.9, 0.8)
+  const vein = '#265659bd'
+  path(g, '#89ded4a0', vein, 0.76, [1, 1], [15, 0, 26, 2, 26, 6], [26, 11, 11, 11, 1, 1])
+  mark(g, vein, 0.54, [4, 2], [13, 7, 23, 8], [18, 4])
+  const silk = wash(g, 1, 0, 36, -4, '#81c6b993', '#8adfddbc', '#e0fff3c8')
+  path(g, silk, pine, 0.97, [0, 0], [8, -5, 28, -11, 35, -6], [41, 0, 31, 6, 21, 5], [11, 5, 4, 2, 0, 0])
+  mark(g, vein, 0.67, [1, 0], [15, -2, 23, -2], [31, -2, 35, -5])
+  mark(g, vein, 0.61, [6, 1], [15, 2], [22, -2], [25, -7])
+  mark(g, vein, 0.55, [13, -4], [16, -1], [15, 2], [21, 5])
+  mark(g, vein, 0.52, [18, 1], [26, 1.5], [30, 4])
+  mark(g, vein, 0.48, [24, -2], [26, 1.5], [35, -1])
+  mark(g, '#fffde4dd', 0.91, [8, -2.9], [21, -7.1, 29, -6.8])
+  mark(g, '#377975bc', 0.92, [25, -6.8], [26, -7, 28, -7])
+  mark(g, cream, 0.69, [32, -6], [35, -5, 35, -3])
+  g.restore()
+}
+
+function beeAbdomen(g, breath) {
+  g.save()
+  g.translate(29, -15)
+  g.rotate(0.05 + 0.045 * breath)
+  const honey = wash(g, 0, -10, 1, 9, '#fff0bc', '#edad36', '#e59224', '#944619')
+  const band = wash(g, 0, -9, 0, 8, '#776037', '#352922', '#162b29')
+  path(g, honey, '#39291c', 1.18, [-1, -5], [7, -13, 21, -10, 26, -5],
+    [29, -3, 31, 0, 31, 2], [25, 10, 9, 12, 1, 5], [-1, 1, -1, -5])
+  // The dark rims curve under the abdomen and taper towards the tail.
+  path(g, band, null, 0, [4, -8], [7, -9, 10, -9.5], [15, -5, 14, 4, 9, 8], [6, 7.5], [9, 2, 9, -4, 4, -8])
+  path(g, band, null, 0, [14, -9], [19, -8], [24, -4, 22, 5, 17, 8.6], [13, 8.6], [18, 4, 19, -4, 14, -9])
+  path(g, band, null, 0, [22, -7.2], [27, -5, 30, -2, 31, 2], [29, 5, 25, 7, 20, 8], [24, 4, 26, -2, 22, -7.2])
+  mark(g, '#ffe5a8ca', 0.86, [3, -6], [9, -10, 19, -7, 22, -5])
+  mark(g, '#ffc86fa6', 0.65, [10, 6], [19, 9, 28, 3])
+  mark(g, '#e6ad67bc', 0.72, [26, -3], [28, 0, 27, 3])
+  for (let i = 0; i < 14; i++) {
+    const x = 6 + 1.4 * i
+    const y = 5 + 1.94 * sin(i * 0.25)
+    mark(g, '#ffcc7b86', 0.41, [x, y], [x + 1.4, y + 0.38 + err(i)])
+  }
+  g.restore()
+}
+
+function beeHead(g, ink, sip) {
+  g.save()
+  g.translate(-0.4 * sip, sip)
+  // Elbowed antennae and staggered facets under the amber glaze.
+  mark(g, ink, 1.02, [6, -14], [1, -21], [-4, -26, -8, -24])
+  dot(g, -8, -24, 0.78, 0.52, ink, -0.5)
+  dot(g, 8, -11.5, 8, 7.7, ink, -0.55)
+  dot(g, 6, -10, 5.7, 5.8, wash(g, 4, -15, 8, -5, '#ffdc7c', '#ab6825', '#583820'), -0.45)
+  dot(g, 9, -12, 4.87, 6.16, '#edb657', 0.47)
+  const eye = wash(g, 7, -17, 10, -7, '#ffde85ba', '#a96a1fdb', '#3f3227f2', '#273129ec', '#e8a333a6')
+  dot(g, 9, -12, 4.4, 5.66, eye, 0.47)
+  for (let i = 0; i < 16; i++) {
+    const row = Math.floor(i / 4)
+    dot(g, 6.7 + (i % 4) * 1.48 - row * 0.24, -14 + row * 1.5 + (i % 2) * 0.7, 0.57, 0.59, '#15201da1')
+  }
+  dot(g, 8.2, -15, 1.56, 0.91, cream, -0.52)
+  dot(g, 10.8, -15.1, 0.58, 0.52, '#fff1c9db')
+  mark(g, '#ffdf8dba', 0.55, [8, -7.8], [10, -8, 11, -10])
+  mark(g, ink, 1.1, [3, -12], [-2, -17], [-10, -22, -14, -16])
+  dot(g, -14, -16, 0.95, 0.66, ink, -0.78)
+  g.restore()
+}
+
+// The origin is the tip of a real anther. The tongue and all six feet
+// keep their purchase as the chest lifts and the abdomen flexes.
+function bee(g, t) {
+  g.rotate(-0.13)
+  const breath = 0.68 * sin(3 * t) + 0.32 * sin(2 * t + 0.6)
+  const lift = 0.74 * breath
+  const flex = 0.043 * sin(2 * t + 0.4)
+  const sip = (0.5 + 0.5 * cos(2 * t + 1.4)) ** 4
+  const ink = '#23271e'
+  dot(g, 28, -2, 28, 5, '#56172540', -0.07)
+  function leg(x, knee, ankle, foot, near) {
+    const color = near ? ink : '#4a281bb8'
+    const hip = [x, -10 + lift]
+    mark(g, color, near ? 2.1 : 1.48, hip, knee)
+    mark(g, color, near ? 1.54 : 1.1, knee, ankle)
+    const tip = foot[0] > ankle[0] ? 2.3 : -2.3
+    mark(g, color, 1, ankle, foot, [foot[0] + tip, foot[1] - 0.6])
+    if (near) mark(g, '#e8ac53', 0.61, hip, knee)
+  }
+  leg(16, [10, -9], [6, -3], [4, -2], false)
+  leg(21, [18, -5], [18, -1], [16, 0], false)
+  leg(25, [29, -4], [32, 0], [35, 0.4], false)
+  mark(g, ink, 1.23, [5 - 0.4 * sip, -7 + lift + sip], [1, -5 + sip, 2, -1, 0, 0])
+  g.save()
+  g.translate(0, lift)
+  beeWings(g, false, flex)
+  beeAbdomen(g, breath)
+  const fur = wash(g, 17, -26, 24, -6, '#ffeaaa', '#c78327', '#433220', ink)
+  dot(g, 22, -16, 11.2, 10.5, ink, -0.3)
+  dot(g, 22, -16.6, 10.35, 9.35, fur, -0.3)
+  for (let j = 0; j < 31; j++) {
+    const a = 2.52 + j * 0.115
+    const r = 9.8 + 1.3 * err(j)
+    const x = 22 + (r + 1) * cos(a), y = -16 + r * sin(a)
+    const length = 1.4 + 2.9 * err(j + 40)
+    mark(g, j % 3 ? '#ffe7b0cd' : '#ae6e27cc', 0.62, [x, y],
+      [x - length * cos(a + 0.62), y - length * sin(a + 0.62)])
+  }
+  beeHead(g, ink, sip)
+  beeWings(g, true, flex)
+  dot(g, 22, -21, 3, 1.6, '#69421e', -0.3)
+  mark(g, cream, 0.81, [20, -22], [22, -23, 24, -22])
+  g.restore()
+  leg(16, [12, -7.2], [11, 0.6], [7, 3], true)
+  leg(22, [25, -5], [22, 4], [19, 5], true)
+  leg(27, [36, -6], [42, 1], [46, 2], true)
+  // Pollen packed on the broadened hind tibia.
+  dot(g, 39, -2.5, 5.8, 2.3, ink, 0.85)
+  dot(g, 38, -1.8, 4.1, 2.8, '#da7821', 0.8)
+  dot(g, 37, -2.4, 2.6, 1.8, '#ffd262', 0.66)
+  dot(g, 36, -3, 0.8, 0.6, cream)
+  dot(g, 39, -1, 0.7, 0.45, '#ad5419')
+  dot(g, 37, 0.5, 0.83, 0.68, gold)
+  dot(g, 34.8, -1.8, 0.56, 0.54, '#e9a836')
+  dot(g, 38, -4, 0.6, 0.65, '#ffcf59')
 }
 
 // Two hindwings with swallow tails, two independently pitched forewings.
@@ -496,7 +631,11 @@ function petals(g, t) {
   }
 }
 
-export function drawGardenPicture(g, { time = 0, level = 0, still = false, variant = 'bloom' } = {}) {
+// 'bee' rests on the main bloom, 'none' leaves it bare. Omission keeps the original flight.
+export function drawGardenPicture(
+  g,
+  { time = 0, level = 0, still = false, variant = 'bloom', visitor = 'butterfly' } = {},
+) {
   const phase = still ? 0.35 : frac(time * 0.1),
     t = phase * tau
   const wind = sin(t * 2) + 0.5 * sin(3 * t + 0.1) + (still ? 0 : clamp(level))
@@ -526,8 +665,8 @@ export function drawGardenPicture(g, { time = 0, level = 0, still = false, varia
   bud(g, 15, -45, 0.2, 0.82)
   g.restore()
   bloom(g, 357, 258, 0.57, 0.74 + 0.2 * cos(t + 0.6), t, true)
-  bloom(g, 214, 184, 1, 0.43 + 0.57 * open, t)
+  bloom(g, 214, 184, 1, 0.43 + 0.57 * open, t, false, visitor)
   petals(g, phase)
-  butterfly(g, phase * 10, still ? 0 : clamp(level))
+  if (visitor === 'butterfly') butterfly(g, phase * 10, still ? 0 : clamp(level))
   g.restore()
 }

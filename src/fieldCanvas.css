@@ -45,6 +45,35 @@
   overflow: visible;
   max-width: none;
 }
+.field-words strong:has(.field-short-name) {
+  text-wrap: balance;
+}
+.field-words .field-name-clause,
+.field-words .field-short-name {
+  display: inline-block;
+  vertical-align: bottom;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.field-topic-spelling {
+  position: absolute;
+  z-index: 2;
+  inset-inline-start: 50%;
+  top: 0;
+  transform: translate(-50%, -42%);
+  font-family: var(--ms-hand, "Kaiti SC", serif);
+  font-size: 17px;
+  line-height: 1.36;
+  font-weight: 550;
+  letter-spacing: .07em;
+  white-space: nowrap;
+  color: var(--f-ink);
+  background: var(--f-paper);
+  padding: 1px 8px 2px 9px;
+  border-radius: 6px 3px 6px 3px;
+  pointer-events: none;
+}
+
 .field-wires {
   pointer-events: none;
 }

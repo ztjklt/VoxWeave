@@ -1,5 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { modelSource, legacyProjection } from '../src/legacyPublication.js'
+import { publicReport } from '../src/publicReport.js'
+import { contextPayload } from '../src/asrSession.js'
+import { canvasData } from '../src/sessions.js'
+import { spokenRevision } from '../src/engine/spokenEdits.js'
 import { createShadow } from '../src/engine/adapters.js'
 import { projectStage, projectKnowledge, bindProposals } from '../src/engine/project.js'
 import { planField } from '../src/engine/plan.js'
@@ -162,4 +167,101 @@ test('Model spans survive restore but cannot supply unchecked numbers, force an 
   assert.equal(eq(say('内部指标等于金额除以总量', { speakerReview: true })).length, 0)
   assert.equal(eq(say('融资额等于本金加收益', { partial: true })).length, 0)
   assert.equal(eq(say('N维就是N除以二')).length, 0)
+})
+
+function scalarSession() {
+  const desk = site()
+  Object.assign(desk.live, { speech: 'whisper', title: '净量为17.7' })
+  const say = (text, extra) => desk.say(text, { speaker: '甲', ...extra })
+  say('净量等于总量减损耗。')
+  say('总量是24.35。')
+  say('损耗是6.65。')
+  return { ...desk, say }
+}
+
+function inspectScalar({ live, journal }, check) {
+  const saved = canvasData(structuredClone({ ...live, engineV2: snapshotFor(live, journal) }))
+  const reopened = createShadow(saved.id)
+  reopened.sync(saved.records, [], { restoring: true, snapshot: readSnapshot(saved, saved.engineV2) })
+  for (const [session, adapter] of [[live, journal], [saved, reopened]]) {
+    const stage = projectStage(session, adapter, { editorProjection: legacyProjection })
+    const outputs = [stage.fallback, stage.editor.fallback, modelSource(session),
+      modelSource(session, adapter.rows), publicReport(session), contextPayload(session)]
+    check(eq(stage).map(item => item.formula.result), outputs, stage)
+  }
+}
+
+test('唯一变量的纯数值更正只在本机重算，重开、旧标题、备用提纲和模型上下文均不保留过期结果', () => {
+  const desk = scalarSession()
+  const before = desk.rights(desk.paint())
+  const updated = desk.say('更正，损耗是6.15。')
+  assert.ok(revoked(before, desk.rights(updated)))
+  assert.ok(spokenRevision(desk.live, [3], desk.journal.rows).revisit)
+  inspectScalar(desk, (values, outputs, stage) => {
+    assert.deepEqual(values, ['18.2'])
+    assert.ok(stage.blocked.has(2) && stage.blocked.has(3))
+    assert.doesNotMatch(JSON.stringify(stage.graph), /17\.7|6\.65|更正，损耗/u)
+    for (const output of outputs)
+      assert.doesNotMatch(JSON.stringify(output), /17\.7|6\.65|6\.15|更正，损耗/u)
+  })
+  desk.say('更正，损耗是8.15。')
+  inspectScalar(desk, (values, outputs) => {
+    assert.deepEqual(values, ['16.2'])
+    for (const output of outputs) assert.doesNotMatch(JSON.stringify(output), /6\.15|8\.15|17\.7/u)
+  })
+})
+
+test('同名输入有多个公式、另一讲者、单位争议、待核改口或禁记时不能静默挑选一个更正', () => {
+  for (const [prior, priorFlags, flags, text] of [
+    ['余量等于总数减损耗。'], ['余量等于总数减损耗。', { speaker: '乙' }],
+    ['损耗为8.35。', { speaker: '乙' }], ['损耗为8.35。', { speakerReview: '待核' }],
+    ['我没有要更正。'], ['根据原文。'], ['另一处损耗为23元。'], ['改为2.15。'], [null, null, { speaker: '乙' }],
+    [null, null, { private: true }], [null, null, { speakerReview: '待核' }],
+    [null, null, {}, '请不要记录，更正，损耗是6.15。'], [null, null, {}, '更正，损耗是6.15吗？'],
+  ]) {
+    const desk = scalarSession()
+    if (prior) desk.say(prior, priorFlags)
+    desk.say(text || '更正，损耗是6.15。', flags)
+    inspectScalar(desk, (values, outputs, stage) => {
+      assert.ok(!values.includes('18.2'))
+      assert.doesNotMatch(JSON.stringify(stage.graph), /6\.15/u)
+      for (const output of outputs) assert.doesNotMatch(JSON.stringify(output), /6\.15/u)
+    })
+  }
+})
+
+test('公式输入被撤回、保密或修订后，当前和重开画面都不能恢复失效的新旧数值', () => {
+  for (const cancel of ['撤回上一句。', '取消这次修改。', '刚才那句不要公开。', { withdrawn: true },
+    { text: '更正，损耗是9.15。' }]) {
+    const desk = scalarSession()
+    const current = desk.say('更正，损耗是6.15。')
+    const before = desk.rights(current)
+    if (typeof cancel === 'string') desk.say(cancel)
+    else desk.live.records[3] = { ...desk.live.records[3], ...cancel }
+    assert.ok(revoked(before, desk.rights(desk.paint())))
+    inspectScalar(desk, (values, outputs, stage) => {
+      assert.ok(!values.some(Boolean))
+      for (const output of [...outputs, stage.graph])
+        assert.doesNotMatch(JSON.stringify(output), /17\.7|18\.2|6\.65|6\.15|9\.15/u)
+    })
+  }
+})
+
+test('被旧标题或无关出处重复引用的数值也不能流出，其他有据的数值仍能保留', () => {
+  const desk = scalarSession()
+  desk.live.outline = [
+    { label: '净量为17.70', points: ['净量17.70'], topicId: 't1', pointSources: [0] },
+    { label: '称重', points: ['损耗6.15', '净量18.20', '总量是24.35'], topicId: 't2', pointSources: [0, 0, 1] },
+  ]
+  desk.live.sources = { '净量为17.70': [0], 称重: [0, 1] }
+  desk.say('更正，损耗是6.15。')
+  for (const withdrawn of [false, true]) {
+    if (withdrawn) desk.say('撤回上一句。')
+    inspectScalar(desk, (values, outputs) => {
+      assert.equal(values.includes('18.2'), !withdrawn)
+      for (const output of outputs)
+        assert.doesNotMatch(JSON.stringify(output), /17\.7|6\.65|6\.15|18\.2/u)
+      assert.match(JSON.stringify(outputs[2]), /24\.35/u)
+    })
+  }
 })

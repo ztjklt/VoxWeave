@@ -2,6 +2,7 @@ import { durationLabel, speakers } from './model.js'
 import { group2, groupName, groupServices, hasGroup, recommendedWriter } from './modelGroup.js'
 import { publicReport } from './publicReport.js'
 import { accountScope, accountChanged, accountHeader, requestAccounts } from './accountScope.js'
+import { createKeyActions } from './keyActions.js'
 export const isDesktop = import.meta.env?.MODE === 'desktop' && globalThis.zhiyu?.desktop === true
 export const serverAvailable =
   (import.meta.env?.MODE === 'railway' && location.protocol === 'https:') ||
@@ -101,23 +102,41 @@ function observeAccounts(version, notify) {
   if (notify) accountUpdates?.postMessage('changed')
 }
 
-export async function api(action, body = {}, signal) {
+const keyActions = createKeyActions(accountScope, request)
+
+export async function api(action, body = {}, signal, shown) {
   if (!serverAvailable) throw Error('请打开 织语 本机网页版使用此功能')
+  if (action === 'stage-keys' || action === 'credentials')
+    return keyActions.manual(action, body, signal, shown)
+  return request(action, body, signal)
+}
+
+async function request(action, body, signal, keyHeaders) {
   const providers = requestAccounts(action, body)
   const scope = accountScope.capture(providers)
   const res = await fetch('/api/forma/' + action, {
     method: 'POST',
     headers: { 'content-type': 'application/json',
-      ...(scope.token && providers.length && { [accountHeader]: scope.token }) },
+      ...(keyHeaders ?? (scope.token && providers.length && { [accountHeader]: scope.token })) },
     body: JSON.stringify(body),
     signal,
   })
   if (!res.headers.get('content-type')?.includes('application/json')) throw Error('请启动本机服务')
   const data = await res.json()
-  if (action === 'status' || action === 'credentials' || res.status === 409)
-    observeAccounts(data.accountVersion, res.ok && action === 'credentials' && body.action !== 'test')
+  const snapshot = action === 'status' || action === 'credentials'
+  if (snapshot || res.status === 409)
+    keyActions.observe(scope.token, data,
+      value => observeAccounts(value, res.ok && action === 'credentials' && body.action !== 'test'),
+      snapshot && res.ok)
   if (!scope.valid()) throw Error(accountChanged)
-  if (!res.ok) throw Error(data.error || '暂时无法连接本机服务')
+  if (!res.ok) {
+    const error = Error(data.error || '暂时无法连接本机服务')
+    if (action === 'outline' && body.liveDraft === true) {
+      error.status = res.status
+      if (res.status === 429 && Number.isFinite(data.retryAfterMs)) error.retryAfterMs = data.retryAfterMs
+    }
+    throw error
+  }
   return data
 }
 export function reportSource(live, transcript) {

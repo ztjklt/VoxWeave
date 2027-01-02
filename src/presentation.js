@@ -1,19 +1,35 @@
-import { conditionalCue } from './pagePhrases.js'
+import { approvedPagePhrase, conditionalCue, keepApprovedPages } from './pagePhrases.js'
 import { reviewLabels } from './materialPrivacy.js'
 import { recheckGrants } from './presentationGrant.js'
 import { validateMaterials } from './presentationMaterials.js'
 import { grantedProvider } from './artProvider.js'
 import { validImageLimit } from './imageLimits.js'
-import { matchPresentation, spokenCropNames, spokenImageName } from './presentationMatch.js'
+import { matchPresentation, requestsSelection, spokenCropNames, spokenImageName } from './presentationMatch.js'
+import { pendingIntent, withheldIntent } from './presentationIntent.js'
 import { posterDirection, withoutPosition } from './posterRegion.js'
+import { asksForOriginal } from './sourceMedia.js'
+import { disavowedRequest, posterAside, posterContext, withdrawLastPoster } from './posterVeto.js'
+import { artWithheld } from './pen/intent.js'
 import { forecast } from './meetingGraph.js'
 import { hiddenSpeech } from './speechRelations.js'
 import { disputed, isQuestion, unreliable } from './statementChecks.js'
 
 export const maxCards = 24
 export const maxImageData = 24 * 1024 * 1024
+export { withdrawLastPoster }
 export const maxOutline = 20000
 export const emptyPresentation = () => ({ outline: '', cards: [] })
+
+// This exclusion belongs to an old reference, not a card slot. Replacing
+// the page or turning off its grant must not bind it to a new document.
+export function retainedPosterHolds(holds, before, after) {
+  const next = holds?.filter(([id]) => {
+    const page = before?.cards.find(c => c.id === id)
+    return page?.visibility === 'auto' &&
+      after?.cards.some(c => c.id === id && c.src === page.src && c.visibility === 'auto')
+  })
+  if (next?.length) return next
+}
 
 // A damaged card must never silently resolve an ambiguous cue to a different
 // poster. Discard the whole set on a bad restore, and never accept remote URLs.
@@ -84,7 +100,7 @@ export function safePresentation(doc) {
       ...(region && { region: [...region] }),
     })
   }
-  return recheckGrants(validateMaterials(doc, cards))
+  return keepApprovedPages(doc, recheckGrants(validateMaterials(doc, cards)))
 }
 
 export const activePresentation = (desk) => (desk?.presentationOff ? undefined : desk?.presentation)
@@ -134,6 +150,24 @@ function certain(text) {
 // Speech-only variants never become document prompts or stored card aliases.
 function displayMatch(text, cards, options) {
   return matchPresentation(text, cards, { ...options, localNames: true })
+}
+
+// A single voiced pause can interrupt a verbatim reading. Require every
+// printed character, in order, and no surrounding instruction or qualifier.
+// Neither a caption nor a manual alias can gain a new way to select a page.
+function pausedReading(text, cards) {
+  if (!/[嗯呃]/u.test(text) || !certain(text)) return
+  const line = text.normalize('NFKC').replace(/[ \t]/gu, '')
+  const halves = /^(\p{Script=Han}{4,20}),(?:嗯|呃),(\p{Script=Han}{4,20})[。!]?$/u.exec(line)
+  if (!halves) return
+  const sentence = halves[1] + halves[2]
+  const hit = displayMatch(sentence, cards)
+  if (!hit || !approvedPagePhrase(hit, sentence)) return
+  for (const other of cards) {
+    if (other !== hit && (other.src === hit.src || displayMatch(text, [other]) || displayMatch(sentence, [other])))
+      return null
+  }
+  return hit
 }
 
 function clauseCue(text, cards, previousText) {
@@ -226,6 +260,27 @@ function directExample(text, cards) {
   return { request: head, caution }
 }
 
+// Separate a speech preamble only after an independently resolvable,
+// literal request. A failed disambiguation must not fall through to a
+// weaker match on the combined turn.
+function beforeAside(text, cards) {
+  const pair = /^([^，,。！!；;\n]{2,80})[，,。！!；;]\s*([^，,。！!；;\n]{2,48}[。！!]?)$/u.exec(text)
+  if (!pair) return
+  const [, head, tail] = pair
+  if (!displayRequest.test(head) || !posterAside(tail)) return
+  const card = clauseCue(head, cards)
+  if (!card?.id || !card.src || card.visibility !== 'auto' || card.excluded || card.region ||
+      card.quickGranted || card.reviewReason || conditionalCue(head) || quotedCommand.test(head) ||
+      stopDisplay.test(head) || correcting.test(head)) return null
+  const literal = head.normalize('NFKC').replace(displayRequest, '').trim()
+  if (typeof card.title !== 'string' || !literal || literal !== card.title.normalize('NFKC')) return null
+  for (const other of cards) {
+    if (displayMatch(tail, [other])) return null
+    if (other !== card && (other.id === card.id || other.src === card.src || displayMatch(head, [other]))) return null
+  }
+  return { request: head }
+}
+
 // Crops are separate, manually approved pictures. Only their own name or
 // manually entered cue can select them. A private original is never a cue.
 function unambiguousCrop(card, cards, request, context) {
@@ -235,6 +290,20 @@ function unambiguousCrop(card, cards, request, context) {
     conditionalCue(context) || stopDisplay.test(context) || quotedCommand.test(context) ||
     /[“”「」『』"‘’']|引述|引用|转述|写道|写着|原话|口令|示例|标注着?|还原|复原|恢复|整页|整图|整张|完整|全部|全图|取消裁剪|(?:看|显示|展示|出示|打开|换回|调出|切回)(?:这张|这幅|一下)?原图/u.test(context)
   ) return false
+  // A twice-processed picture must name both operations in order. Its
+  // excluded intermediates can overlap that name, never any other card.
+  const pair = card.reviewReason === 'masked' && card.title?.match(/^(.+) · (遮盖|局部) · (局部|遮盖)$/u)
+  if (pair && pair[2] !== pair[3] && displayMatch(request, [{ title: pair[1] }])) {
+    const i = cards.indexOf(card)
+    const root = cards[i - 2], part = cards[i - 1]
+    if (!spokenCropNames(request, card).length ||
+        root?.title !== pair[1] || root.region || part.title !== pair[1] + ' · ' + pair[2] ||
+        (pair[2] === '遮盖' ? part.region || part.reviewReason !== 'masked' : !part.region) ||
+        [root, part].some(c => !c.excluded || c.visibility !== 'private' || c.sectionId !== card.sectionId) ||
+        new Set([root.src, part.src, card.src]).size !== 3) return false
+    return cards.every(other => other === card || other === root || other === part ||
+      (other.src !== card.src && !displayMatch(request, [other])))
+  }
   const base = card.title?.match(/^(.*?) · 局部$/u)?.[1]
   const referringToBase = base && displayMatch(request, [{ title: base }])
   if (referringToBase && !spokenCropNames(request, card).length) return false
@@ -251,20 +320,59 @@ function unambiguousCrop(card, cards, request, context) {
   return true
 }
 
+const tailClause = text => text?.split(/[。！？!?；;\n]/u).at(-1)?.trim()
+
+function pendingRequest(text, cards) {
+  if (!text) return false
+  if (pendingIntent(text)) return true
+  const end = text.match(/(?:或者?|还是|以及|并且|还有|和|与|及|、)[，,。！!；;：:\s]*$/u)
+  if (!end) return false
+  // An ordinary sentence can also end in 和 or 及. Only a dangling
+  // connector on an actual candidate can keep a choice unresolved.
+  const head = text.slice(0, end.index).trim()
+  const hit = displayMatch(head, cards)
+  if (!hit) return false
+  const name = spokenImageName(head, hit)
+  return !name || head.normalize('NFKC').endsWith(name)
+}
+
+// A request and its cancellation can share one final. Only suppress
+// that turn. Withdrawing an earlier row still requires a standalone cue.
+function vetoInTurn(text) {
+  if (withdrawLastPoster(text)) return true
+  if (!/[图照页]/u.test(text)) return false
+  return text.split(/[。！!；;\n]/u).some((part, i) => {
+    if (i && withdrawLastPoster(part.trim())) return true
+    const at = Math.max(part.lastIndexOf('，'), part.lastIndexOf(','))
+    if (at < 0 || !withdrawLastPoster(part.slice(at + 1).trim())) return false
+    const prefix = part.slice(0, at).trim()
+    return !pendingIntent(prefix) && !/(?:说|讲|要求|表示|写着|如果|假设)$/u.test(prefix)
+  })
+}
+
 // An ASR turn often contains several independent sentences. Never lift a
 // quoted instruction out of context or publish an ambiguous second image.
 function resolveCue(text, cards, previousText) {
-  if (!text || hiddenSpeech(text) || !cards?.length || /撤回|撤销|撤下|保密|取消|收回/u.test(text)) return
+  if (!text || hiddenSpeech(text) || !cards?.length || /撤回|撤销|撤下|保密|取消|收回/u.test(text) ||
+      vetoInTurn(text)) return
+  if (pendingRequest(previousText, cards) || posterContext(previousText) === 'quote' ||
+      disavowedRequest(text)) return
   if (/[“「『"‘'][^”」』"’']*(?:展示|看|播放|打开|调出|放|出示|留意|注意)/u.test(text)) return
   // ASR can finalize the first half of a negative or quoted instruction
   // before its object. Do not turn the next fragment into a new command.
-  const prefix = previousText
-    ?.split(/[。！？!?；;\n]/u)
-    .at(-1)
-    ?.trim()
+  const prefix = tailClause(previousText)
   if (prefix && (quotedCommand.test(prefix) || stopDisplay.test(prefix) || !certain(prefix))) return
   if (/[“「『"‘'][^”」』"’']*$/u.test(previousText || '')) return
-  const example = !prefix && directExample(text.trim(), cards)
+  // Wait for the object of a possessive. A bare direction can finish a
+  // display request, but must pass every check again on the complete cue.
+  if (prefix?.endsWith('的') && displayRequest.test(prefix)) {
+    const location = text.trim().replace(/[。！!.]+$/u, '')
+    if (location && !withoutPosition(location) && posterDirection(prefix + location))
+      return resolveCue(prefix + text, cards)
+  }
+  const aside = !prefix && beforeAside(text.trim(), cards)
+  if (aside === null) return
+  const example = !prefix && (aside || directExample(text.trim(), cards))
   const parts = (example ? example.request : text)
     .split(/(?<=[。！？!?；;\n])/u)
     .map((t) => t.trim())
@@ -274,9 +382,11 @@ function resolveCue(text, cards, previousText) {
     request = example?.request || '',
     caution = example?.caution
   for (const [i, part] of parts.entries()) {
-    if (card && stopDisplay.test(part)) return
-    if (quotedCommand.test(part)) continue
     const previous = i ? '' : prefix
+    const combined = (previous || '') + part
+    const held = withheldIntent(combined) || pendingRequest(part, cards)
+    if (card && (held || stopDisplay.test(part))) return
+    if (held || quotedCommand.test(combined) || (i && pendingRequest(parts[i - 1], cards))) continue
     if (
       previous &&
       /(?:说|说道|举例|例如|比如|原话|口令|指令|命令|引用|写着|如果|假如)[，,：:“「『"\s]*$/u.test(previous)
@@ -284,7 +394,9 @@ function resolveCue(text, cards, previousText) {
       continue
     const explicit = standaloneRequest(part, cards, previous)
     if (explicit === null) return
-    const hit = explicit || clauseCue(part, cards, previous)
+    const paused = parts.length === 1 ? pausedReading(combined, cards) : undefined
+    if (paused === null) return // The words, with and without the pause, identify competing cards.
+    const hit = explicit || clauseCue(part, cards, previous) || paused
     if (!hit) {
       if (card && directFollowup(part)) request += part
       if (card && !caution) caution = describedError(part)
@@ -298,17 +410,24 @@ function resolveCue(text, cards, previousText) {
       caution = /提炼|识别|转写|转录|听写/u.test(part) ? 'recognition' : 'mistake'
     } else if (!independent) {
       request = displayMatch(part, cards) === hit ? part : (previous || '') + part
+      if (previous && !spokenImageName(request, hit)) {
+        const spaced = previous + ' ' + part
+        if (spokenImageName(spaced, hit)) request = spaced
+      }
     }
   }
   if (!card || card.excluded || (card.visibility && card.visibility !== 'auto')) return
   if (!independent && correcting.test(text)) return
   if ((card.region || card.reviewReason) && (card.quickGranted || card.visibility !== 'auto')) return
-  if (card.region && !unambiguousCrop(card, cards, request, (prefix || '') + text)) return
+  const context = (prefix || '') + text
+  if (requestsSelection(context, card) || (request !== context && requestsSelection(request, card))) return
+  if (card.region && !unambiguousCrop(card, cards, request, context)) return
   // Local aliases have no authority outside their unambiguous speech
   // context. A quotation or condition can start in the previous fragment.
   if (card.quickGranted && card.cueHints && !independent &&
-      conditionalCue((prefix || '') + text)) return
+      conditionalCue(context)) return
   const name = spokenImageName(request, card)
+  if (name && request.trim().normalize('NFKC').endsWith(name + '的')) return
   // Keep a literal title intact. A place or an instruction inside that title
   // is neither an instruction to zoom nor a reason to ignore one outside it.
   // All publication checks above and crop restrictions below use the full cue.
@@ -325,7 +444,7 @@ function resolveCue(text, cards, previousText) {
     !card.region || (/局部|选区|截取部分/u.test(request) && !/原图|整页|整图|整张|完整/u.test(request))
       ? posterDirection(position)
       : undefined
-  return { card, independent, heading, caution, direction }
+  return { card, independent, heading, caution, direction, request }
 }
 
 // Only a direct reference to the just-shown image can stand in for its
@@ -342,6 +461,30 @@ export function presentationCue(text, cards, previousText) {
   return resolveCue(text, cards, previousText)?.card ?? null
 }
 
+// A local shortcut to the existing shelf. Never infer that an original
+// is missing, change a grant or open a picture without a separate choice.
+export function offerOriginalPicker(doc, row, previous) {
+  if (!doc?.cards?.length || artWithheld(row) || row.review || row.repair || row.kind === 'withdraw') return false
+  const { text } = row
+  if (typeof text !== 'string' || text.length > 800 || !asksForOriginal(text) ||
+      /私[密人]|隐私|保密|禁发|未授权|不公开|不对外|撤[除回下销]|取消|先不要/u.test(text) ||
+      !certain(text) || quotedCommand.test(text) || stopDisplay.test(text) || withheldIntent(text) ||
+      vetoInTurn(text)) return false
+  const before = previous?.text
+  const prefix = tailClause(before)
+  if (pendingRequest(before, doc.cards) ||
+      /(?:对|跟|向)[^，。；!?！？]{1,18}(?:说|喊|讲|提到|表示)[，,：:。][“「『]?请?(?:看|展示|打开|调出|播放)?$/u.test(before || '') ||
+      (prefix && (quotedCommand.test(prefix) || stopDisplay.test(prefix) || !certain(prefix))) ||
+      /(?:例句|引用|照读|转述|原话)[，,：:。]*$/u.test(before || '')) return false
+  return doc.cards.some(c => c.src && !c.excluded &&
+    (!c.visibility || c.visibility === 'manual' || c.visibility === 'auto')) &&
+    !presentationCue(text, doc.cards, before)
+}
+
+// A positional instruction and a comment on an image error refer back
+// to the preceding page. The local archive uses exactly these same links.
+export const refersToPoster = text => Boolean(directFollowup(text) || describedError(text))
+
 function trimPosterCaption(target, heading) {
   if (!target.detail) return
   const caption = target.text.trim().replace(/[。！!]+$/u, '')
@@ -356,6 +499,20 @@ function trimPosterCaption(target, heading) {
   const continuation = rest.replace(/^[。！!，,；;\s]+/u, '')
   if (continuation) target.detail = continuation
   else delete target.detail
+}
+
+// If a slide has been taken down, a title such as “please look at …”
+// points the audience to an empty space. Keep only a verbatim public name.
+// Never copy a document label into a claim, strip an explanation, or touch
+// the underlying record. The expanded excerpt still carries the full cue.
+function titleAfterDismissal(item, row, cue) {
+  const label = cue.heading
+  if (!label || label !== cue.card.title || cue.direction || cue.caution || cue.independent ||
+      item.role !== 'claim' || item.detail !== row.text ||
+      item.text !== row.text.trim().replace(/[。！!.]$/u, '') || !item.text.endsWith(label)) return
+  const instruction = item.text.slice(0, -label.length)
+  if (/^(?:现在|接着|接下来)?请?(?:大家|我们)?再?来?(?:看一下|看看|看)$/u.test(instruction))
+    item.text = item.text.slice(instruction.length)
 }
 
 // Work only from the final public nodes, after grouping and withdrawal.
@@ -422,19 +579,135 @@ export function placePosters(graph, cards, rows, sourceFor, context) {
       row.partial ||
       row.final === false ||
       row.speakerReview
-    )
-  let preceding
+    ) &&
+    // Bound notes include local text, whereas posterRows is recording-only.
+    // Check the current snapshot when provided, including for follow-ups.
+    (context?.evidence === undefined || context.evidence?.get?.(row.sourceId) === row) &&
+    (!context?.safe || context.safe(row.text))
+  const evidenced = row => points.has(row) || context?.posterRows?.has(row)
+  const consecutive = (a, b) => eligible(a) && eligible(b) &&
+    a.order + 1 === b.order && a.speaker === b.speaker &&
+    (context?.posterAdjacent ? context.posterAdjacent(a, b)
+      : b.beginMs == null || ((a.beginMs == null || b.beginMs >= a.beginMs) &&
+        (a.endMs == null || b.beginMs - a.endMs <= 3500)))
+  // One original can have multiple mentions. Retire every earlier copy
+  // before creating any node, without blocking a later fresh request.
+  // A screened instruction can only veto an existing public source row.
+  const retired = new Map()
+  for (const [i, row] of rows.entries()) {
+    const next = rows[i + 1]
+    // The live adapter has both the journal and the recording metadata.
+    // A non-authoritative replay cannot veto by matching the words alone.
+    const veto = context?.posterVetoRows ? context.posterVetoRows.has(row) :
+      withdrawLastPoster(next?.text) && consecutive(row, next) && next.recorded !== false &&
+      !next.imported && !next.replayed &&
+      !(Number.isFinite(next.beginMs) && Number.isFinite(row.beginMs) && next.beginMs < row.beginMs)
+    if (!veto) continue
+    if (!eligible(row) || !evidenced(row)) continue
+    let at = i
+    while (consecutive(rows[at - 1], rows[at]) && evidenced(rows[at - 1]) &&
+           refersToPoster(rows[at].text)) at--
+    const prev = rows[at - 1]
+    const prefix = consecutive(prev, rows[at]) && evidenced(prev) ? prev.text : ''
+    const card = presentationCue(rows[at].text, cards, prefix)
+    // A retained selection has its own identity. Withdraw only that
+    // picture, never its parent, a sibling, or an unrelated manual image.
+    if (card) {
+      retired.set(card, i)
+      // Local archive comparison only. A private or uncertain final
+      // can never identify a page merely because the picture disappeared.
+      context?.posterStops?.set(card.id, row.order + 1)
+    }
+  }
+  // Source numbers increase inside this recording, independently of
+  // graph ids and positions. A later fresh request remains eligible.
+  const withheld = (card, row, i) => {
+    if (retired.get(card) >= i) return true
+    const cutoff = context?.posterHolds?.get(card.id)
+    if (!cutoff) return false
+    const id = context.posterOrigin?.(row.sourceId) ?? row.sourceId
+    return /^r[1-9]\d*$/u.test(id) && Number(id.slice(1)) <= cutoff
+  }
+  // A scope qualifier may itself be split across short adjacent finals.
+  // Join only an unfinished clause, using the same speaker/time boundary
+  // as the cue. This context can veto a candidate, never select a card.
+  function scopeVeto(i, card) {
+    const words = rows[i].text
+    let before = '', after = ''
+    for (let j = i - 1; before.length < 80 && consecutive(rows[j], rows[j + 1]); j--) {
+      const tail = tailClause(rows[j].text)
+      if (!tail) break
+      before = tail + before
+      if (tail !== rows[j].text.trim()) break
+    }
+    if (tailClause(words)) {
+      for (let j = i + 1; after.length < 80 && consecutive(rows[j - 1], rows[j]); j++) {
+        if (!rows[j].text) break
+        const part = rows[j].text.split(/[。！？!?；;\n]/u)[0]
+        after += part
+        if (part !== rows[j].text || !part.trim()) break
+      }
+    }
+    return (before || after) && requestsSelection(before.slice(-80) + words + after.slice(0, 80), card)
+  }
+  let preceding, pendingVeto = false
   for (const [i, row] of rows.entries()) {
     if (!eligible(row)) continue
     const items = points.get(row) || []
     const prev = rows[i - 1]
-    const adjacent =
-      eligible(prev) &&
-      (points.has(prev) || context?.posterRows?.has(prev)) &&
-      prev.order + 1 === row.order &&
-      prev.speaker === row.speaker &&
-      (prev.endMs == null || row.beginMs == null || row.beginMs - prev.endMs <= 3500)
+    // An eligible qualifier may have no note of its own. It can veto an
+    // unfinished cue, but only visible sources may supply a name or focus.
+    const linked = consecutive(prev, row)
+    const adjacent = linked && evidenced(prev) && evidenced(row)
+    const veto = linked && pendingVeto
+    const tail = tailClause(row.text)
+    const continuing = tail && tail === row.text.trim()
+    const scope = adjacent && continuing ? (tailClause(prev.text) || '') + tail : tail
+    // A third fragment may complete the name after a denial or quotation.
+    // Carry only a veto, never an older name, across incomplete finals.
+    pendingVeto = pendingRequest(row.text, cards) || Boolean(tail && (
+      (veto && continuing) || withheldIntent(scope) || quotedCommand.test(scope) ||
+      stopDisplay.test(scope) || !certain(tail)
+    ))
+    if (veto || !evidenced(row)) continue
     let cue = resolveCue(row.text, cards, adjacent ? prev.text : '')
+    // A withdrawn original must not silently turn into a stock sketch.
+    // Restrict only the public item that would have carried this card.
+    // Never erase a separate manual photo or change the saved transcript.
+    if (cue && withheld(cue.card, row, i)) {
+      for (const p of items) {
+        if (p.image && !p.autoPhoto && !p.generated) continue
+        if (items.length === 1 && !p.image) titleAfterDismissal(p, row, cue)
+        if (items.length === 1 || presentationCue(p.text, cards) === cue.card ||
+            presentationCue(p.detail, cards) === cue.card) p.allowArt = false
+      }
+      continue
+    }
+    const followup = !cue && adjacent && preceding?.row === prev && !preceding.card.region && directFollowup(row.text)
+    if (followup)
+      cue = { card: preceding.card, direction: posterDirection(row.text), request: row.text }
+    // Re-evaluate an unfinished mention when an adjacent public final
+    // supplies its scope or a competing object. It can veto, never grant.
+    const next = rows[i + 1]
+    if (cue && scopeVeto(i, cue.card)) continue
+    if (cue && tail && consecutive(row, next) && next.text) {
+      const suffix = next.text.trim()
+      if (/^[，,]?(?:[?？]|吗|么|呢|对吗|可以吗|还是|或者?)/u.test(suffix)) {
+        pendingVeto = true
+        continue
+      }
+      const continuation = suffix.split(/[。！？!?；;\n]/u)[0]
+      if (followup && /^[，,]?(?:请)?(?:先别|别|不要|不用|不必|暂不|取消|停止)(?:再|继续)?(?:放大|聚焦|框选)/u.test(continuation))
+        continue
+      if (requestsSelection(cue.request + continuation, cue.card)) continue
+      if (/^[，,]?(?:以及|还有|与|和|及|、)/u.test(continuation)) {
+        const alternative = displayMatch(continuation, cards)
+        if (alternative && alternative !== cue.card) {
+          pendingVeto = true
+          continue
+        }
+      }
+    }
     if (!cue && adjacent && preceding?.row === prev && context?.posterRows?.has(row) &&
         context.evidence.get(row.sourceId) === row && context.safe(row.text)) {
       const caution = describedError(row.text)
@@ -449,9 +722,7 @@ export function placePosters(graph, cards, rows, sourceFor, context) {
         }
       }
     }
-    if (!cue && adjacent && preceding?.row === prev && !preceding.card.region && directFollowup(row.text))
-      cue = { card: preceding.card, direction: posterDirection(row.text) }
-    if (!cue) continue
+    if (!cue || withheld(cue.card, row, i)) continue
     const { card, independent, heading, caution, direction } = cue
     if (!shown.has(card)) {
       const target = independent
@@ -461,10 +732,14 @@ export function placePosters(graph, cards, rows, sourceFor, context) {
           : items.find((p) => presentationCue(p.text, cards) === card) ||
             items.find((p) => presentationCue(p.detail, cards) === card) ||
             original(row, heading)
-      if (!target) continue
+      // Never overwrite an already visible, explicitly chosen picture.
+      // A redacted photo is absent here and cannot be restored by this check.
+      if (!target || (target.image && context?.manualImage?.(target))) continue
       target.image = card.src
       target.poster = true
       if (card.region) target.posterPartial = true
+      // Structural sampling only. No mask coordinates or parent reference.
+      if (card.reviewReason === 'masked') target.posterMasked = true
       delete target.generated
       delete target.generatedBy
       delete target.autoPhoto

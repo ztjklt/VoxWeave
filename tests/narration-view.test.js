@@ -228,3 +228,31 @@ test('被收进章节的编号片段继续使用原位动画所需的空间', ()
   assert.equal(note.linkTo, 'g')
   assert.equal(layoutField(graph, { scenes: false }).byId.get('p').narratedExcerpt, undefined)
 })
+
+test('重选首项后再次渲染，两条同级短句和来线仍能一起看清', () => {
+  // Real card geometry. The second render has already forgotten the previous id.
+  const world = board('a')
+  const [owner, one, two] = world.nodes
+  Object.assign(owner, { x: 927.5, y: 256, w: 193, h: 72 })
+  for (const [i, row] of [one, two].entries()) {
+    Object.assign(row, { x: 445, y: 123.5 + 265 * i, w: 568, h: 230, font: 32 })
+  }
+  world.nodes = [owner, one, two]
+  world.byId = new Map(world.nodes.map(node => [node.id, node]))
+  world.wires = [one, two].map(row => ({
+    from: owner.id, to: row.id, kind: 'local', bounds: [{ x: 797, y: row.y, w: 110, h: 12 }],
+  }))
+  for (const [w, h] of [[1280, 669], [1920, 948], [900, 584], [480, 740]]) {
+    const before = narrationView(world, w, h, null, two.id)
+    const again = narrationView(world, w, h, before, one.id)
+    for (const rect of [...world.nodes, ...world.wires.flatMap(e => e.bounds)]) {
+      assert.ok(insideFrame(rect, again, w, h), JSON.stringify({ w, h, rect }))
+    }
+    assert.deepEqual(again, before)
+    two.y += 5000
+    const distant = narrationView(world, w, h, null, one.id)
+    assert.ok(insideFrame(one, distant, w, h))
+    assert.ok(!insideFrame(two, distant, w, h))
+    two.y -= 5000
+  }
+})

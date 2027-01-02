@@ -1,0 +1,97 @@
+/* Camera lenses reuse the same nodes at different sizes. Opt in only on
+   the narrated map. Preserve the button's padding, border widths and type. */
+[data-heading-paper] :is(.heading-paper, .heading-ring) { display: none; }
+.field-root.field-v2[data-theme='ink'][data-simple-motion][data-narration]
+  .field-layer:not([data-bridge], [data-lens]) .field-node[data-heading-paper] {
+  & > button.field-piece {
+    isolation: isolate;
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  /* A leaf previously had a SketchFrame, which set this border to zero. */
+  &[data-heading-paper='leaf'] > .field-piece { border: 0; }
+  & .heading-paper, & .heading-ring {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -1;
+    pointer-events: none;
+  }
+  & .heading-paper {
+    color: color-mix(in srgb, var(--f-color) 73%, var(--f-ink));
+    fill: color-mix(in srgb, var(--f-color) 5%, var(--f-surface));
+    stroke-width: 1.75px;
+  }
+  &[data-heading-paper='title'] .heading-paper {
+    fill: color-mix(in srgb, var(--f-color) 10%, var(--f-surface));
+    stroke-width: 2.25px;
+  }
+  &:is([data-heading-paper='leaf'], [data-heading-paper='line'], [data-heading-paper='last']) .heading-paper {
+    color: color-mix(in srgb, var(--f-color) 48%, var(--f-paper));
+    fill: var(--f-surface);
+    stroke-width: 1.35px;
+  }
+  &.field-note[data-list-part] .field-words small {
+    position: relative;
+    isolation: isolate;
+    color: var(--f-color);
+    background: none;
+  }
+  &:is(.is-near, .is-speaking) .heading-paper,
+  & .field-piece:focus-visible .heading-paper,
+  & .field-piece[tabindex='0']:hover .heading-paper {
+    color: var(--seal, var(--f-color));
+    fill: color-mix(in srgb, var(--seal, var(--f-color)) 7%, var(--f-surface));
+    stroke-width: 2.55px;
+  }
+  & > .field-piece:focus-visible {
+    outline: 2px solid var(--f-ink);
+    outline-offset: 4px;
+  }
+  /* The list title originally had a sole copy span (fieldCanvas.css). */
+  &[data-heading-paper='heading'] .heading-paper + .field-words:last-child small { letter-spacing: .075em; }
+}
+
+/* Do not promote an older statement while the live caption is ahead. */
+.field-v2[data-caption-space]:has(> .voice-caption[data-leading]) .field-layer[data-following]:not([data-bridge])
+  .field-node[data-heading-paper='leaf'].is-near:not(.is-speaking) .field-piece:not(:hover, :focus-visible) .heading-paper {
+  color: color-mix(in srgb, var(--f-color) 32%, var(--f-paper));
+  fill: var(--f-surface);
+  stroke-width: 1.35px;
+}
+@media (forced-colors: active) {
+  [data-heading-paper] .heading-paper { fill: Canvas !important; color: CanvasText !important; }
+}
+
+@keyframes heading-write {
+  from { stroke-dashoffset: 1.01; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes heading-wash {
+  from { opacity: 0; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .field-root[data-theme='ink'][data-simple-motion][data-motion='true'] .field-layer {
+    & [data-border-ink='hold'] :is(.heading-paper, .heading-ring, .chapter-tab svg) {
+      visibility: hidden;
+    }
+    & .field-node[data-border-ink='draw'] {
+      & .heading-stroke {
+        stroke-dasharray: 1 2;
+        animation: heading-write var(--travel, 235ms) var(--turn, 0ms) cubic-bezier(.35,.07,.38,.97) both !important;
+      }
+      & .chapter-seal path.heading-stroke:last-child { --turn: 158ms; --travel: 116ms; }
+      & .chapter-ridge .heading-stroke { --turn: 117ms; --travel: 184ms; }
+      & .chapter-ridge .heading-stroke + .heading-stroke { --turn: 248ms; --travel: 105ms; }
+      & .heading-touch, & .chapter-ridge circle {
+        animation: heading-wash 96ms 310ms linear backwards !important;
+      }
+      & :is(.heading-paper, .chapter-seal svg, .chapter-ridge) path:first-child {
+        animation: heading-wash 172ms ease-out backwards !important;
+      }
+    }
+  }
+}

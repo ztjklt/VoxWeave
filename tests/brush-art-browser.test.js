@@ -159,11 +159,24 @@ test(
     await p.locator('.viewport > img[data-brushing=stage]').waitFor()
     assert.equal(await waiting.count(), 0)
     await p.clock.fastForward(3000)
-    await p.evaluate(() => show(undefined, true, 'data:image/png;base64,broken'))
-    await p.waitForFunction(() => {
-      const photo = document.querySelector('.viewport > img')
-      return photo.complete && !photo.naturalWidth && !photo.hasAttribute('data-brush-wait')
+    // Artwork replaces a failed image immediately. Observe the actual
+    // failing node before React removes it, then verify both brush cleanup
+    // and the public fallback in the same render.
+    await p.evaluate(() => {
+      window.failedBrush = {}
+      document.addEventListener('error', ({ target }) => {
+        if (!(target instanceof HTMLImageElement) || !target.src.endsWith('base64,broken')) return
+        if (target.matches('.viewport > img')) window.failedBrush.photo = target
+        if (target.matches('.field-art')) window.failedBrush.field = target
+      }, true)
+      show(undefined, true, 'data:image/png;base64,broken')
     })
+    await p.waitForFunction(() => {
+      const photo = window.failedBrush.photo
+      return photo?.complete && !photo.naturalWidth && !photo.hasAttribute('data-brush-wait') &&
+        !photo.isConnected && document.querySelector('.viewport > span')?.textContent === 'photo'
+    })
+    assert.equal(await p.locator('.viewport > img, .brush-guide, [data-brush-wait]').count(), 0)
     await p.evaluate(() => show(undefined, false))
     await p.locator('.viewport > img[src^="data:image/png"]:not([src$="broken"])').waitFor()
     assert.equal(await p.locator('[data-brush-wait], .brush-guide').count(), 0)
@@ -174,10 +187,13 @@ test(
       endDrawing()
       show('data:image/png;base64,broken')
     })
-    await p.waitForFunction(
-      () =>
-        document.querySelector('.field-art')?.complete && !document.querySelector('.field-art').naturalWidth,
-    )
+    await p.waitForFunction(() => {
+      const field = window.failedBrush.field
+      return field?.complete && !field.naturalWidth && !field.isConnected &&
+        !field.hasAttribute('data-brushing') && !field.hasAttribute('data-brush-wait')
+    })
+    assert.equal(await p.locator('.field-art').count(), 0)
+    assert.equal(await p.locator('.field-node').textContent(), '')
     await p.evaluate(() => beginDrawing())
     await p.clock.fastForward(200)
     assert.equal(await p.locator('.brush-guide').count(), 0)

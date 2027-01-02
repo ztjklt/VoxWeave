@@ -1,3 +1,9 @@
+import { joinedBreaks } from './wordJoins.js'
+import { landscapeVisitor, spreadDrawing } from '../pen/library.js'
+import { drawPen, strokeMillis } from '../pen/drawing.js'
+import { clipInk, sketchablePlate } from './plateInk.js'
+import { passageWords } from './passageWords.js'
+import { dependentTitle } from './stockSubject.js'
 import { drawRiverPicture } from './riverPicture.js'
 import { drawGardenPicture } from './gardenPicture.js'
 import { drawWorkshopPicture } from './workshopPicture.js'
@@ -64,43 +70,45 @@ const smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x))
 
 // The map never gains an invented headline. Instead, lift a word from the
 // published sentence, or typeset the full line as a quotation.
-const segmenter = typeof Intl.Segmenter === 'function' && new Intl.Segmenter('zh', { granularity: 'word' })
 const glyphs = (s) => Array.from(s)
-const chunks = (s) => (segmenter ? Array.from(segmenter.segment(s), (p) => p.segment) : glyphs(s))
-function tokens(text, keyword) {
-  const out = []
-  const at = text.indexOf(keyword)
-  const push = (part) => {
-    for (const token of chunks(part)) {
-      if (/^[，。；：！？、,;:!?”’）)\s]+$/u.test(token) && out.length) out.at(-1).text += token
-      else out.push({ text: token })
-    }
-  }
-  if (at < 0) push(text)
-  else {
-    push(text.slice(0, at))
-    out.push({ text: keyword, hot: true })
-    push(text.slice(at + keyword.length))
-  }
-  return out
-}
 const font = (g, size, weight = 500) => {
   g.font = weight + ' ' + size + 'px ' + face
 }
 const cache = new WeakMap()
 export function lettering(g, text, word, width, height, initial, center = false) {
-  const id = [text, word, width, height, initial, center, g.measureText('织语').width].join('/')
+  if (!text) return []
+  const id = JSON.stringify([text, word, width, height, initial, center, g.measureText('织语W1').width])
   const prev = cache.get(g)
   if (prev?.id === id) return prev.rows
-  const parts = tokens(text, word)
+  const parts = passageWords(text, word)
+  const joined = joinedBreaks(parts.map(part => part.text))
   let rows
-  for (let size = initial; size > 7; size--) {
-    font(g, size)
-    const full = g.measureText(text).width
-    const words = parts.flatMap((p) =>
-      g.measureText(p.text).width > width ? glyphs(p.text).map((text) => ({ ...p, text })) : p,
-    )
-    const lens = words.map((p) => g.measureText(p.text).width)
+  for (let size = initial; size >= 8; size--) {
+    // Paint uses separate fillText calls, and a bolder face for emphasis.
+    // Measure precisely those advances instead of a single kerned string.
+    const advances = [new Map(), new Map()]
+    const words = []
+    let full = 0, oversize = false
+    for (const p of parts) {
+      const letters = p.letters.map(({ ch, hot }) => {
+        const seen = advances[hot ? 1 : 0]
+        if (!seen.has(ch)) {
+          font(g, size, hot ? 680 : 500)
+          seen.set(ch, g.measureText(ch).width)
+        }
+        return { ch, hot, advance: seen.get(ch) }
+      })
+      const len = letters.reduce((sum, v) => sum + v.advance, 0)
+      full += len
+      if (len <= width) words.push({ ...p, letters, len })
+      else if (size === 8) {
+        for (const v of letters) words.push({ text: v.ch, letters: [v], len: v.advance })
+      } else {
+        oversize = true
+        break
+      }
+    }
+    if (oversize) continue
     const goal = full / Math.max(1, Math.ceil(full / width))
     // A short line is preferable to separating "了" or a punctuation mark.
     const cost = Array(words.length + 1).fill(Infinity),
@@ -109,16 +117,21 @@ export function lettering(g, text, word, width, height, initial, center = false)
     for (let i = words.length - 1; i >= 0; i--) {
       let used = 0
       for (let j = i; j < words.length; j++) {
-        used += lens[j]
+        used += words[j].len
         if (used > width && j !== i) break
         const pause = /[，。；：！？、,;:]$/u.test(words[j].text)
-        const badStart = /^[了的过着，。；：！？、,;:]/u.test(words[j + 1]?.text || '')
+        const following = words[j + 1]?.text || ''
+        // A segmenter may give the result of a verb its own word. Keep
+        // the two together when possible, without crossing a real pause.
+        const complement = !pause && /^(?:[完好清懂对错住稳下到开出]了|起来|下来|出来)/u.test(following)
+        const badStart = complement || /^[了的过着，。；：！？、,;:]/u.test(following)
         const split = /[把给在的与和或将为向于个一]$/u.test(words[j].text)
         const score =
           cost[j + 1] +
           ((used - goal) / size) ** 2 +
           13 +
           (badStart ? 26 : 0) +
+          (words.length === parts.length && joined.has(j + 1) ? 34 : 0) +
           (split ? 5 : 0) -
           (pause ? 7 : 0)
         if (score < cost[i]) {
@@ -132,14 +145,9 @@ export function lettering(g, text, word, width, height, initial, center = false)
     for (let i = 0; i < words.length; i = next[i]) {
       const row = { letters: [], size, width: 0 }
       for (const p of words.slice(i, next[i]))
-        for (const ch of glyphs(p.text)) {
-          row.letters.push({
-            ch,
-            at: row.width,
-            index: index++,
-            hot: p.hot && !/^[，。？！,;！、：]/u.test(ch),
-          })
-          row.width += g.measureText(ch).width
+        for (const { ch, hot, advance } of p.letters) {
+          row.letters.push({ ch, at: row.width, index: index++, hot })
+          row.width += advance
         }
       rows.push(row)
     }
@@ -165,9 +173,10 @@ function curve(g, x, y, len, progress, color, thickness) {
   g.fill()
   g.restore()
 }
-function printCopy(g, text, word, x, y, w, h, initial, age, level, center = false) {
+function printCopy(g, text, word, x, y, w, h, initial, age, level, center = false, underline = false, accent = cinnabar) {
   font(g, 24)
   const rows = lettering(g, text, word, w, h, initial, center)
+  if (!rows.length) return
   const step = rows[0].size * 1.48
   const height = step * rows.length
   const baseline = y + (h - height) * 0.5 + step * 0.72
@@ -182,18 +191,30 @@ function printCopy(g, text, word, x, y, w, h, initial, age, level, center = fals
       g.translate(left + at, baseline + i * step + (1 - enter) * (hot ? 24 : 11) - (hot ? level * 2 : 0))
       g.rotate((1 - enter) * -0.075)
       font(g, row.size, hot ? 680 : 500)
-      g.fillStyle = hot ? cinnabar : ink
+      g.fillStyle = hot ? accent : ink
       g.fillText(ch, 0, 0)
       g.restore()
     })
+    if (underline) {
+      // The noun already lives inside the original sentence. Finish its
+      // own run with the pen instead of giving it a second title.
+      const first = row.letters.findIndex(l => l.hot)
+      if (first < 0) return
+      const last = row.letters.find((l, i) => i > first && !l.hot)
+      const start = row.letters[first].at
+      const width = (last?.at ?? row.width) - start
+      const progress = ease((age - .44 - row.letters[first].index * delay) / .39)
+      curve(g, left + start + 1, baseline + i * step + .19 * row.size,
+        Math.max(1, width - 3), progress, gold, row.size * .052)
+    }
   })
 }
-function seal(g, x, y, t, vertical) {
+function seal(g, x, y, t, vertical, delay = 0.39) {
   g.save()
   g.translate(x, y)
   g.rotate(-0.073)
-  g.globalAlpha *= ease((t - 0.39) / 0.25)
-  const k = 1 + 0.33 * (1 - ease((t - 0.39) / 0.22))
+  g.globalAlpha *= ease((t - delay) / 0.25)
+  const k = 1 + 0.33 * (1 - ease((t - delay) / 0.22))
   g.scale(k, k)
   g.strokeStyle = cinnabar
   g.lineWidth = 1.3
@@ -229,7 +250,7 @@ function title(g, word, x, y, w, age, level) {
   curve(g, x + len * 0.36, y + 19, len * 0.69, ease((age - 0.31) / 0.69), '#cc915aaa', 1.9)
   return len
 }
-function passage(g, shot, left, age, level, t, still) {
+function passage(g, shot, left, age, level, t, still, sharedTitle, drawnSubject) {
   const { word, phrase, picture } = shot
   const x = left ? 464 : 41,
     w = 299
@@ -270,6 +291,31 @@ function passage(g, shot, left, age, level, t, still) {
     seal(g, x + w - 22, 265, age, true)
     return
   }
+  // A printed illustration and a hand-drawn one can trade places as an
+  // excerpt settles. Both can underline the spoken word in the same line
+  // without adding a second, artificial repetition above it.
+  if ((drawnSubject || sketchablePlate(shot)) && word && shot.label === word && phrase.includes(word)) {
+    if (portrait) {
+      g.save()
+      g.translate(x + w / 2 - 48, 26)
+      g.scale(.6,.6)
+      drawFace(g, { mood: shot.feeling.mood, time:t, age, level, still })
+      g.restore()
+    }
+    const top = portrait ? 139 : 52
+    printCopy(g, phrase, word, x, top, w, (portrait ? 364 : 339) - top, 48, age, level, true, true)
+    return
+  }
+  if (sharedTitle && !portrait && word && phrase.includes(word)) {
+    // One visible heading already anchors the link. Keep the speaker’s
+    // wording, let the key phrase carry the accent, and finish below it.
+    printCopy(g, phrase, word, x, 51, w, 283, 48, age, level, true)
+    const mid = x + w / 2
+    curve(g, mid - 73, 352, 51, ease((age - 0.28) / 0.43), gold, 2)
+    curve(g, mid + 22, 352, 51, ease((age - 0.28) / 0.43), gold, 2)
+    seal(g, mid - 9, 342, age, false)
+    return
+  }
   const vertical =
     ['river', 'book', 'mail'].includes(picture) && word.length <= 4 && phrase.length < 32 && !portrait
   const quote = !portrait && ['garden', 'orbit', 'sport', 'spark'].includes(picture) && phrase.length > 8
@@ -296,7 +342,7 @@ function passage(g, shot, left, age, level, t, still) {
     g.rotate(Math.PI / 2)
     curve(g, 0, 0, 231, ease(age / 0.86), '#a269417e', 1.7)
     g.restore()
-    printCopy(g, phrase, word, x + 114, 50, 204, 315, 31, age, level)
+    printCopy(g, phrase, word, x + 108, 45, 206, 325, 38, age, level)
   } else if (quote) {
     g.save()
     g.translate(x + 22, 137)
@@ -319,21 +365,21 @@ function passage(g, shot, left, age, level, t, still) {
       drawFace(g, { mood: shot.feeling.mood, time: t, age, level, still })
       g.restore()
     } else seal(g, x + len + 12, 113, age, false)
-    printCopy(g, phrase, word, x, 176, w, 183, 32, age, level)
+    printCopy(g, phrase, word, x, 164, w, 202, 40, age, level)
   }
 }
-// A question keeps its wording and punctuation. This moving brush mark is
-// decoration only, never a proposed answer or an asserted subject.
-function questionInk(g, x, time, age, level) {
+// Keep the rings still. Write the hook and then place its dot, without
+// moving the type or implying an answer to the question.
+function questionInk(g, x, stroke, dot) {
   g.save()
-  g.translate(x, 171 + Math.sin(time * 2.3) * 3)
+  g.translate(x, 171)
   g.rotate(-0.11)
   g.lineCap = 'round'
   for (let i = 0; i < 4; i++) {
-    const r = 103 + i * 7 + Math.sin(2 * time + i) * 3
+    const r = 103 + i * 7 + Math.sin(i) * 3
     g.beginPath()
-    const start = time * 0.24 + i * 1.74
-    g.ellipse(0, 0, r * 0.92, r, -0.26, start, start + 4.4 * ease(age))
+    const start = i * 1.74
+    g.ellipse(0, 0, r * 0.92, r, -0.26, start, start + 4.4)
     g.lineWidth = i === 2 ? 1.8 : 0.9
     g.strokeStyle = ['#47816866', '#b6894577', '#285c4640', '#b3733d55'][i]
     g.stroke()
@@ -345,41 +391,85 @@ function questionInk(g, x, time, age, level) {
   g.lineWidth = 17
   g.strokeStyle = ink
   g.setLineDash([232, 245])
-  g.lineDashOffset = 232 * (1 - ease((age - 0.09) / 1.08))
+  g.lineDashOffset = 232 * (1 - stroke)
   g.stroke()
   g.setLineDash([])
   g.beginPath()
-  g.arc(-6, 55, (11 + level * 5) * ease((age - 0.57) / 0.27), 0, 2 * Math.PI)
+  g.arc(-6, 55, 11 * dot, 0, 2 * Math.PI)
   g.fillStyle = cinnabar
   g.fill()
   g.restore()
 }
 
+// A plain fallback is typography only. An assigned scenic quotation still
+// has its own pond or ridge and its independent painting clock.
+export const plainVerse = shot => shot?.picture === 'verse' &&
+  (shot.variant === 'quote' || shot.variant === 'question' || shot.variant === 'emphasis')
+
+// Give the reader the entire line first, then finish its punctuation once.
+// No landscape, looping decoration or reaction to microphone level.
+const strokeSeconds = 1.45, finishSeconds = 0.35, emphasisSeconds = 0.48
+// Keep the whole sentence legible from the first frame. Only the ink
+// of the approved run changes, once, from the text colour to cinnabar.
+function accentInk(progress) {
+  if (progress <= 0) return ink
+  if (progress >= 1) return cinnabar
+  const channels = [1, 3, 5].map(i => {
+    const from = parseInt(ink.slice(i, i + 2), 16)
+    const to = parseInt(cinnabar.slice(i, i + 2), 16)
+    return Math.round(from + (to - from) * smooth(progress))
+  })
+  return 'rgb(' + channels.join(',') + ')'
+}
+export function verseInkDuration(shot) {
+  if (!plainVerse(shot)) return 0
+  if (shot.variant === 'emphasis') return emphasisSeconds
+  if (!shot.writeMark) return 0
+  const reading = Math.min(1.65, 0.45 + glyphs(shot.phrase).length * 0.1)
+  return reading + strokeSeconds + finishSeconds
+}
+
 // Synchronous vector drawing is also used for the frozen map, poster and
 // offline film. The picture clock belongs to the node, not to the microphone.
-export function drawSpread(g, shot, { age = 8, time = 0, level = 0, still = false, pictureTime = age } = {}) {
+export function drawSpread(g, shot, { age = 8, time = 0, level = 0, still = false, pictureTime = age, sharedTitle = false, plate = 1 } = {}) {
+  // Old snapshots may still carry a verb in the title slot. Keep the
+  // published sentence, without reassigning its subject during playback.
+  if (shot.picture !== 'verse' && shot.picture !== 'scroll' && dependentTitle(shot.word)) {
+    if (!shot.phrase) return
+    shot = { ...shot, picture: 'verse', variant: 'quote', word: '', accent: '', writeMark: false }
+  }
   if (shot.picture === 'verse') {
     g.save()
-    const v = still ? 8 : age
-    const ornament =
-      shot.variant === 'pond' ||
-      shot.variant === 'quote' ||
-      (shot.variant === 'question' && shot.artSide === 'left')
-        ? pondVerse
-        : riverVerse
-    ornament(g, still ? 2 : pictureTime, v, still ? 0 : level, shot.artSide === 'left')
+    const plain = plainVerse(shot)
+    const v = plain || still ? 8 : age
+    const end = verseInkDuration(shot)
+    const pen = (end && !still ? pictureTime - end : 0) + strokeSeconds + finishSeconds
+    const stroke = smooth(pen / strokeSeconds)
+    if (!plain) {
+      const ornament = shot.variant === 'pond' ? pondVerse : riverVerse
+      ornament(g, still ? 2 : pictureTime, v, still ? 0 : level, shot.artSide === 'left')
+    }
     g.textBaseline = 'alphabetic'
     g.textAlign = 'left'
-    if (shot.variant === 'question') {
-      const left = shot.artSide === 'left'
-      questionInk(g, left ? 163 : 637, still ? 0 : pictureTime, v, level)
-      printCopy(g, shot.phrase, '', left ? 307 : 53, 64, 440, 227, 40, v, level, true)
+    if (shot.variant === 'emphasis') {
+      // The original public phrase owns the entire field. No borrowed
+      // illustration, secondary title, writing mark or decorative seal.
+      printCopy(g, shot.phrase, shot.accent, 64, 52, 672, 320, 56, 8, 0, true, false,
+        still ? cinnabar : accentInk(pictureTime / emphasisSeconds))
       g.restore()
       return
     }
-    printCopy(g, shot.phrase, shot.accent || '', 89, 100, 622, 174, shot.phrase.length > 18 ? 42 : 54, v, level, true)
-    curve(g, 337, 268, 118, ease((v - 0.4) / 0.65), cinnabar, 3)
-    seal(g, 476, 260, v, false)
+    if (shot.variant === 'question') {
+      const left = shot.artSide === 'left'
+      questionInk(g, left ? 163 : 637, stroke, ease((pen - strokeSeconds) / finishSeconds))
+      printCopy(g, shot.phrase, '', left ? 307 : 53, 64, 440, 227, 40, v, 0, true)
+      g.restore()
+      return
+    }
+    printCopy(g, shot.phrase, shot.accent || '', 89, 100, 622, 174, shot.phrase.length > 18 ? 42 : 54, v, plain || still ? 0 : level, true)
+    curve(g, 337, 268, 118, plain ? stroke : ease((v - 0.4) / 0.65), cinnabar, 3)
+    if (plain) seal(g, 476, 260, pen, false, strokeSeconds)
+    else seal(g, 476, 260, v, false)
     g.restore()
     return
   }
@@ -393,16 +483,20 @@ export function drawSpread(g, shot, { age = 8, time = 0, level = 0, still = fals
   g.textBaseline = 'alphabetic'
   g.textAlign = 'left'
   g.lineCap = g.lineJoin = 'round'
-  // A dry-brush wipe exposes a living scene. The lettering runs on its own
-  // stagger and the image never jumps back when the speaker pauses.
+  // An actual pen stroke owns the whole reveal. Keep the paper fixed
+  // underneath the nib, even during an older animated spread's intro.
   const x = left ? 9 : 354,
     y = 26,
     s = 0.91
   g.save()
-  g.translate(x + (left ? -1 : 1) * (1 - p) * 31, y + (1 - p) * 9)
+  const scene = landscapeVisitor(shot)
+  const hand = scene?.hand || spreadDrawing(shot)
+  const offset = hand ? 0 : 1 - p
+  g.translate(x + (left ? -1 : 1) * offset * 31, y + offset * 9)
   g.scale(s, s)
-  const alpha = smooth(v / 0.32)
-  if (p < 1) {
+  if (!hand && plate < 1) clipInk(g, plate, left)
+  const alpha = hand ? 1 : smooth(v / 0.32)
+  if (!hand && p < 1) {
     const edge = 480 * (0.06 + 0.99 * p)
     g.beginPath()
     g.moveTo(left ? 480 : 0, 0)
@@ -415,8 +509,15 @@ export function drawSpread(g, shot, { age = 8, time = 0, level = 0, still = fals
     g.clip()
   }
   g.globalAlpha *= alpha
-  paint(g, { time: t, level, still, variant: shot.variant })
+  if (hand) {
+    g.translate(11,0)
+    g.scale(1.88,1.88)
+    // The map follows the wire clock. A full scene follows its own
+    // entrance, never the looping background or the microphone level.
+    const progress = scene?.hand && !still ? Math.min(plate, age * 1000 / strokeMillis) : plate
+    drawPen(g, hand, progress)
+  } else if (plate > 0) paint(g, { time: t, level, still, variant: shot.variant, visitor: scene?.visitor })
   g.restore()
-  passage(g, shot, left, v, level, t, still)
+  passage(g, shot, left, v, level, t, still, sharedTitle, !!hand)
   g.restore()
 }

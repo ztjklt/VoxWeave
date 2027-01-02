@@ -26,6 +26,9 @@
 .lc-row p,.lc-live p { margin:4px 0; color:var(--muted); font-size:13px; line-height:1.62; overflow-wrap:anywhere }
 .lc-terms { background:#eff3ec; border-radius:10px; padding:7px 11px; margin:10px 0 0; }
 .lc-terms p { color:#2e533f }
+.lc-terms .lc-withheld, .lc-live-body p.lc-withheld { color:#87410e }
+.lc-receipts > span { display:block }
+.lc-charge { white-space:nowrap }
 .lc-fields { margin:0 0 18px; padding:10px 12px; background:#eef3ed; border-radius:12px; font-size:13px; color:#244532; overflow-wrap:anywhere }
 .lc-fields summary { cursor:pointer; padding:3px 0; font-weight:600 }
 .lc-fields h3 { font-size:14px; margin:12px 0 4px; font-weight:640 }
@@ -84,3 +87,29 @@
 }
 .lc-possible-term button:disabled { opacity: 1; background: transparent; border: none; padding-inline: 0; }
 .lc-possible-term button:hover:enabled { background: #fff; border-color: #7c5614; }
+.lc-name-intro {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 4px 10px;
+  background: #edf4ed;
+  color: #235345;
+  font-size: 13px;
+  line-height: 1.55;
+  border-radius: 8px;
+}
+.lc-name-intro span { flex: 1 0 8em; overflow-wrap: anywhere; }
+.lc-name-intro strong { margin-left: 4px; }
+.lc-name-intro button {
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  background: none;
+  padding: 4px;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: .22em;
+}
+.lc-name-intro button:hover { color: #963a20; }

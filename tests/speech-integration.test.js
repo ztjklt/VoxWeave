@@ -54,6 +54,29 @@ const planned = {
   animation: { scene: 'concept', motion: 'emerge', subjects: ['展览'], duration: 2 },
 }
 
+test('未归属数值改口和前句保密指令不进入同音复核、解锁或动画，普通换语言仍可用', async () => {
+  for (const lines of [
+    ['定金改成81元。'], ['据说定金改成81元。'], ['请更正一下。', '定金81元。'],
+    ['把定金换成81元。'], ['定金改为81元，先别改。'], ['这条数据先别给大家看。'],
+    ['公告改成双语，协助81名来宾核对定金。'],
+  ]) {
+    const calls = []
+    const client = wire(lines.map(text => ({ text })), {
+      unlockPlanner: async () => calls.push('unlock'),
+      disambiguate: async (_env, text) => { calls.push(text); return null },
+      planAnimation: async (_env, text) => { calls.push(text); return planned },
+    }, { ZHIYU_ASR_AI: '1', ZHIYU_ANIMATION_AI: '1' })
+    for (const line of lines) {
+      client.say()
+      await setImmediate()
+    }
+    await client.stop()
+    assert.deepEqual(client.data.filter(m => m.final).map(m => m.final), lines)
+    if (lines[0].startsWith('公告')) assert.ok(calls.includes(lines[0]))
+    else assert.deepEqual(calls, [])
+  }
+})
+
 test('资料预检即使收到开启动画消息也不解锁云模型、不整理、不生成动画', async () => {
   const calls = []
   const client = wire(

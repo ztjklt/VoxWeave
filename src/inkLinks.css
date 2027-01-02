@@ -1,0 +1,52 @@
+/* Same pigment on the SVG marker, shaft and reserved paper label.
+   Only the route itself changes weight, never its box or timing. */
+.field-root .field-wires {
+  --link-cause: #a34422;
+  --link-flow: #12655e;
+  --link-pair: #56548c;
+}
+.field-root:is(.field-dark, [data-theme='night']) .field-wires {
+  --link-cause: #ffb589;
+  --link-flow: #86dccd;
+  --link-pair: #c8c2ff;
+}
+.field-root .field-wires [data-ink-link] {
+  color: color-mix(in srgb, var(--f-wire) 64%, var(--f-ink));
+  --link-weight: 3.4px;
+  --link-wash: 6%;
+}
+.field-root .field-wires [data-ink-link='cause'] {
+  color: var(--link-cause);
+  --link-weight: 4.2px;
+}
+.field-root .field-wires [data-ink-link='flow'] {
+  color: var(--link-flow);
+  --link-weight: 3.9px;
+}
+.field-root .field-wires [data-ink-link='rebut'] { color: var(--f-rebut); }
+.field-root .field-wires [data-ink-link='pair'] {
+  color: var(--link-pair);
+  --link-weight: 4.9px;
+}
+.field-root .field-wires [data-ink-link][data-ink-near] {
+  --link-wash: 15%;
+  --link-press: 0.85px;
+}
+.field-root .field-wires [data-ink-link] > .field-link {
+  stroke-width: clamp(
+    calc(var(--link-weight) + var(--link-press, 0px)),
+    calc(var(--read-scale, 1) * 1.5px),
+    6px
+  );
+}
+.field-wires .field-wire-label[data-ink-link] > rect {
+  fill: color-mix(in srgb, currentColor var(--link-wash), var(--f-paper));
+  stroke: color-mix(in srgb, currentColor 68%, var(--f-divider));
+}
+.field-wires .field-wire-label[data-ink-link][data-ink-near] > rect {
+  stroke: currentColor;
+}
+.field-wires .field-wire-label[data-ink-link] > text {
+  fill: color-mix(in srgb, var(--f-ink) 85%, currentColor);
+  font-weight: 620;
+}

@@ -1,4 +1,6 @@
+import { materialError, noticeFile } from './materialHint.js'
 import { issue } from './materialIssues.js'
+import { restrictedSource } from './materialPrivacy.js'
 import { unzipSync } from 'fflate'
 
 const MB = 1024 * 1024
@@ -62,7 +64,7 @@ export function materialText(bytes, kind) {
       text = new TextDecoder('utf-16be', { fatal: true }).decode(bytes)
     else text = decodeLocal(bytes)
   } catch {
-    throw Error('无法读取文字编码，请另存为 UTF-8。')
+    throw materialError('无法读取文字编码，请另存为 UTF-8 后重新选择。')
   }
   text = text.replace(/\r\n?/gu, '\n')
   if (kind === 'srt' || kind === 'vtt') {
@@ -75,7 +77,7 @@ export function materialText(bytes, kind) {
       })
       .join('\n')
   }
-  if (!text.trim() || /[\x00-\x08\x0b\x0e-\x1f]/u.test(text)) throw Error('没有读到可用文字。')
+  if (!text.trim() || /[\x00-\x08\x0b\x0e-\x1f]/u.test(text)) throw materialError('没有读到可用文字。请检查文件内容后重新选择。')
   return text
 }
 
@@ -115,7 +117,12 @@ const archivePath = (name) =>
     .replaceAll('\\', '/')
     .replace(/^(?:\.\/)+/u, '')
 
-function unpack(data, room, warnings, options) {
+// A failed archive member may be retried on its own. Carry a veto with the
+// exact in-memory File, not its path, its basename or a similarly named file.
+const withheld = new WeakSet()
+export const sourceLimited = file => withheld.has(file) || restrictedSource(file?.name?.split(/[\\/]/u).at(-1))
+
+function unpack(data, room, warnings, options, holdArchive) {
   const flags = headerFlags(data)
   let entries = 0,
     bytes = 0,
@@ -132,7 +139,10 @@ function unpack(data, room, warnings, options) {
       if (parts.some((p) => p === '__MACOSX' || /^\.[^.]/u.test(p)) || /(^|\/)Thumbs\.db$/iu.test(path))
         return false
       const reason = (msg) => {
-        issue(warnings, options, name.slice(0, 160), msg)
+        // A replacement chosen from this notice is still part of the
+        // original source. Do not retain an archive or path as authority.
+        const limited = holdArchive || parts.some(restrictedSource)
+        issue(warnings, options, noticeFile(name), msg, undefined, limited ? { limited: true } : undefined)
         return false
       }
       if (
@@ -193,12 +203,20 @@ export async function materialBatch(inputs, warnings, options = {}) {
     bytes = 0
   for (const [i, source] of inputs.entries()) {
     signal?.throwIfAborted()
+    options.receipt?.open(i)
+    const limited = options.limited || sourceLimited(source)
+    const fail = (msg, retry) => issue(warnings, options, noticeFile(source.name), msg, retry,
+      limited ? { limited: true } : undefined)
     if (batch.length >= maxFiles || i >= maxFiles) {
-      warnings.push('单批最多整理 256 个文件，其余请分批添加。')
-      break
+      // Leave skipped files unopened. Only an explicit retry starts a new batch.
+      if (!options.receipt) {
+        warnings.push('单批最多整理 256 个文件，其余请分批添加。')
+        break
+      }
+      fail('单批最多整理 256 个文件，请单独添加。', source)
+      continue
     }
     const item = materialFile(source)
-    const fail = (msg, retry) => issue(warnings, options, source.name, msg, retry)
     if (!recognized(item.kind) && item.kind !== 'zip') {
       fail('暂不支持此格式，可改用 PDF、DOCX、PPTX、XLSX、文字、常用图片或 ZIP。')
       continue
@@ -217,15 +235,18 @@ export async function materialBatch(inputs, warnings, options = {}) {
     }
     inputBytes += source.size
     if (item.kind === 'zip') {
-      onProgress?.(0, inputs.length, '解压 ' + source.name)
+      onProgress?.(0, inputs.length, '解压 ' + noticeFile(source.name))
       signal?.throwIfAborted()
       const before = warnings.length
       try {
         const data = new Uint8Array(await source.arrayBuffer())
         signal?.throwIfAborted()
-        const list = unpack(data, { bytes: batchLimit - bytes, count: maxFiles - batch.length }, warnings, options)
+        const list = unpack(data, { bytes: batchLimit - bytes, count: maxFiles - batch.length },
+          warnings, options, limited)
         if (!list.length && before === warnings.length) fail('压缩包中没有可整理的文件。')
         for (const entry of list) {
+          if (limited || entry.path.split('/').some(restrictedSource)) withheld.add(entry.file)
+          options.receipt?.source(entry)
           batch.push(entry)
           bytes += entry.file.size
         }
@@ -236,6 +257,13 @@ export async function materialBatch(inputs, warnings, options = {}) {
     } else if (source.size + bytes > batchLimit) fail('单批解压后请控制在 64 MB 以内。')
     else {
       bytes += source.size
+      // Only the explicit replacement inherits this notice. Reusing the
+      // presenter's original File later must not taint a separate import.
+      if (limited && !sourceLimited(item.file)) {
+        item.file = new File([item.file], item.file.name, { type: item.file.type })
+        withheld.add(item.file)
+      }
+      options.receipt?.source(item)
       batch.push(item)
     }
   }

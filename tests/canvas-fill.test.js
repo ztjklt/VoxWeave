@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createShadow } from '../src/engine/adapters.js'
 import { projectStage } from '../src/engine/project.js'
-import { createFillQueue, fillPlan, fillAccess, decidePhoto } from '../src/engine/canvasFill.js'
+import { createFillQueue, fillPlan, fillAccess, decidePhoto, photoOptions } from '../src/engine/canvasFill.js'
+import { rememberComparison, reviewCue } from '../src/photoComparison.js'
 import { stageView } from '../src/editorial.js'
 import { canvasData } from '../src/sessions.js'
 import { planField } from '../src/engine/plan.js'
@@ -99,6 +100,85 @@ function harness(lines, extra = {}, opts = {}) {
     },
   }
 }
+
+// Studio updates its live session before the next layout effect publishes
+// a matching plan. Both service timers can expire inside that gap.
+function stagedFill(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let committed
+  const lines = ['现在请看青苔灯塔', '温室里的幼苗已经发芽', '我们打开温室的窗户']
+    .map(text => ({ text, recorded: true }))
+  const h = harness(
+    lines,
+    fillAccess({ grant, limit: 1, photos: true, photoLimit: 1, photoMode: 'auto' }),
+    { settle: 1800, read: () => committed },
+  )
+  t.after(() => h.queue.close())
+  function commit(paused = false) {
+    const session = h.session()
+    committed = {
+      session, theme: session.theme, items: h.plan().queue, paused,
+      fresh: () => session === h.session(), update: h.update,
+    }
+    h.queue.sync()
+  }
+  commit()
+  return { ...h, lines, commit, tick: ms => t.mock.timers.tick(ms) }
+}
+
+test('原位补图 · 同时到期时一路扣次不让另一路重新等待', t => {
+  const h = stagedFill(t)
+  h.tick(1799)
+  assert.equal(h.calls.length, 0)
+  h.tick(1)
+  assert.deepEqual(h.calls, [{ term: '青苔灯塔' }])
+  assert.equal(h.session().artJobs, undefined)
+  h.commit()
+  h.commit()
+  assert.equal(h.calls.length, 1)
+  h.tick(1)
+  assert.equal(h.calls[1]?.title, '温室')
+  h.commit()
+  h.tick(2000)
+  assert.equal(h.calls.length, 2)
+  assert.deepEqual([h.session().photoJobs.length, h.session().artJobs.length], [1, 1])
+})
+
+test('原位补图 · 新发言抢先更新时等提交再核对原图', t => {
+  const h = stagedFill(t)
+  h.tick(1799)
+  h.write([...h.lines, { text: '接下来清点工具', recorded: true }])
+  h.tick(1)
+  assert.equal(h.calls.length, 0)
+  h.update({ photos: { 章节0: { src: data } } })
+  h.commit()
+  h.tick(1)
+  assert.deepEqual(h.calls.map(p => p.title), ['温室'])
+  assert.equal(h.rows()[0].image, data)
+  h.commit()
+  h.tick(2000)
+  assert.equal(h.calls.length, 1)
+  assert.equal(h.session().photoJobs, undefined)
+})
+
+test('原位补图 · 暂停取消已等满的请求，恢复后撤权仍拦住待发请求', t => {
+  const h = stagedFill(t)
+  h.tick(1799)
+  h.update({ elapsed: 2 })
+  h.tick(1)
+  h.commit(true)
+  h.commit()
+  h.tick(1799)
+  assert.equal(h.calls.length, 0)
+  h.update({ elapsed: 4 })
+  h.tick(1)
+  h.commit()
+  h.update(fillAccess(null))
+  h.commit()
+  h.tick(2000)
+  assert.equal(h.calls.length, 0)
+})
+
 test('原位补图 · 已翻页仍回原节点，两条通道独立，只有短句出站', async (t) => {
   const h = harness([event, bridge])
   t.after(() => h.queue.close())
@@ -242,14 +322,14 @@ test('原位补图 · 一次失败仍计数，下一张继续，重开不自动�
 
 const proposal = { ...real, candidate: true, title: 'Bridge.jpg', author: 'Example', visuallyChecked: true }
 
-async function proposed(t, lines = [bridge]) {
+async function proposed(t, lines = [bridge], result = proposal) {
   const h = harness(lines)
   t.after(() => h.queue.close())
   h.queue.sync()
   await wait(10)
   const index = h.calls.findIndex(c => c.term)
   assert.ok(index >= 0)
-  h.pending[index](proposal)
+  h.pending[index](result)
   await wait(1)
   const candidates = h.plan().candidates
   assert.equal(candidates.length, 1)
@@ -495,4 +575,176 @@ test('同一话题的示意图不会阻止查找另一处实景，相同物件�
   const items = h.plan().queue
   assert.equal(items.filter(i => i.brief.includes('风机')).length, 1)
   assert.ok(items.some(i => i.kind === 'photo' && i.brief === '旧金山金门大桥'))
+})
+
+function comparison(overrides = {}, scores = [{ photo: 35, other: 20 }, { photo: 32, other: 24 }]) {
+  const item = {
+    title: 'Bridge-View.jpg', license: 'CC0', author: 'Second',
+    source: real.source.replace('Bridge.', 'Bridge-View.'), description: 'View from the opposite shore',
+  }
+  return rememberComparison({ ...proposal }, [
+    { src: data, item: { ...proposal, description: 'Detail of the bridge' } },
+    { src: 'data:image/jpeg;base64,AQ==', item, ...overrides },
+  ], scores, { index: 0, clear: true })
+}
+
+test('比较同一物件的候选时，未选图不入图、不落盘，署名随最终选择', async t => {
+  const result = comparison()
+  assert.doesNotMatch(JSON.stringify(result), /Bridge-View|Second/u)
+  const h = await proposed(t, [bridge], result)
+  const card = h.plan().candidates[0]
+  const { other, otherCue, cue } = photoOptions(card)
+  assert.equal(cue, 'detail')
+  assert.equal(otherCue, 'nearby')
+  assert.ok(Object.isFrozen(other))
+  assert.equal(photoOptions({ ...card }), undefined)
+  for (const obj of [h.session(), h.plan(), canvasData(h.session())])
+    assert.doesNotMatch(JSON.stringify(obj), /Bridge-View|Second|AQ==/u)
+  for (const forged of [null, { ...other }, { ...card.job }, { src: other.src }, 1])
+    assert.equal(decidePhoto(h.session(), h.plan(), card.job, true, forged), null)
+  h.cool()
+  assert.equal(photoOptions(h.plan().candidates[0]).other, other)
+  const before = h.rows()[0].id
+  h.update(decidePhoto(h.session(), h.plan(), card.job, true, other))
+  assert.equal(h.rows()[0].id, before)
+  assert.equal(h.rows()[0].image, other.src)
+  assert.equal(h.rows()[0].artSlot.credit, other.credit)
+  const saved = canvasData(h.session())
+  assert.equal(saved.photoJobs[0].source, other.source)
+  assert.equal(saved.photoJobs[0].license, 'CC0')
+  assert.doesNotMatch(JSON.stringify(saved), /AA==|Bridge\.jpg|Example/u)
+  h.update({ ...fillAccess(null), ...saved })
+  assert.equal(h.rows()[0].image, other.src)
+  assert.equal(h.calls.length, 1)
+})
+
+test('实景对照不能在同文切场、隐藏或撤回后使用，忽略时只保留一次扣量', async t => {
+  const h = await proposed(t, [bridge], comparison())
+  const card = h.plan().candidates[0]
+  const { other } = photoOptions(card)
+  const second = await proposed(t, [bridge], comparison())
+  const alt = second.plan().candidates[0]
+  assert.equal(decidePhoto(second.session(), second.plan(), alt.job, true, other), null)
+  second.update(decidePhoto(second.session(), second.plan(), alt.job, false))
+  assert.equal(second.session().photoJobs.length, 1)
+  assert.doesNotMatch(JSON.stringify(second.session()), /base64|Bridge-View|Second/u)
+  const plan = h.plan()
+  h.hide()
+  assert.equal(decidePhoto(h.session(), h.plan(), card.job, true, other), null)
+  h.update({ ...fillAccess(null) })
+  assert.equal(decidePhoto(h.session(), plan, card.job, true, other), null)
+  assert.equal(h.plan().candidates.length, 0)
+  const modified = await proposed(t, [bridge], comparison())
+  const current = modified.plan().candidates[0]
+  current.job.author = 'Changed'
+  assert.equal(decidePhoto(modified.session(), modified.plan(), current.job, true, photoOptions(current).other), null)
+})
+
+test('不提供同图、超额、证据不全、低分或许可不明的备选，不将说明提示作为放图依据', async t => {
+  for (const [patch, scores] of [
+    [{ src: data }], [{ src: 'blob:temporary' }], [{ src: 'data:image/jpeg;base64,' + 'A'.repeat(2 ** 21) }],
+    [{ item: proposal }], [{ item: { ...proposal, source: real.source + '?wrong' } }],
+    [{ item: { ...proposal, license: 'unknown', source: real.source.replace('Bridge.', 'B.') } }],
+    [{}, null], [{}, []], [{}, [{ photo: 32, other: 26 }, { photo: NaN, other: 1 }]],
+    [{}, [{ photo: 32, other: 26 }, { photo: 21, other: 18 }]],
+  ]) {
+    const h = await proposed(t, [bridge], comparison(patch, scores))
+    const card = h.plan().candidates[0]
+    assert.equal(photoOptions(card).other, undefined)
+    assert.equal(decidePhoto(h.session(), h.plan(), card.job, true, null), null)
+  }
+  assert.equal(reviewCue({ title: '远处的风景' }), 'distance')
+  assert.equal(reviewCue({ title: '公园' }), '')
+})
+
+test('同题备选只供人工核对，正分较高但分差很小仍不升级为已初筛', async t => {
+  for (const [margin, visible] of [[-0.2, false], [0, false], [0.05, true], [1, true]]) {
+    const result = comparison({}, [{ photo: 35, other: 28 }, { photo: 29, other: 29 - margin }])
+    const h = await proposed(t, [bridge], result)
+    const options = photoOptions(h.plan().candidates[0])
+    assert.equal(!!options.other, visible)
+    if (visible) assert.equal(options.otherChecked, margin >= 1)
+    assert.equal(h.rows()[0].image, undefined)
+    assert.equal(h.plan().inserts.length, 0)
+  }
+})
+
+test('自动贴图仍为实名实景和示意预留位置，指定的原图、权限和撤销决定优先', async (t) => {
+  const lines = ['现在请看哈勃空间望远镜', '我们在书店举办读书会']
+  const config = { autoArt: true, speech: 'whisper', motionSession: true }
+  const original = harness(lines, { ...config, canvasFill: null })
+  t.after(() => original.queue.close())
+  const stock = original.rows()
+  assert.ok(stock[0].autoPhoto && stock[0].image)
+  const h = harness(lines, config)
+  t.after(() => h.queue.close())
+  assert.deepEqual(h.rows().map(p => p.artSlot?.kind), ['photo', 'illustration'])
+  assert.ok(h.rows().every(p => !p.image && !p.autoPhoto))
+  assert.deepEqual(h.rows().map(p => p.id), stock.map(p => p.id))
+  h.queue.sync()
+  await wait(30)
+  assert.equal(h.calls[0].term, '哈勃空间望远镜')
+  assert.equal(h.calls[1].provider, 'gemini')
+  h.update({ photos: { 章节0: { src: stock[0].image } }, ...fillAccess(null) })
+  h.queue.sync()
+  h.pending[0](real)
+  h.pending[1](data)
+  await wait(40)
+  assert.equal(h.rows()[0].image, stock[0].image)
+  assert.ok(!h.rows().some(p => p.artSlot || p.image === data))
+  const held = harness(lines, { ...config, photos: { 章节0: { src: stock[0].image }, 章节1: { src: data } } })
+  t.after(() => held.queue.close())
+  assert.deepEqual(held.rows().map(p => p.image), [stock[0].image, data])
+  assert.equal(held.plan().queue.length, 0)
+})
+
+test('实景无结果时保留原有本机贴图和节点，不冒充实景，也不再发请求', async (t) => {
+  const h = harness(['现在请看哈勃空间望远镜'], { autoArt: true, speech: 'whisper', motionSession: true })
+  t.after(() => h.queue.close())
+  const id = h.rows()[0].id
+  assert.equal(h.rows()[0].artSlot.state, 'pending')
+  h.queue.sync()
+  await wait(20)
+  h.pending[0](null)
+  await wait(5)
+  h.queue.sync()
+  const p = h.rows()[0]
+  assert.equal(p.id, id)
+  assert.match(p.image, /^\/art\//)
+  assert.equal(p.artSlot.state, 'fallback')
+  assert.equal(p.artSlot.credit, '本机贴图')
+  assert.equal(h.plan().inserts.length, 0)
+  assert.equal(h.plan().queue.length, 0)
+  assert.equal(h.calls.length, 1)
+  h.update({ photos: { 章节0: null } })
+  assert.ok(!h.rows()[0].image && !h.rows()[0].artSlot)
+})
+
+test('自动贴图预留时未确认候选不占画布，确认后原位上图，选择只留文字后不恢复贴图', async (t) => {
+  for (const keep of [true, false]) {
+    const h = harness(['现在请看哈勃空间望远镜'], { autoArt: true, speech: 'whisper', motionSession: true })
+    t.after(() => h.queue.close())
+    const first = h.rows()[0]
+    assert.equal(first.artSlot.wrapAt, 4)
+    h.queue.sync()
+    await wait(20)
+    h.pending[0](proposal)
+    await wait(5)
+    const job = h.plan().candidates[0].job
+    assert.equal(h.rows()[0].image, undefined)
+    assert.equal(h.plan().inserts.length, 0)
+    assert.doesNotMatch(JSON.stringify(h.plan().graph), /base64|File:Bridge|Bridge.jpg|Commons|candidate|Example/u)
+    h.update(decidePhoto(h.session(), h.plan(), job, keep))
+    assert.equal(h.rows()[0].id, first.id)
+    assert.equal(h.rows()[0].artSlot?.state, keep ? 'ready' : undefined)
+    assert.equal(h.rows()[0].artSlot?.credit, keep ? real.credit : undefined)
+    assert.equal(h.rows()[0].image, keep ? data : undefined)
+    assert.equal(h.plan().inserts.length, Number(keep))
+    if (!keep) {
+      h.update({ ...fillAccess(null), photoJobs: canvasData(h.session()).photoJobs })
+      assert.ok(!h.rows()[0].image && !h.rows()[0].artSlot)
+      h.update({ photos: { 章节0: { src: data } } })
+      assert.equal(h.rows()[0].image, data)
+    }
+  }
 })

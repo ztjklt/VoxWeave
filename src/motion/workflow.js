@@ -1,5 +1,5 @@
-import { mentionsWording } from '../illustrationLexicon.js'
-import { hiddenSpeech } from '../speechRelations.js'
+import { reserveText } from '../illustrationLexicon.js'
+import { commentary, compactSpeech, deniedMotion, outsideTitles, repeatKey, unavailable } from './utterance.js'
 import { disputed, isQuestion, unreliable } from '../statementChecks.js'
 
 // Match compound names before their components. A video editor is software,
@@ -24,11 +24,29 @@ const denied =
 const reference = /(?:这|那|该|刚才的|前面的|刚刚的|同一|原来那|上面那)一?[个款套份段部张条页]?\s*$/u
 const another = /另[一个外款份段张]|新[的建增一]|换一|第[二三四五六七八九十\d]|再一|下一/u
 const revisit = /回到|回过头来看|回头再看|重新看|再看刚才|再看之前/u
+const inspect = /检查|核对|查看|查阅|搜索|查找|放大|预览|浏览|回放|暂停|定位|筛选|检索/u
+// A location can rule out an earlier bill even if the operation is too
+// far from the document name to identify a positive gesture.
+export const documentLocation = new RegExp(`(?:${document.source})(?:里|中|内|上)`, 'iu')
+const documentCheck = inspect.source + '|查询|核查|[查搜找]不到'
+const checkBefore = new RegExp(`(${documentCheck})(?:了|一下)?(?:[这那该另]?一?[张份个]?|刚才的)$`, 'u')
+const checkInside = new RegExp(`^(?:里面?|中|内|上)(?:还是?|也|都|一直|仍然)?(${documentCheck})`, 'u')
+export const declinedCheck = new RegExp(`(?:不|没|未|(?<![特分区])别)(?:再|去)?(?:${documentCheck})`, 'u')
+
+// A payment can be the search term in a document. Identify the scope
+// before the bill director treats a financial word as the object.
+export function documentInspection(text) {
+  const target = document.exec(text)
+  if (!target) return
+  return text.slice(0, target.index).match(checkBefore)?.[1] ||
+    text.slice(target.index + target[0].length).match(checkInside)?.[1]
+}
+
 const actions = [
   ['compare', /比较|对比|对照|相比/u],
   ['revise', /修改|修订|更新|修复|替换|调整|改成|改为|重新剪辑/u],
   ['expand', /展开|添加|插入|导入|载入|加载|拆分|分离|叠加|生成|合并|剪切|渲染/u],
-  ['inspect', /检查|核对|查看|查阅|搜索|查找|放大|预览|浏览|回放|暂停|定位|筛选|检索/u],
+  ['inspect', inspect],
   [
     'focus',
     /点击|选择|打开|启动|运行|启用|调用|安装|使用|播放|录制|制作|创建|新建|保存|导出|上传|下载|发布|展示|演示|分享|整理|拿出|提交|完成|写了|拍了|录了|看了|用的/u,
@@ -38,17 +56,11 @@ const actions = [
 function blocked(row) {
   return (
     row?.id == null ||
-    row.private ||
-    row.partial ||
-    row.final === false ||
-    row.withdrawn ||
-    row.draft ||
-    row.provisional ||
-    row.verifiedShort ||
-    row.speakerReview ||
-    hiddenSpeech(row.text) ||
-    mentionsWording(row.text) ||
-    !row.text.trim() ||
+    unavailable(row) ||
+    commentary(row.text, true) ||
+    deniedMotion(row.text) || declinedCheck.test(compactSpeech(row.text)) ||
+    reserveText(row.text) ||
+    /(?:音频|视频|录音|语音)(?:采样|取样|码率|编码|压缩|协议|格式|信号|接口)/u.test(row.text) ||
     isQuestion(row.text) ||
     unreliable.test(row.text) ||
     disputed.test(row.text) ||
@@ -63,8 +75,9 @@ function choose(text, current, objects) {
   if (found.length > 1) return
   const operation = found.length ? text.replace(found[0][0], ' ') : text
   const verb = actions.find(([, re]) => re.test(operation))
-  const accent = verb?.[1].exec(operation)[0]
-  const action = verb?.[0] || 'focus'
+  const search = !verb && found[0]?.groups.document && documentInspection(compactSpeech(text))
+  const accent = verb?.[1].exec(operation)[0] || search
+  const action = verb?.[0] || (search ? 'inspect' : 'focus')
   if (!found.length) {
     // An isolated operation is not enough to keep an unrelated prop moving.
     if (current && verb && /它(?!们)|其中|这个里面/u.test(text) && !another.test(text))
@@ -116,16 +129,20 @@ export function directWorkflow(rows) {
   const output = [],
     seen = new Set(),
     objects = []
-  let current
+  let current, previous
   for (const row of rows || []) {
-    if (blocked(row) || seen.has(row.id)) {
-      current = undefined
+    // Never promote a suggestion, refusal or quote cropped out of the label.
+    if (blocked(row) || (row.context && blocked({ id:row.id, text:row.context })) || seen.has(row.id)) {
+      previous = current = undefined
       objects.length = 0
       continue
     }
     const { id, text } = row
     seen.add(id)
-    const next = choose(text, current, objects)
+    const key = repeatKey(text)
+    if (key && key === previous) continue
+    previous = key
+    const next = choose(outsideTitles(text), current, objects)
     current = undefined
     if (!next) continue
     const { kind, label, action, accent, owner = id } = next

@@ -1,3 +1,5 @@
+import { accountChanged, accountScope } from './accountScope.js'
+
 // Always decode and redraw a single user-selected local file. The upload
 // excludes metadata, file names, animated frames and all session context.
 const supported = /^data:image\/(?:png|jpeg|webp|avif|gif);base64,/i
@@ -39,9 +41,19 @@ export async function previewForReview(src) {
 const short = (value, limit) =>
   typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : ''
 
-export async function reviewAsset(src, send, preview = previewForReview) {
+export async function reviewAsset(src, send, preview = previewForReview, { accounts = accountScope, signal } = {}) {
+  // Bind the click before asynchronous local decoding. The transport's own
+  // account check starts later and cannot recover the original selection.
+  const approval = accounts.capture(['gemini'])
+  function check() {
+    signal?.throwIfAborted()
+    if (!approval.valid()) throw Error(accountChanged)
+  }
+  check()
   const image = await preview(src)
-  const result = await send('asset-review', { provider: 'gemini', image })
+  check()
+  const result = await send('asset-review', { provider: 'gemini', image }, signal)
+  check()
   const caption = short(result?.caption, 10)
   const style = short(result?.style, 12)
   const tags = Array.isArray(result?.tags)

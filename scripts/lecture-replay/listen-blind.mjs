@@ -7,7 +7,8 @@ import { readFileSync, writeFileSync, existsSync, statfsSync } from 'node:fs'
 import { join, extname } from 'node:path'
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
-import { substituteInput, energyProfile } from './listen-mac.mjs'
+import { substituteInput, energyProfile, openingClock } from './listen-mac.mjs'
+import { transcriptEntry } from './transcript-entry.mjs'
 import { castListenMac } from './cast-mac.mjs'
 import { mapProbe, mapProof } from './map-proof.mjs'
 import { projectionPolicy } from '../../src/stageRelations.js'
@@ -123,6 +124,8 @@ export async function recordBlind({ page, click, open, out, file, writer = 'exce
     seconds: 0,
   }
   const levels = []
+  const opening = openingClock()
+  audit.inputOpening = opening.data
   const messages = []
   const policy = projectionPolicy({ records: [], outline: [] })
   const observedFinals = []
@@ -154,12 +157,14 @@ export async function recordBlind({ page, click, open, out, file, writer = 'exce
       }
       if (typeof payload !== 'string' && payload.byteLength === 4800) {
         audit.pcmFrames++
+        opening.frame(payload)
         levels.push(...energyProfile(payload))
       }
     })
     ws.on('framereceived', ({ payload }) => {
       if (typeof payload !== 'string') return
       const event = JSON.parse(payload)
+      opening.packet(event)
       if (trace && writer === 'deepseek' && event.final)
         observedFinals.push({
           ms: relative(),
@@ -208,9 +213,16 @@ export async function recordBlind({ page, click, open, out, file, writer = 'exce
       if (event.end) audit.end = true
     })
   })
+  opening.begin()
   await click('开始收音')
   const stop = page.getByRole('button', { name: '停止收音', exact: true }).first()
-  await stop.waitFor({ timeout: 50000 })
+  try {
+    await stop.waitFor({ timeout: 50000 })
+    opening.confirm()
+  } catch (error) {
+    writeFileSync(join(out, 'blind-opening-failed.json'), JSON.stringify(opening.data), { flag: 'wx' })
+    throw error
+  }
   assert.deepEqual(audit.providers, ['whisper-speakers'])
   assert.deepEqual(audit.hints, [true])
   const screen = await open()
@@ -219,7 +231,7 @@ export async function recordBlind({ page, click, open, out, file, writer = 'exce
   if ((await captions.getAttribute('aria-pressed')) !== 'true') await captions.click()
   await click('实时转写')
   await page.locator('.transcript-window').waitFor()
-  await click('并排显示')
+  audit.entryLayout = await transcriptEntry(page)
   if (trace)
     await screen.evaluate(() => {
       window.focusTimeline = []
@@ -240,8 +252,26 @@ export async function recordBlind({ page, click, open, out, file, writer = 'exce
           lastCamera = camera
         }
         const idle = now - changed >= 300
+        // The historical visible flag below measures geometry and the
+        // score's own opacity. During a pan, a complete box can be held
+        // behind a hidden ancestor. Keep both observations for comparison.
+        const onPaper = (item) => {
+          if (!item || !box || box.right <= 0 || box.left >= innerWidth ||
+              box.bottom <= 0 || box.top >= innerHeight || !box.width || !box.height) return false
+          let alpha = 1
+          for (let p = item; p; p = p.parentElement) {
+            const style = getComputedStyle(p)
+            if (style.display === 'none' || style.visibility !== 'visible' ||
+                style.contentVisibility === 'hidden') return false
+            alpha *= Number(style.opacity)
+            if (alpha <= 0.05) return false
+          }
+          return true
+        }
         const data = {
           id: el?.dataset.id,
+          painted: onPaper(plate || el),
+          arriving: !!el?.hasAttribute('data-arriving'),
           card: phrase?.textContent || btn?.getAttribute('aria-label'),
           visible: !!box && box.right > 0 && box.left < innerWidth && box.bottom > 0 && box.top < innerHeight &&
             (!plate || getComputedStyle(plate).opacity > 0.7),
@@ -279,7 +309,9 @@ export async function recordBlind({ page, click, open, out, file, writer = 'exce
   const started = performance.now()
   try {
     begin = started
+    opening.arm()
     await page.evaluate(() => window.startSpeechTest())
+    opening.data.source = await page.evaluate(() => window.speechStartTrace)
     console.log('原声计时开始，时长', duration, '秒，空白会话', choice)
     let next = 0
     while (true) {

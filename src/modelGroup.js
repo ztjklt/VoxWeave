@@ -8,21 +8,30 @@ export const groupSummary =
 export const hasGroup = (status) =>
   !!status?.modelGroups?.includes(group2) && groupProviders.every((id) => status[id] === true)
 // A saved credential is not an instruction to involve another service.
-// The guided local setup stays on the single writer until the speaker
-// selects the group. Keep the route stable across prepare and refresh.
+// Keep the same single writer in browsers and on desktop. Explicit choices
+// are applied by routeDefaults and routesFor, independently of key preparation.
 export function recommendedWriter(status) {
-  if (!status.keyPreparation && hasGroup(status)) return group2
   return status.deepseek ? 'deepseek' : status.qwen ? 'qwen' : 'excerpt'
 }
 
 export const fieldWriter = (id) => id === 'deepseek' || id === group2
 
-export function liveOptions(writer, enabled, structure = true, relations = true) {
+// A DeepSeek Flash choice does not authorize the separate V4 Pro reviews.
+// The named multi-model group has its own explicitly described reviewers.
+export function reviewOptions(writer, choice) {
+  const group = writer === group2
+  const selected = choice?.writer === writer && fieldWriter(writer)
+  const structure = selected ? choice.structure === true : group
+  const relations = selected ? choice.relations === true : group
+  return { structure, relations, changed: structure !== group || relations !== group }
+}
+
+export function liveOptions(writer, enabled, structure = writer === group2, relations = writer === group2) {
   const active = !!enabled && fieldWriter(writer)
   return {
     startExploring: !!enabled,
     threadMode: active,
-    reviewStructure: active && structure,
-    reviewRelations: active && relations,
+    reviewStructure: active && structure === true,
+    reviewRelations: active && relations === true,
   }
 }

@@ -89,12 +89,16 @@ test(
       frames = 0
     await page.routeWebSocket('**/*', (ws) => {
       send = (item) => ws.send(JSON.stringify(item))
+      let received = 0
       ws.onMessage((data) => {
         if (data === ' ') send({ ready: true })
         else if (data === 'stop') {
           send({ final: '收尾内容' })
           send({ end: true })
-        } else if (data.length === 4800) frames++
+        } else if (Buffer.isBuffer(data) && data.byteLength === 4800) {
+          frames++
+          if (++received % 10 === 0) ws.send(JSON.stringify({ elapsed: received / 10 }))
+        }
       })
     })
     await page.goto('http://127.0.0.1:8276/')
@@ -110,7 +114,7 @@ test(
       levels.length = 0
     })
     await page.waitForFunction(() => levels.length > 3 && levels.some((n) => n > 0))
-    assert.ok(frames >= 3)
+    assert.ok(frames >= 10)
     send({ partial: '甲' })
     send({ partial: '管' })
     send({ partial: '甲馆', replace: true })

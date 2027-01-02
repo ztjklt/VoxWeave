@@ -1,10 +1,12 @@
-import { trialDraftMs, withinDeadline } from '../src/liveRecovery.js'
+import { draftObstacle, trialDraftMs, withinDeadline } from '../src/liveRecovery.js'
+import { reportPending } from '../src/reportPolicy.js'
 import { normalizeOutline, timeComparison, chartTurn, fieldTextLimits } from '../src/outlineText.js'
 import { artInstruction } from '../src/artDirection.js'
 import { eventPrompt, privateTurn, topicContext, verifyTopicEvents } from './topicEvents.js'
 import { fieldPrompt, fieldProposals, formulaPrompt } from './fieldProposals.js'
 import { fieldDraft, fieldDraftPrompt, localDictationNotes, motionDraftPrompt, motionDirectionPrompt } from './fieldDraft.js'
 import { auditClauses } from '../src/engine/clauseCoverage.js'
+import { containsTerm } from '../src/terms.js'
 import { interruptsPreview, sceneEvidenceSteps, wetlandDamageRows, wetlandPromise } from '../src/sceneEvidence.js'
 export const schema = {
   type: 'object',
@@ -37,7 +39,7 @@ async function request(env, url, key, body, googleModel, seconds) {
   try {
     const timeout = body.size || body.generationConfig?.responseModalities ? 90000 : (env.textTimeoutMs ?? 35000)
     response = await withinDeadline(timeout, signal =>
-      sendRequest(url, key, body, !!googleModel, signal, env.trialDraft), env.draftSignal)
+      sendRequest(url, key, body, !!googleModel, signal, env.trialDraft || env.liveDraft), env.draftSignal)
     return response
   } catch (error) {
     // A timeout or disconnect after dispatch gives no proof of zero cost.
@@ -324,7 +326,7 @@ async function deepDraft(env, input, context, requestJSON = jsonResponse) {
               typeof term === 'string' &&
               /^[\p{L}][\p{L} .+-]{1,23}$/u.test(term) &&
               !privateTurn(term) &&
-              context.turns.some((row) => row.text.toLowerCase().includes(term.toLowerCase())),
+              context.turns.some((row) => containsTerm(row.text.toLowerCase(), term.toLowerCase())),
           )
       : []
   const spokenNames =
@@ -336,7 +338,7 @@ async function deepDraft(env, input, context, requestJSON = jsonResponse) {
               typeof term === 'string' &&
               /^[\p{L}][\p{L}\p{N} .+-]{1,23}$/u.test(term) &&
               !privateTurn(term) &&
-              context.turns.some((row) => row.text.includes(term)),
+              context.turns.some((row) => containsTerm(row.text, term)),
           )
       : []
   let guided =
@@ -451,7 +453,7 @@ async function deepDraft(env, input, context, requestJSON = jsonResponse) {
 }
 
 export async function deepOutline(env, input) {
-  return (await deepDraft(env, input)).outline
+  return (await deepDraft(env, restoredInput(input))).outline
 }
 
 // Never copy a message, URL or response body from the provider. The
@@ -467,23 +469,61 @@ function liveFailureReason(error) {
   if (error.transient) return '整理服务暂时不可用'
 }
 
+// The other review routes also accept explicit pending/public markers.
+const heldSource = row => reportPending(row) || row.pending === true || row.public === false
+// A top-level repair requests an excerpt. A row's repair is unconfirmed speech.
+const heldBatch = input => heldSource(input?.repair ? { ...input, repair: undefined } : input)
+
+// Re-check restored rows before topicContext strips metadata or a legacy
+// writer reduces the batch to input.text. Never renumber surviving sources.
+export function publicTopicContext(input, latest) {
+  if (!Array.isArray(input?.turns) || input.turns.length > 300 || heldBatch(input)) return null
+  const turns = input.turns.map(row => row && heldSource(row) ? { ...row, private: true } : row)
+  // Validate the original sizes, IDs, ordering and text alignment first.
+  const context = topicContext({ ...input, turns }, latest)
+  if (!context) return null
+  const hidden = new Set(input.topicIndex.filter(heldSource).map(topic => topic.id))
+  context.topicIndex = context.topicIndex.filter(topic => !hidden.has(topic.id))
+  return context
+}
+
+function publicPrevious(input) {
+  if (!Array.isArray(input.previous) || !input.previous.some(heldSource)) return input
+  return { ...input, previous: input.previous.filter(branch => !heldSource(branch)) }
+}
+
+// Whole-file and legacy writers can receive plain text. If accompanied by
+// source rows, it must match the public subset before metadata is dropped.
+export function publicTranscriptInput(input) {
+  if (typeof input?.text !== 'string') return false
+  return input.turns === undefined ? !heldBatch(input) :
+    !!publicTopicContext({ topicIndex: [], ...input }, input.text)
+}
+
+function restoredInput(input) {
+  if (!publicTranscriptInput(input)) throw Error('本段原文待核对，已保留原有提纲')
+  return publicPrevious(input)
+}
+
 // Keep the speaker's display moving on upstream outages, without retrying paid calls.
 export async function liveDeepOutline(env, input, requestJSON = jsonResponse) {
+  input = publicPrevious(input)
   const requested = input.turns !== undefined || input.topicIndex !== undefined
-  const context = requested ? topicContext(input, input.text) : null
-  if (requested && !context) {
+  const context = requested ? publicTopicContext(input, input.text) : null
+  const live = input.liveDraft === true && input.provider === 'deepseek'
+  if (requested ? !context : heldBatch(input)) {
     // A stale text/ref combination is not another source of evidence. Do
     // not transmit an unchecked batch through the legacy writer either.
     return {
-      outline: input.engineVersion === 2 ? [] : normalizeOutline(input.previous, 4, 6),
+      outline: input.engineVersion === 2 || heldBatch(input) ? [] : normalizeOutline(input.previous, 4, 6),
       events: [],
       warning: '本段原文待核对，已保留原有提纲',
     }
   }
   try {
     const { outline, events, proposals, audit, route, visualCues } = await deepDraft(
-      input.liveDraft === true && input.provider === 'deepseek'
-        ? { ...env, retryDraft: false,
+      live
+        ? { ...env, retryDraft: false, liveDraft: true,
             textTimeoutMs: Math.min(env.textTimeoutMs ?? Infinity, env.trialDraft ? trialDraftMs : 6000) }
         : input.singleAttempt === true ? { ...env, retryDraft: false } : env,
       input,
@@ -507,7 +547,7 @@ export async function liveDeepOutline(env, input, requestJSON = jsonResponse) {
       ...(fallback ? { warning: '提炼结果不完整，已显示原文摘录' } : {}),
     }
   } catch (e) {
-    const reason = liveFailureReason(e) || (env.trialDraft && (
+    const reason = liveFailureReason(e) || ((env.trialDraft || live) && (
       e.balanceError ? '整理服务余额不足' : e.authError ? '请检查整理服务的密钥和权限' : undefined))
     if (
       !reason &&
@@ -523,7 +563,10 @@ export async function liveDeepOutline(env, input, requestJSON = jsonResponse) {
         [],
       ),
       ...(requested ? { events: [] } : {}),
-      ...((field || env.trialDraft) && reason && { writerFallback: true }),
+      ...((field || env.trialDraft || live) && reason && { writerFallback: true }),
+      ...(live && reason && { draftObstacle: draftObstacle(e) }),
+      ...(live && reason && e.rateLimited && Number.isFinite(e.retryAfterMs) && e.retryAfterMs > 0 &&
+        { retryAfterMs: Math.ceil(e.retryAfterMs) }),
       ...(reason === '实时整理超时' && { draftTimeout: true }),
       warning: !reason
         ? 'DeepSeek 暂未返回有效结果，本段按原文排版'
@@ -533,7 +576,10 @@ export async function liveDeepOutline(env, input, requestJSON = jsonResponse) {
 }
 
 // Invoked only from the presenter's explicit in-depth review action.
-export async function analyzeTopics(env, context) {
+export async function analyzeTopics(env, input) {
+  // Direct callers must use the same allowlist as the HTTP handler.
+  const context = publicTopicContext(input)
+  if (!context) throw Error('请提供可公开的话题和已确认的原文')
   const raw = await jsonResponse(env, 'deepseek', {
     model: 'deepseek-v4-pro',
     max: 3600,
@@ -549,6 +595,7 @@ export async function analyzeTopics(env, context) {
 
 export async function summarize(env, provider, input) {
   if (provider === 'deepseek') return deepOutline(env, input)
+  input = restoredInput(input)
   const dataSeries = chartTurn(input.text)
   if (dataSeries) return finishOutline(input, normalizeOutline(input.previous, 4, 6), [dataSeries])
   const data = JSON.stringify({
@@ -870,6 +917,7 @@ function shorelineTurn(source) {
 }
 
 export async function qwenOutline(input) {
+  input = restoredInput(input)
   const live = input.liveDictation === true
   const previous = normalizeOutline(input.previous, 4, 6, false, live ? fieldTextLimits : undefined)
   const dataSeries = chartTurn(input.text)
@@ -1090,7 +1138,9 @@ function checks(outline, plan) {
     issues.push('需要分列双方主张与论据')
   return issues
 }
-export async function fromTranscript(env, { provider, title, text, sceneMode = 'auto' }, requestJSON = jsonResponse) {
+export async function fromTranscript(env, input, requestJSON = jsonResponse) {
+  if (!publicTranscriptInput(input)) throw Error('请提供可公开的已确认原文')
+  const { provider, title, text, sceneMode = 'auto' } = input
   const plan = text.length >= 1000 ? longForm(text, sceneMode) : null
   const fmt = {
     ...schema,

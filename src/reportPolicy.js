@@ -1,6 +1,6 @@
 import { projectionPolicy } from './stageRelations.js'
 import { hiddenSpeech } from './speechRelations.js'
-import { explicitRemoval } from './withdrawal.js'
+import { explicitRemoval, withholdScreen } from './withdrawal.js'
 
 const { safe } = projectionPolicy({ outline: [] })
 
@@ -13,7 +13,7 @@ export function reportText(text) {
 }
 
 function pending(row) {
-  return !row || row.private || row.visibility === 'private' || row.hidden || row.unverified || row.review ||
+  return !row || row.private || withholdScreen(row.heard) || row.visibility === 'private' || row.hidden || row.unverified || row.review ||
     row.withdrawn || row.partial || row.final === false ||
     row.draft || row.provisional || row.speakerReview || row.gapReview || row.captionCheck || row.checking
 }

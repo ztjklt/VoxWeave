@@ -1,4 +1,5 @@
 import { InkStage } from './InkStage.jsx'
+import { inputAction, inputNotice } from './inputStartup.js'
 import { nativeTheme } from './visualIdentity.js'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -237,6 +238,7 @@ export function InterviewPicker({
 
 export function ProjectionBar({
   notice,
+  screenCheck,
   blackout,
   toggleBlackout,
   capturing,
@@ -249,10 +251,18 @@ export function ProjectionBar({
   quote,
   back,
 }) {
+  const opening = inputNotice(capturing)
   return (
     <div className="iv-bar" data-held={connected && !!held}>
       {notice}
-      {blackout ? (
+      {screenCheck ? (
+        <>
+          <span role="alert">{screenCheck === 'unconfirmed' ? '展示端清空未确认' : '禁投范围待核对'}</span>
+          <button className="iv-push" disabled={screenCheck === 'checking'} onClick={toggleBlackout}>
+            {screenCheck === 'checking' ? '正在暂停展示' : screenCheck === 'unconfirmed' ? '重试清空' : '核对投影'}
+          </button>
+        </>
+      ) : blackout ? (
         <>
           <span>投影已黑屏</span>
           <button className="iv-push" onClick={toggleBlackout}>
@@ -306,8 +316,9 @@ export function ProjectionBar({
         )
       )}
       {quote && capturing && (
-        <button disabled={capturing === '收尾中'} className="iv-stop" onClick={stop}>
-          {capturing.startsWith('导入') || capturing === '读取中' ? '停止导入' : '停止收音'}
+        <button disabled={capturing === '收尾中'} className="iv-stop" onClick={stop}
+          data-input={opening?.title} title={opening?.detail}>
+          {inputAction(capturing)}
         </button>
       )}
       {quote && (

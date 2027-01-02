@@ -48,6 +48,22 @@ test('变化和说明已经表达清楚时强调完整原话，保留语境，�
   }
 })
 
+test('只给转场前已说完的话划线，私密、犹疑、改口和待核对的限定仍覆盖整句', () => {
+  const done = '水泵已经恢复正常'
+  for (const transition of ['稍后', '待会儿我们来介绍设备', '等会大家再聊后续维护', '之后再一起看看校园']) {
+    const hit = next(done, done + '，' + transition)
+    assert.equal(hit?.body, done, transition)
+    assert.equal(next(done, done + '，' + transition, { private: true }), undefined)
+  }
+  for (const tail of ['稍后再核实', '稍后我们再看是否属实', '待会儿再看这次不对', '稍后我们来讲内部资料',
+    '等会儿我再确认', '之后再来看看未经确认的消息', '稍后根据现场结果为准', '稍后我们再来看看还需要重新核对的内容'])
+    assert.equal(next(done, done + '，' + tail), undefined, tail)
+  for (const prefix of ['有可能', '只是听说', '引用', '暂不公开', '如果']) {
+    const raw = prefix + done
+    assert.equal(next(raw, raw + '，待会'), undefined, raw)
+  }
+})
+
 test('不把点名、版本、听错、残片、否定、假设和带倾向的问句变成确定的重点', () => {
   for (const text of [
     '第二个是我们自己','第一位是刘先生','第一项是陈小明','第二个是张三丰','第二项是王晓明发言',

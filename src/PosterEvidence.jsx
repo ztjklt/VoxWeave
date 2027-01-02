@@ -9,6 +9,8 @@ import {
   readingPage,
   readingParts,
   readingScope,
+  posterPeek,
+  returnsToPoster,
 } from './posterReading.js'
 import './posterEvidence.css'
 
@@ -32,10 +34,11 @@ const locations = {
 export function posterWarning(n) {
   if (n.posterCaution === 'recognition') return '此前的误识别'
   if (n.posterCaution === 'mistake') return '此前的错误示例'
-  return n.posterPartial ? '授权局部 · 待核对' : '引述原图 · 待核对'
+  if (n.posterPartial) return '授权局部 · 待核对'
+  return n.posterMasked ? '遮盖副本 · 待核对' : '引述原图 · 待核对'
 }
 
-function dimensions(img, code, manual, selected) {
+function dimensions(img, code, manual, selected, masked) {
   const w = img.naturalWidth,
     h = img.naturalHeight
   const ratio = w / h
@@ -48,7 +51,7 @@ function dimensions(img, code, manual, selected) {
     const g = canvas.getContext('2d')
     g.drawImage(img, 0, 0, width, height)
     const pixels = g.getImageData(0, 0, width, height)
-    const auto = resolvePosterRegion(code, pixels)
+    const auto = resolvePosterRegion(code, pixels, masked)
     const parts = selected ? readingParts(pixels, manual || auto || (!code && fullPaper)) : undefined
     return { ratio, auto, parts }
   } catch {
@@ -79,14 +82,15 @@ export function PosterEvidence({ node: n, motion, view, selected }) {
       if (!img.naturalWidth || !img.naturalHeight) return
       const measured = isGif(n.image)
         ? { ratio: img.naturalWidth / img.naturalHeight }
-        : dimensions(img, n.posterFocus, stale ? null : manual, selected)
-      setSample({ ...measured, source: n.image, focus: n.posterFocus, boxKey })
+        : dimensions(img, n.posterFocus, stale ? null : manual, selected, n.posterMasked)
+      setSample({ ...measured, source: n.image, focus: n.posterFocus, masked: n.posterMasked, boxKey })
     }
     if (img.complete) inspect()
     img.addEventListener('load', inspect)
     return () => img.removeEventListener('load', inspect)
-  }, [n.image, n.posterFocus, selected, motion, boxKey, stale])
-  const ready = sample?.source === n.image && sample.focus === n.posterFocus && sample.boxKey === boxKey
+  }, [n.image, n.posterFocus, n.posterMasked, selected, motion, boxKey, stale])
+  const ready = sample?.source === n.image && sample.focus === n.posterFocus &&
+    sample.masked === n.posterMasked && sample.boxKey === boxKey
   const areaReady = ready && !stale && !view?.posterWhole
   const parts = selected && areaReady && sample.parts
   const reading = !!(part && parts && parts.length === view.posterParts)
@@ -96,7 +100,7 @@ export function PosterEvidence({ node: n, motion, view, selected }) {
   const detailRatio = (ratio * (r - x)) / (b - y)
   const layout = evidenceLayout(n, ratio, area, reading)
   const warning = posterWarning(n)
-  const name = n.posterPartial ? '已授权局部' : '全图'
+  const name = n.posterPartial ? '已授权局部' : n.posterMasked ? '遮盖副本' : '全图'
   const location = manual ? '手动框选' : locations[n.posterFocus] || name
   return (
     <span
@@ -114,6 +118,7 @@ export function PosterEvidence({ node: n, motion, view, selected }) {
       <span className="evidence-overview">
         <span ref={full} className="evidence-paper" style={{ '--shape': ratio }}>
           <Artwork
+            preservePixels
             fieldClass={n.folio ? 'album-original' : 'field-poster'}
             src={n.image}
             alt={name}
@@ -166,7 +171,10 @@ const clamp = (n) => Math.max(0, Math.min(1, n))
 
 // Presenter-only tools sit outside the public field-piece button. Only a
 // completed, normalized rectangle is passed to the existing projection view.
-export function PosterTools({ node: n, view, change }) {
+export function PosterTools({ node: n, view, change, following = false }) {
+  // A round trip started in follow returns to follow. A deliberate
+  // selection, pan or page turn keeps the presenter's manual framing.
+  const peek = useRef(null)
   const root = useRef(null),
     pointer = useRef(null)
   const source = useRef({ image: n.image, focus: n.posterFocus, id: n.id })
@@ -184,10 +192,18 @@ export function PosterTools({ node: n, view, change }) {
     const keepFit = !patch.posterPart && (
       layout === 'broad' || layout === 'rail' || (layout === 'whole' && view?.posterFit === true)
     )
-    change({ focusId: n.id, ...(keepFit && { posterFit: true }), ...patch })
+    const next = { focusId: n.id, ...(keepFit && { posterFit: true }), ...patch }
+    peek.current = posterPeek(following && !view, n, next)
+    change(next)
   }
   const full = () => move({ posterWhole: true, ...(region && { posterRegion: region }) })
-  const show = () => move(region ? { posterRegion: region } : {})
+  const resumes = returnsToPoster(peek.current, n, view)
+  function show() {
+    if (resumes) {
+      peek.current = null
+      change(null)
+    } else move(region ? { posterRegion: region } : {})
+  }
   const available = () =>
     Number(root.current?.parentElement.querySelector('.evidence-board')?.dataset.parts)
   function turn(to) {
@@ -224,6 +240,7 @@ export function PosterTools({ node: n, view, change }) {
     change(previous)
   }
   useLayoutEffect(() => {
+    if (peek.current && !returnsToPoster(peek.current, n, view)) peek.current = null
     const before = source.current
     source.current = { image: n.image, focus: n.posterFocus, id: n.id }
     if (before.image === n.image && before.id === n.id &&
@@ -328,7 +345,7 @@ export function PosterTools({ node: n, view, change }) {
             {!part && zoom && (
               <button type="button" className="evidence-toggle" onClick={overview ? show : full}>
                 <Scan size={17} />
-                {overview ? '返回局部' : n.posterPartial ? '看选区' : '看全图'}
+                {overview ? (resumes ? '返回局部并跟随' : '返回局部') : n.posterPartial ? '看选区' : '看全图'}
               </button>
             )}
           </>

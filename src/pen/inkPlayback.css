@@ -1,0 +1,48 @@
+.ink-playback canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 8 / 7;
+}
+.ink-playbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: min(100%, 336px);
+  margin: 10px auto 0;
+  --brush: #215541;
+  --paper: #fffcf5;
+}
+.ink-playbar button:is(.ink-toggle,.ink-rate) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  gap: 5px;
+  min-height: 34px;
+  color: var(--brush);
+  background: var(--paper);
+  border: 1px solid #295a4647;
+  padding: 5px;
+  font: 550 13px/1.4 system-ui, sans-serif;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.ink-playbar .ink-toggle { flex: 0 0 94px; }
+.ink-playbar .ink-rate { flex: 0 0 44px; }
+.ink-playbar button.ink-rate[aria-pressed='true'] { color: var(--paper); background: var(--brush); }
+.ink-playbar input[type='range']:not([hidden]) {
+  margin: 0;
+  padding: 0;
+  accent-color: var(--brush);
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 32px;
+  cursor: pointer;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.ink-playbar :is(button,input):focus-visible { outline: 2px solid #a24128; outline-offset: 2px; }

@@ -1,8 +1,8 @@
 import React, { useState } from 'react'
-import { CheckCheck, ChevronRight, ListChecks, LockKeyhole, Mic, PenLine, Image, Monitor, X } from 'lucide-react'
+import { CheckCheck, ChevronRight, Clock3, ListChecks, LockKeyhole, Mic, PenLine, Image, Monitor, X } from 'lucide-react'
 import { isCloud, routes, serviceName, isDesktop } from './ai.js'
 import { imageLimitLabel } from './imageLimits.js'
-import { imageProviderName } from './artProvider.js'
+import { imageProviderName, photoChoice, photoModeLabel } from './artProvider.js'
 import { ModalLayer } from './ModalLayer.jsx'
 import { BudgetPicker } from './LiveBudget.jsx'
 import { termPreview, liveTermState, openingFields } from './launchReview.js'
@@ -25,6 +25,14 @@ function Omissions({ items }) {
       <ul>{items.map(({ term, reason }, i) => <li key={i}>{term} · {reason}</li>)}</ul>
     </details>
   )
+}
+
+function Withheld({ count, removed = 0 }) {
+  if (!count && !removed) return null
+  return <p className="lc-withheld">
+    {!!removed && <>已撤下 {removed} 项。旧热词在连接结束前仍可能影响识别，已发出的内容无法收回。</>}
+    {!!count && <>已排除 {count} 项受限内容，不随专名发送。</>}
+  </p>
 }
 
 export function ServiceChange({ changes, accept }) {
@@ -81,11 +89,12 @@ function FieldDetails({ art, status, mode, title, text, speech, writer, explore 
     <h3>图片与导出</h3>
     {art.prepared && <p>可自动展示的原图序号 · {names(fields.images.map(({ number, region }) =>
       region ? number + '（局部）' : number))}。只在讲到已公开的相关内容时上屏。图片名称和备注留在本机。</p>}
-    <p>{fields.photos ? '仅将明确的公开实体短语送给 DeepSeek，再用英文短名查 Commons。已安装的核图模型只在本机运行，候选由你确认后上屏。'
+    <p>{fields.photos ? '仅将明确的公开实体短语送给 DeepSeek，再用英文短名查 Commons。已安装的核图模型只在本机运行。' +
+      (fields.photoMode === 'auto' ? '来源和主体都核对通过才自动补到原处，拿不准就跳过。' : '候选由你确认后上屏。')
       : '没有授权自动检索实景图。'}{fields.drawing
       ? '自动生图已开启，仅将公开主题或物件描述、画风和位置送给 ' + imageProviderName(fields.drawing) + '。'
       : '没有授权自动生成示意图。'}内容不明确时保留文字。</p>
-    <p>导出只包含可公开的画面或文字及必要署名。讲者本机存档另存原始资料。撤销只影响后续使用，已发出的内容或已保存的副本无法收回。</p>
+    <p>公开画布和纪要只包含获准的图文及必要署名。讲者本机存档保留原始资料，逐句原文、复听稿和临时稿可另存完整文本。撤销只影响后续使用，已发出的内容或已保存的副本无法收回。</p>
   </details>
 }
 
@@ -96,6 +105,7 @@ export function LaunchReview({ art, status, speech, writer, review, animation, c
   const voice = speech && speech !== 'local'
   const fun = speech === 'aliyun'
   const fill = art.options.startFill
+  const { photos, photoMode } = photoChoice(fill)
   const drawing = fill?.grant?.provider
   const cloud = isCloud(speech) || isCloud(writer) || fill?.photos || drawing ||
     (voice && (status?.asrAI || (animation && status?.animationAI)))
@@ -126,11 +136,12 @@ export function LaunchReview({ art, status, speech, writer, review, animation, c
             {voice && <p>{isCloud(speech) ? '音频、专名及近期公开上下文交给 ' + serviceName(speech) + '。' : '在本机听写。'}
               {speech === 'whisper-speakers' ? '按声音粗分说话人。' : '不区分说话人。'}</p>}
             {!voice && speech === 'local' && <p>文字输入不启动收音。</p>}
-            {voice && (!!terms.length || !!excluded.length) && <div className="lc-terms">
+            {voice && (!!terms.length || !!excluded.length || !!art.withheld) && <div className="lc-terms">
               {fun ? <>
                 <p>预计即时热词 {hotwords.length} 项{hotwords.length ? ' · ' + hotwords.join('、') : ''}</p>
                 {!!textOnly.length && <p>超过 15 字，仅作文字提示 · {textOnly.join('、')}</p>}
               </> : !!terms.length && <p>本场专名 · {terms.join('、')}</p>}
+              <Withheld count={art.withheld}/>
               <Omissions items={excluded}/>
               <small>手填优先，共 24 项、160 字，输入上限 600 字。{fun && '每个即时热词最多 15 字。'}</small>
             </div>}
@@ -141,7 +152,7 @@ export function LaunchReview({ art, status, speech, writer, review, animation, c
             {voice && writer === 'deepseek' && onLimit && <BudgetPicker limit={limit} change={onLimit}/>}
           </Entry>
           <Entry icon={Image} label="画面" value={art.prepared ? art.automatic + ' 张原图可自动展示' : art.options.autoArt === false ? '自动配图已关闭' : '本地素材'}>
-            <p>{fill?.photos ? 'DeepSeek 搜实景' + imageLimitLabel(fill.photoLimit) + '，确认后上屏' : '自动搜图已关'} · {drawing
+            <p>{photos ? 'DeepSeek 搜实景' + imageLimitLabel(fill.photoLimit) + '，' + photoModeLabel(photoMode) : '自动搜图已关'} · {drawing
               ? imageProviderName(drawing) + ' 生图' + imageLimitLabel(fill.limit)
               : '自动生图已关'}</p>
             {fill && <p>按量计费。可在{art.prepared ? '「备用文档」的「原位补图」' : '「即兴配图」'}中分别调整或关闭。</p>}
@@ -158,45 +169,74 @@ export function LaunchReview({ art, status, speech, writer, review, animation, c
   </>
 }
 
-export function LiveTerms({ run, hints, update, compact = false }) {
+export function LiveTerms({ run, hints, update, compact = false, withheld = 0, exceeded = [] }) {
   const [show, toggle] = useState(false)
-  if (!run?.connected) return null
-  const ss = liveTermState(hints, run)
+  const ss = liveTermState(hints, run, exceeded)
   const changed = !!(ss.pending.length || ss.removed)
-  if (!hints && !changed) return null
-  const title = run.switching ? '正在更新热词' : changed ? '热词待更新' : '即时热词'
+  const visible = !!(ss.connected && (ss.active.length || ss.textOnly.length || ss.waiting.length ||
+    changed || withheld || ss.excluded.length || run.switching))
+  // Clearing all terms can unmount the modal without an explicit close.
+  // A later grant must not reopen its contents for the presenter.
+  React.useLayoutEffect(() => {
+    if (!visible || !compact) toggle(false)
+  }, [visible, compact])
+  if (!visible) return null
+  const blocked = !changed && !ss.active.length && !ss.textOnly.length && !ss.waiting.length &&
+    !!(withheld || ss.excluded.length)
+  const waiting = !!ss.waiting.length
+  const Indicator = run.switching || changed || waiting ? Clock3 : blocked ? LockKeyhole : CheckCheck
+  const title = run.switching ? '正在更新热词' : changed ? '热词待更新' : blocked ? '专名受限' :
+    waiting ? '文字提示待发' : ss.active.length ? '即时热词' : '文字提示'
+  const receipts = [
+    ss.active.length && '已送即时热词 ' + ss.active.length + ' 项',
+    ss.textOnly.length && (changed ? '文字提示已送 ' : '仅作文字提示 ') + ss.textOnly.length + ' 项',
+    ss.waiting.length && '文字提示待发 ' + ss.waiting.length + ' 项',
+    changed && '热词待更新',
+  ].filter(Boolean)
+  const summary = run.switching ? '正在更新热词' :
+    ss.removed ? '旧热词 ' + ss.removed + ' 项待更新' :
+    blocked ? '当前没有可发送的专名' : receipts.join(' · ')
+  // A short name can already be in the text prompt while its instant
+  // hotword is waiting for a new task. Show both states on one line.
+  const pending = run.switching ? '热词切换中' : '热词待更新'
+  const groups = [
+    ['已送即时热词', ss.active],
+    ['仅作文字提示', ss.textOnly.filter(word => !ss.pending.includes(word))],
+    ['文字提示待发', ss.waiting.filter(word => !ss.pending.includes(word))],
+    ['文字提示已送，' + pending, ss.textOnly.filter(word => ss.pending.includes(word))],
+    ['文字提示待发，' + pending, ss.waiting.filter(word => ss.pending.includes(word))],
+  ].filter(([, list]) => list.length)
   const body = <div className="lc-live-body">
-      {!!ss.active.length && <p>当前选中并已送出 · {ss.active.join('、')}</p>}
-      {!!ss.textOnly.length && <p>仅作文字提示 · {ss.textOnly.join('、')}</p>}
-      {!!ss.waiting.length && <p>文字提示待发送 · {ss.waiting.join('、')}</p>}
-      {!!ss.pending.length && <p>下次收音启用即时热词 · {ss.pending.join('、')}</p>}
-      {!!ss.removed && <p>已撤下 {ss.removed} 项。旧热词在当前连接结束前仍可能影响识别，已发出的内容无法收回。</p>}
+      {!!groups.length && <p className="lc-receipts">{groups.map(([label, list]) =>
+        <span key={label}>{label} · <strong>{list.join('、')}</strong></span>)}</p>}
+      <Withheld count={withheld} removed={ss.removed}/>
       <Omissions items={ss.excluded}/>
-      {changed && <>
-        <p>可等下次收音再更新。现在更新会新开一段百炼听写，仍按量计费。麦克风保持收音，连接期间的声音在本机短暂排队。</p>
-        <p>请在一句话说完后操作。若连接失败，切换附近可能漏字，不会自动重发。</p>
-        <button type="button" disabled={run.switching} onClick={update}>
-          {run.switching ? '正在切换…' : '保持收音并更新热词'}
-        </button>
+      {changed && !run.switching && <>
+        <p>可等下次收音。现在更新会新开一段百炼听写，<strong className="lc-charge">按量计费</strong>，不保证识别准确。</p>
+        <p>请说完一句再切换。收音继续，声音暂存本机。若失败可能漏字，不会自动重发。</p>
       </>}
-      <small>连接已建立。已送出不保证识别准确。</small>
+      {(changed || run.switching) && <button type="button" disabled={run.switching} onClick={update}>
+        {run.switching ? '正在切换…' : '保持收音并更新热词'}
+      </button>}
+      {(run.switching || !changed) && <small role="status">{run.switching ?
+        '等待新一段听写就绪，声音暂存在本机。百炼按量计费。' :
+        blocked || waiting ? '听写已连接。' : '连接已建立。已送出不保证识别准确。'}</small>}
     </div>
   if (!compact) return (
     <details className="lc-live" data-changed={changed}>
-      <summary><CheckCheck size={15}/>百炼 · 已送即时热词 {ss.active.length} 项
-        {changed && ' · 待更新'}<ChevronRight size={15}/></summary>
+      <summary><Indicator size={15}/>百炼 · {summary}<ChevronRight size={15}/></summary>
       {body}
     </details>
   )
   return <>
     <button className="action lc-vocabulary" type="button" onClick={() => toggle(true)}
       title={title} aria-label={title} data-changed={changed} aria-haspopup="dialog">
-      <Mic size={15}/><span>{changed || run.switching ? title : '热词 ' + ss.active.length}</span>
+      <Mic size={15}/><span>{changed || run.switching || waiting || !ss.active.length ? title : '热词 ' + ss.active.length}</span>
     </button>
     {show && <ModalLayer label="本场热词" close={() => toggle(false)} className="veil lc-veil">
       <section className="lc-sheet">
         <header>
-          <div><h2>本场热词</h2><small>百炼 · 已送即时热词 {ss.active.length} 项</small></div>
+          <div><h2>本场热词</h2><small>百炼 · {summary}</small></div>
           <button type="button" data-initial-focus="" aria-label="关闭本场热词" onClick={() => toggle(false)}><X size={18}/></button>
         </header>
         <div className="lc-scroll" tabIndex={0}>{body}</div>

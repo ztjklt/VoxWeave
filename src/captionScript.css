@@ -1,0 +1,114 @@
+/* Audience caption only. Keep the lane, two baselines and em budgets owned
+   by voiceCaption.css. In particular, no new padding, border or UI labels. */
+.voice-caption[data-lines] > .voice-phrase {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+}
+.voice-caption[data-lines] .voice-lines {
+  /* Same face as the caption's public width table, including Latin amounts.
+     Headings on the projection retain their own display face. */
+  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-weight: 550;
+  line-height: 1.5;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: left;
+  text-shadow: 0 0 0.12em var(--voice-halo);
+}
+/* A boundary space remains in the source, DOM and offset sequence. As in
+   ordinary typesetting, it must not indent the first word of a new line. */
+.voice-caption .voice-line > [data-wrap-space] {
+  width: 0;
+}
+
+/* At a busy map edge let the paper run out at the ends. In the reserved
+   lower lane, including the atlas outlet, leave the paper itself visible.
+   No outline, panel shadow or surface outside the placement rectangle. */
+:is(.field-root, .atlas-voice-lane) .voice-caption[data-lines] > .voice-phrase[aria-hidden]::before {
+  inset: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: linear-gradient(90deg, transparent, var(--voice-halo) 0.44em,
+    var(--voice-halo) calc(100% - 0.44em), transparent);
+  mask-image: linear-gradient(0deg, transparent, #000 0.22em, #000 calc(100% - 0.22em), transparent);
+}
+:is(.field-root, .atlas-voice-lane) .voice-caption[data-lines][data-docked] > .voice-phrase[aria-hidden]::before {
+  background: none;
+}
+
+/* The level belongs beside the new speech, even when a final correction
+   survives briefly in the spare row. The earlier line keeps a full line
+   box, so retiring it does not move the new baseline. */
+.voice-caption[data-carry] .voice-signal {
+  align-self: flex-end;
+}
+.voice-caption[data-lines] .voice-previous {
+  position: relative;
+  height: 1.5em;
+  line-height: 1.5em;
+  color: color-mix(in srgb, var(--f-ink) 75%, var(--voice-halo));
+  font-weight: 500;
+  opacity: 1;
+}
+.voice-caption .voice-previous > span {
+  display: block;
+  font-size: max(16px, 0.91em);
+  line-height: inherit;
+}
+.voice-caption .voice-previous::before {
+  content: '';
+  position: absolute;
+  top: 0.69em;
+  left: -1.09em;
+  width: 0.52em;
+  height: max(2px, 0.1em);
+  background: currentColor;
+  clip-path: polygon(0 26%, 97% 0, 100% 62%, 21% 100%);
+}
+
+/* On completion the moving stems give way to a small vermilion impression
+   in the very same gutter. Use shape as well as colour, even when still. */
+.voice-caption[data-lines][data-final='true'] .voice-signal {
+  position: relative;
+}
+.voice-caption[data-lines][data-final='true'] .voice-signal i {
+  visibility: hidden;
+}
+.voice-caption[data-lines][data-final='true'] .voice-signal::after {
+  content: '';
+  position: absolute;
+  left: 0.16em;
+  top: 0.51em;
+  width: 0.48em;
+  height: 0.48em;
+  border-radius: 0.08em 0.04em 0.095em 0.055em;
+  background: var(--voice-seal);
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  mask-size: 100% 100%, 38% 38%;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-composite: exclude;
+}
+.voice-caption[data-final='true'] .voice-line {
+  color: color-mix(in srgb, var(--f-ink) 84%, var(--voice-accent));
+}
+.voice-caption[data-lines][data-leading]:not([data-final='true']) .voice-signal {
+  color: var(--voice-seal);
+}
+
+/* The atlas outlet lives outside .field-root. Honour still presentation
+   and system preference there as well, without adding an animation. */
+.voice-caption[data-still],
+.voice-caption[data-still] :is(.voice-line > span, .voice-signal i) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .atlas-voice-lane .voice-caption,
+  .atlas-voice-lane .voice-caption * {
+    transition: none;
+    animation: none;
+  }
+}

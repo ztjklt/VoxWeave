@@ -109,3 +109,73 @@
   .session-directory footer { padding: 10px; gap: 4px }
   .session-directory footer button { padding-inline: 7px }
 }
+
+/* The modal owns the search and its six-row window. Keep the search,
+   return and explicit projector controls outside the scrolling body. */
+.session-directory :is(header, footer, .session-find) { flex-shrink: 0 }
+.session-directory > header h2 { flex-shrink: 0 }
+.session-directory > header span { overflow-wrap: anywhere }
+.session-directory .session-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.session-list > p { margin: 12px 22px 20px }
+.session-list .session-grid { overflow: visible }
+.session-entry { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
+.session-entry > button:first-child { flex: 1; min-width: 0; width: 100% }
+.session-entry .session-lookup {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 5px 8px;
+  background: #f0f3ee;
+  border: 0;
+}
+.session-citations { margin: 5px 22px 12px }
+.session-citations > div {
+  position: sticky;
+  top: 0;
+  background: #fbfbf8;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #426153;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.session-citations > div span { margin-right: auto }
+.session-citations ol {
+  list-style: none;
+  padding: 0;
+  margin: 5px 0 0;
+  background: white;
+  border: 1px solid #dce4d9;
+  border-radius: 12px;
+}
+.session-citations li { padding: 9px 13px }
+.session-citations li strong { display: block; overflow-wrap: anywhere; color: #24513a }
+.session-citations li + li { border-top: 1px solid #e2e9df }
+.session-citations blockquote {
+  margin: 3px 0 0;
+  font-size: 15px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 500px), (max-height: 520px) {
+  .session-keys { display: none }
+  .session-directory { max-height: calc(100dvh - 18px) }
+  .session-directory > header { padding: 8px 10px 4px; gap: 6px }
+  .session-directory > header h2 { font-size: 16px }
+  .session-directory > header span { font-size: 12px }
+  .session-directory :is(.session-find, .session-citations, p) { margin: 4px 12px }
+  .session-directory .session-grid { padding: 6px 12px 12px }
+  .session-directory footer { padding: 7px 10px }
+}
+@media (max-height: 340px) {
+  .session-directory { overflow: auto }
+  .session-directory .session-list { min-height: 120px }
+}

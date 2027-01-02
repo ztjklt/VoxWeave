@@ -7,8 +7,11 @@ import {
   introducedScope,
   quotedScope,
 } from './evidence.js'
-import { isTransition, scopedWords } from './contentRoles.js'
+import { directReply, isTransition } from './contentRoles.js'
+import { disclaimedRelation, exchangeRole, oralReport } from './claimScope.js'
+import { closingContext, closingText, mainCue, unresolved } from './closingContext.js'
 import { compact } from './spokenValues.js'
+import { reportPending } from '../reportPolicy.js'
 
 // The end of a recording does not authorize a new summary or a new
 // publication. Read only points that are still on the public canvas. Keep
@@ -26,16 +29,13 @@ export const closingSections = Object.freeze({
   highlight: '讲者原话',
 })
 const states = Object.keys(closingSections)
-const mainCue =
-  /^(?:(?:最后|因此|所以|那么)[，,\s]*)?(?:(?:主要|核心|基本|最终|我的|我们的)?(?:结论|主张|判断|观点|看法|重点)(?:是|在于|就是|为|如下|[，,:：])|(?:总结|概括)(?:一下|起来)|最重要的是|总之|由此可见|归根结底)/u
 const stance =
   /^(?:我|我们|本人|本组|正方|反方)(?:也|仍然|明确|坚决|完全|依然)*(?:支持|赞成|反对|反驳|赞同|不同意|不支持|不赞成)/u
-const unresolved = /未决定|未确定|未核实|有争议|有待确认|再议|暂定/u
 const conjecture = /推测|猜测?|也许|大概|似乎|可能|好像|应该会|或许|如果|假设|据说/u
 const conclusion =
   /^(?:因此|所以|总之|由此|结果|最终|最后).+(?:要|可|能|需要|解决|改进)|(?:决定|关键在于|主要原因|这就意味着|说明了|反过来|没想到)/u
 const noise =
-  /^(?:今天的分享|我的分享|今天的演讲|我们的分享|我的演讲|今天的节目)(?:就)?到此|(?:点赞|一键三连|点个关注|评论区留言|下期再见|扫码关注|本期节目由|感谢(?:大家|各位)?(?:收听|收看|观看|聆听))/u
+  /^(?:今天的分享|我的分享|今天的演讲|我们的分享|我的演讲|今天的节目)(?:就)?到此|(?:一键三连|点个关注|评论区留言|下期再见|扫码关注|本期节目由|感谢(?:大家|各位)?(?:收听|收看|观看|聆听))|^(?:(?:最后|请|大家|记得|喜欢的话|欢迎|麻烦|别忘了|谢谢)[，,\s]*)+.{0,16}(?:点赞|转发|关注我|评论区|订阅)/u
 const incomplete =
   /[…]|\.\.\.|(?:然后|例如|所以|但是|的时候|的话|的话呢|之后呢|以前呢|一方面|等一下|还有|换句话说|那个|这个|接下来|比如|因为)[.。！!]*$/u
 const direct = (s) =>
@@ -54,18 +54,24 @@ function shownItems(graph) {
       }
   return items
 }
-function sectionFor(n, words, edits, structure) {
-  if (edits.some((link) => link.role === '更正' || link.role === '人工确认')) return 'revision'
-  if (n.role === 'reported') return
-  if (n.role === 'question' || n.role === 'tentative' || unresolved.test(words)) return 'pending'
-  if (conjecture.test(words)) return
-  if (stance.test(words) || stance.test(n.label) || structure.has('rebut')) return 'debate'
+function sectionFor(n, context, structure, caption) {
+  const { words, lead, personal } = context
+  const frame = evidenceScope(words)
+  const reply = directReply(n.label, words) || exchangeRole(n.label, words) === 'reply'
+  if (frame === 'rhetorical' || (!personal && !reply && (n.role === 'reported' || oralReport(words)))) return
+  if (lead === 'example' || lead === 'counterexample') return lead
   if (n.role === 'counterexample') return 'counterexample'
   if (n.role === 'example') return 'example'
+  if (lead === 'pending' || n.role === 'question' || n.role === 'tentative' || unresolved(words)) return 'pending'
+  if (conjecture.test(words)) return
+  if (stance.test(words) || stance.test(n.label) || structure.has('rebut')) return 'debate'
+  if (disclaimedRelation(words)) return
   if (n.role === 'action') return 'action'
-  if (n.role === 'decision' && evidenceScope(words) === 'denial' && evidenceScope(n.label) === 'denial')
+  if ((n.role === 'decision' || mainCue.test(words)) && frame === 'denial' && evidenceScope(caption) === 'denial')
     return 'main'
-  if (evidenceScope(words)) return
+  if (frame) return
+  if (lead === 'support') return 'support'
+  if (lead === 'main' || personal || context.correctedDecision) return 'main'
   if (n.role === 'evidence' || structure.has('support')) return 'support'
   if (n.role === 'decision' || mainCue.test(words)) return 'main'
   if (n.role === 'claim' || n.role === 'goal' || n.role === 'observation') return 'highlight'
@@ -107,6 +113,7 @@ export function closingSummary(projection, rows = []) {
   )
     return []
   const index = evidenceIndex(rows)
+  const contextFor = closingContext(projection, rows, index)
   const items = shownItems(projection.graph)
   const nodes = new Map(projection.knowledge.nodes.map((n) => [n.id, n]))
   const structure = new Map()
@@ -144,21 +151,23 @@ export function closingSummary(projection, rows = []) {
       continue
     const ref = n.refs[0]
     const row = index.get(ref.sourceId)
-    const sentence = row.text.slice(ref.start, ref.end)
-    const correction = links.some((link) => link.role === '更正' || link.role === '人工确认')
-    const text = direct(item.text)
+    const correction = links.find((link) => link.role === '更正' || link.role === '人工确认')
+    const caption = closingText(item)
+    if (!caption || (caption !== item.text && (correction || caption !== row.text ||
+        ref.start !== 0 || ref.end !== row.text.length))) continue
+    const text = direct(caption)
     if (!text || text.length > 96 || isTransition(text) || incomplete.test(text) || noise.test(text)) continue
-    if (
-      !correction &&
-      (!sentence.includes(text) ||
-        introducedScope(rows, links[0].index) ||
-        disavowedTurn(rows, links[0].index) ||
-        quotedScope(row.text, text, ref.start, ref.end))
-    )
-      continue
-    const words = scopedWords(sentence, text)
-    const section = sectionFor(n, words, links, structure.get(id) || new Set())
+    const context = contextFor(row, ref, text, correction)
+    if (!context) continue
+    const introduced = !correction && (introducedScope(rows, links[0].index) ||
+      quotedScope(row.text, text, ref.start, ref.end))
+    if ((introduced && !(introduced === 'example' && context.lead === 'counterexample')) ||
+        (!correction && disavowedTurn(rows, links[0].index))) continue
+    const { words } = context
+    const section = correction ? context.lead || 'revision' : sectionFor(n, context, structure.get(id) || new Set(), text)
     if (!section) continue
+    if (context.link && section === context.lead && !links.some(l => l.index === context.link.index))
+      links.push(context.link)
     const priority =
       (n.core ? 4 : 0) +
       (nodes.get(n.owner)?.core ? 3 : 0) +
@@ -166,15 +175,16 @@ export function closingSummary(projection, rows = []) {
       (n.role === 'goal' ? 1 : 0) +
       (mainCue.test(words) ? 2 : 0) +
       (conclusion.test(words) ? 3 : 0)
-    found.push({ id, section, text: item.text, links, priority, order: links[0].index })
+    found.push({ id, section, text: caption, links, priority, order: links[0].index })
   }
   // Prefer an explicit decision to a repetition. A tentative candidate
   // only retires where a later decision states precisely the same content.
   const answers = new Map()
   const key = (s) => compact(s).replace(/^(?:正式|最终|一致)?(?:决定|决议|确认通过|敲定|结论是)/u, '')
   for (const entry of found)
-    if (nodes.get(entry.id).role === 'decision') answers.set(key(entry.text), entry.order)
-  const seen = new Set(),
+    if (entry.section === 'main' && nodes.get(entry.id).role === 'decision')
+      answers.set(key(entry.text), entry.order)
+  const seen = new Map(),
     output = []
   const order = new Map(states.map((state, i) => [state, i]))
   found.sort(
@@ -187,8 +197,16 @@ export function closingSummary(projection, rows = []) {
     if (section === 'pending' && (answers.get(label.replace(/暂定|是否|[？?]/gu, '')) ?? -1) > entry.order)
       continue
     const dupe = section + '/' + label
-    if (seen.has(dupe)) continue
-    seen.add(dupe)
+    const earlier = seen.get(dupe)
+    if (earlier) {
+      // One visible conclusion may be repeated at several verifiable
+      // locations. Retain each exact source without duplicating its card.
+      if (section === 'main' && compact(earlier.text) === compact(text))
+        for (const link of entry.links)
+          if (!earlier.links.some(l => l.index === link.index)) earlier.links.push(link)
+      continue
+    }
+    seen.set(dupe, entry)
     if (samples[section]) samples[section].push(entry)
     else output.push(entry)
   }
@@ -205,6 +223,23 @@ export function closingSummary(projection, rows = []) {
 const grants = new WeakMap()
 const plans = new WeakMap()
 const approved = new WeakMap()
+
+// A withdrawal may reach the journal before the presenter has rendered
+// the next frame. A held page must fail the very next send as well.
+function stillCurrent(plan) {
+  const { projection, journal, rows, sources } = plan
+  const live = projection.fallback
+  if (projection.failed || !live || live.needsReview || live.summaryReview || live.showcase ||
+      rows.length !== journal.length || rows.some((r, i) => r !== journal[i])) return false
+  return sources.every(({ index, sourceId, revision, speaker, record, omitted }) => {
+    const row = journal[index]
+    return row.sourceId === sourceId && row.revision === revision && row.speaker === speaker &&
+      !reportPending(row) && !projection.blocked?.has(index) &&
+      live.records?.[index] === record && !reportPending(record) &&
+      (omitted ? record.text === '' : record.text === row.text && (record.speaker || '') === (speaker || ''))
+  })
+}
+
 export function prepareClosing(projection, rows) {
   const entries = closingSummary(projection, rows)
   if (!entries.length) return
@@ -220,16 +255,24 @@ export function prepareClosing(projection, rows) {
       page = []
       size = 0
     }
+    entry.links.forEach(Object.freeze)
+    Object.freeze(entry.links)
     page.push(Object.freeze(entry))
     size += entry.text.length
   }
   if (page.length) pages.push(Object.freeze(page))
-  plans.set(pages, { projection, rows: rows.slice() })
+  const indices = new Set(entries.flatMap(e => e.links.map(link => link.index)))
+  const sources = [...indices].map(index => {
+    const { sourceId, revision, speaker } = rows[index]
+    const record = projection.fallback.records[index]
+    return { index, sourceId, revision, speaker, record, omitted: record.text === '' }
+  })
+  plans.set(pages, { projection, journal: rows, rows: rows.slice(), sources })
   return Object.freeze(pages)
 }
 export function allowClosing(pages, index) {
   const expected = plans.get(pages)
-  if (!expected || !Number.isSafeInteger(index) || !pages[index]) return
+  if (!expected || !Number.isSafeInteger(index) || !pages[index] || !stillCurrent(expected)) return
   const items = pages[index].map(({ id, section }) =>
     Object.freeze({ id: expected.projection.publicIds.get(id), section }),
   )
@@ -251,23 +294,30 @@ export function currentClosing(token, pages, projection, rows, graph) {
     proof.projection !== projection ||
     !graph ||
     proof.rows.length !== rows?.length ||
-    proof.rows.some((r, i) => r !== rows[i])
+    (rows !== proof.journal && proof.rows.some((r, i) => r !== rows[i])) ||
+    !plans.has(pages) || !stillCurrent(proof)
   )
     return revokeClosing(token)
   const visible = shownItems(graph)
-  if (!proof.page.items.every(({ id }, i) => visible.get(id)?.text === pages[proof.index][i].text))
+  if (!proof.page.items.every(({ id }, i) => closingText(visible.get(id)) === pages[proof.index][i].text))
     return revokeClosing(token)
-  approved.set(proof.page, pages[proof.index])
+  approved.set(proof.page, proof)
   return proof.page
 }
 
 // A saved page, an old object from a held frame, or a copied envelope
 // never serves as a publication ticket on the sending side.
 export function approvedClosing(graph) {
-  const plan = approved.get(graph?.closing)
-  if (!plan) return false
+  const proof = approved.get(graph?.closing)
+  if (!proof) return false
+  if (!plans.has(proof.pages) || !stillCurrent(proof)) {
+    approved.delete(proof.page)
+    plans.delete(proof.pages)
+    return false
+  }
+  const plan = proof.pages[proof.index]
   const visible = shownItems(graph)
-  return graph.closing.items.every(({ id }, i) => visible.get(id)?.text === plan[i].text)
+  return graph.closing.items.every(({ id }, i) => closingText(visible.get(id)) === plan[i].text)
 }
 
 // Even the independent display reconstructs its labels from this frame.
@@ -290,9 +340,10 @@ export function closingDisplay(graph) {
   const entries = []
   for (const row of page.items) {
     const item = items.get(row?.id)
-    if (!item || !states.includes(row.section) || seen.has(row.id)) return
+    const text = closingText(item)
+    if (!text || !states.includes(row.section) || seen.has(row.id)) return
     seen.add(row.id)
-    entries.push({ id: row.id, text: item.text, section: row.section })
+    entries.push({ id: row.id, text, section: row.section })
   }
   return { number: page.number, total: page.total, entries }
 }

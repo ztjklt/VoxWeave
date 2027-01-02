@@ -1,17 +1,27 @@
+import { posterAdjacent, posterClock } from './adapters.js'
+import { dictatedLabel } from '../namingOrigin.js'
 import { buildKnowledge } from './graph.js'
-import { chapterTitle } from './contentRoles.js'
+import { alteredAttribution, chapterTitle, savedReply } from './contentRoles.js'
 import { attachNamedExplanations } from './namedExplanations.js'
 import { keepSourcePoints } from './pointIdentity.js'
 import { fastMetric } from './metrics.js'
-import { choiceControls, localChoice, predatesBranch, validDirection, valueProjection } from './valueProjection.js'
+import { pendingPrice } from './priceReview.js'
+import { pairRequests, projectPairs, retainPairSibling } from './pairProjection.js'
+import { choiceControls, localChoice, predatesBranch, validDirection, valueProjection, visibleEdits } from './valueProjection.js'
+import { receiptChanges, receiptCaptions, receiptSentence } from './receiptProjection.js'
 import { excerptHeading, excerptOffset, publicMap } from '../publicMap.js'
 import { contentGraph } from '../stageGraph.js'
 import { projectionPolicy } from '../stageRelations.js'
 import { relationLabels, validateProposals } from './proposals.js'
 import { hiddenSpeech } from '../speechRelations.js'
-import { explicitRemoval } from '../withdrawal.js'
+import { scalarCorrection, scalarProof, obsoleteScalar } from './formulaCorrections.js'
+import { sentenceRef, staleSentence } from '../directorySegments.js'
+import { holdReadings, readingContext } from './readingContext.js'
+import { cancelsPreviousChange, correctionCue, earlyCorrection } from './spokenCommands.js'
+import { explicitRemoval, privacyRemoval, privateWithdrawal } from '../withdrawal.js'
+import { followsScreenOrder } from '../nextScreen.js'
 import { pendingProjection, reportPending } from '../reportPolicy.js'
-import { disavowedTurn, validRef, evidenceIndex, evidenceScope, introducedScope, quotedScope, unframedAdvice } from './evidence.js'
+import { adjacentPublicFinals, adjacentUnattributedFinals, denialNeighbor, disavowedTurn, validRef, evidenceIndex, evidenceScope, introducedScope, omitLineQuote, quotedScope, unframedAdvice } from './evidence.js'
 import { firstHandPosition, headingRisk, literalSubject, priorRoleSubject, subjectName, supportsSavedCharge } from './claimChecks.js'
 import { describeAmount, propertyOf, readAmount, sameFact } from './spokenValues.js'
 import { commonReferences } from './references.js'
@@ -24,8 +34,13 @@ import { isGesture } from '../visuals.js'
 import { disputed, isQuestion, unreliable } from '../statementChecks.js'
 import { openFragment } from './clauseCoverage.js'
 import { recapAnswer } from './recapAnswer.js'
-import { stagePerformances } from '../motion/score.js'
-import { placePosters } from '../presentation.js'
+import { receiptStill, stagePerformances } from '../motion/score.js'
+import { conflicts as penConflict, subjectCandidate } from '../pen/naturalSubject.js'
+import { sharedMoment } from '../pen/momentInSpeech.js'
+import { isLiveGesture } from '../pen/liveGesture.js'
+import { placePosters, withdrawLastPoster } from '../presentation.js'
+import { rememberPosterStops } from '../recordingSpan.js'
+import { rememberPresented } from './captureVeto.js'
 import { imageCredit, isImageProvider } from '../artProvider.js'
 import { collectionHints } from './collectionMemory.js'
 
@@ -494,7 +509,21 @@ function pendingClaims(live, rows, blocked, desk) {
       for (const i of owners) {
         const row = live.records[i]
         if (!row?.recorded || blocked.has(i) || !row.text) continue
-        const advice = unframedAdvice(row, p, live.records, i)
+        const denial = row.text.includes(p) ? denialNeighbor(live.records,i,blocked) : undefined
+        if (denial!=null) {
+          // Do not leave an orphan "that statement is wrong" pointing
+          // at a different claim after its own assertion has disappeared.
+          if (!b.from) titles.add(b.label)
+          words.add(p)
+          words.add(live.records[denial].text.trim().replace(/[，,。！!\s]+$/u,''))
+          if (!refs.has(denial)) refs.set(denial,'denialLink')
+          refs.set(i,'denial')
+          continue
+        }
+        const advice = unframedAdvice(row, p, live.records, i) ||
+          introducedScope(live.records, i) === 'reported'
+        const attribution = alteredAttribution(p, row.text) &&
+          !(bound === i && ids.includes(i) && cited(row, i, live, rows, blocked) && savedReply(p, row.text))
         const title = !b.from && unframedAdvice(row, b.label, live.records, i)
         const source = rows[i]?.text === row.text ? row.text : ''
         // Follow the explicit correction chain in valueProjection. Its
@@ -510,19 +539,26 @@ function pendingClaims(live, rows, blocked, desk) {
         const measure = !b.from && bound === i && held?.size && held.has(i) && describeAmount(p)
         const dependent = measure && (measure.subject === b.label || namedMeasure(b, measure))
         const scope = dependent || (!b.from && headingRisk(b.label, p, source, true) === 'scope')
-        if (!advice && !title && !charge && !scope) continue
-        if (scope && !advice && !title && !charge && bound === i) {
+        if (desk?.beforeChoices && desk.choices.has(i + 1) && b.from === row.speaker && !b.spokenTopic &&
+            !reportPending(b) && bound === i && ids.includes(i) && !refs.has(i) &&
+            (!b.valueReviewRefs || (Array.isArray(b.valueReviewRefs) && !b.valueReviewRefs.includes(i))) &&
+            pendingPrice(live, rows, i, p, desk.choices.get(i + 1), desk.beforeChoices)) {
+          refs.set(i, 'price')
+          words.add(p)
+        }
+        if (!advice && !attribution && !title && !charge && !scope) continue
+        if ((scope || attribution) && !advice && !title && !charge && bound === i) {
           // A fully cited replacement can itself contain a correction
           // verb flagged by the title check. Use the exact slot proof,
           // not the presence of an edit entry or a familiar title.
-          if (dependent || prior ||
-              (live.id && update?.editSession === live.id && update.at === i && update.after === p)) {
+          if (!attribution && (dependent || prior ||
+              (live.id && update?.editSession === live.id && update.at === i && update.after === p))) {
             verified ??= prove()
             const proof = verified.get(i)
             if (proof?.b === b && proof.slot === k) continue
           }
-          if (!dependent && opposingPositions(b, k, live, rows, blocked)) continue
-          if (!dependent && bound === i && ids.includes(i) && priorRoleSubject(live, rows, blocked, b.label, p, i))
+          if (!attribution && !dependent && opposingPositions(b, k, live, rows, blocked)) continue
+          if (!attribution && !dependent && bound === i && ids.includes(i) && priorRoleSubject(live, rows, blocked, b.label, p, i))
             continue
           const repeated = !dependent && repeatedTopic(b, p, i, source, ids, live, rows, blocked, refs)
           if (repeated === 'supported') continue
@@ -585,17 +621,50 @@ export function screenSources(live, rows, editing) {
   const masked = []
   for (const [i, r] of rows.entries()) {
     const record = live.records[i]
+    // A privacy command can itself have been redacted in this journal.
+    // Unlike the general undo command it always means the adjacent turn.
+    // A kept, attributed self-correction can carry an explicit privacy
+    // veto even when its journal text is blank. This only masks output.
+    const maskPrior = privateWithdrawal(record) ||
+      (record?.repair?.selfCorrection === true && record.recorded && !record.imported && !record.replayed &&
+        typeof record.speaker === 'string' && record.speaker.trim() && !pendingProjection(record, live.cleanTurns) &&
+        typeof record.text === 'string' && privacyRemoval.test(record.text.trim()))
+    if (maskPrior || privacyRemoval.test(r.text?.trim())) {
+      const prior = live.records[i - 1]
+      if (maskPrior && prior && !prior.imported &&
+          !!prior.recorded === !!record.recorded && (prior.speaker || '') === (record.speaker || '') &&
+          (!r.text || r.text === record.text)) {
+        blocked.add(i - 1)
+        withdrawn.add(i - 1)
+        metrics.delete(i - 1)
+      }
+      blocked.add(i)
+      continue
+    }
     if (
-      !r.text ||
+      !r.text || (!live.corrected && staleSentence(live.sources, i, record, r)) ||
       (r.sourceId && (r.text !== record?.text || (r.speaker || '') !== (record?.speaker || ''))) ||
-      pendingProjection(record, live.cleanTurns) ||
+      pendingProjection(record, live.cleanTurns) || followsScreenOrder(live.records, i) ||
       !validText(r.text, policy.safe)
     ) {
       blocked.add(i)
       continue
     }
+    if (cancelsPreviousChange(live.records, i)) {
+      blocked.add(i - 1)
+      withdrawn.add(i - 1)
+      metrics.delete(i - 1)
+      blocked.add(i)
+      continue
+    }
     if (explicitRemoval.test(r.text.trim())) {
-      const last = rows.findLastIndex((_, j) => j < i && !blocked.has(j))
+      // A withheld numeric correction is still a real preceding turn.
+      // "Undo the last line" must not skip it and erase a public sibling.
+      const prior = live.records[i - 1]
+      const held = blocked.has(i - 1) && prior?.recorded && !prior.imported &&
+        earlyCorrection(prior.text, correctionCue(live.records[i - 2]?.text))
+      let last = i - 1
+      if (!held) while (last >= 0 && blocked.has(last)) last--
       if (last >= 0) {
         blocked.add(last)
         withdrawn.add(last)
@@ -606,42 +675,84 @@ export function screenSources(live, rows, editing) {
     }
     const prev = metrics.get(i - 1)
     const m = fastMetric(r, blocked.has(i - 1) ? null : rows[i - 1], prev)
-    if (m) {
+    if (m && !m.corrected) {
       if (evidenceScope(r.text) || introducedScope(live.records,i)) continue
-      const origin = m.usesPrevious && prev ? prev.origin : i
-      if (m.corrected && prev) {
-        blocked.add(i - 1)
-        withdrawn.add(i - 1)
-        metrics.delete(i - 1)
-      }
-      metrics.set(i, { ...m, origin })
+      metrics.set(i, { ...m, origin: i })
     }
   }
   // A question about which claim to correct is not itself a new fact.
   // Allow the correction parser to review that one line locally. None
   // of the privacy or source checks above can be undone by this option.
   const choices = choiceControls(live, rows, blocked)
-  let waiting = 0
+  // An attributed line is available only to check document continuity.
+  // Never offer its number as a metric, a pair input or a stage fact.
+  const citations = []
+  for (const [ref, status] of choices) if (status === 'citation') {
+    metrics.delete(ref)
+    citations.push(ref)
+  }
+  // Check both ends while they are still separate. A superseded source
+  // and a source withheld by the evidence check have different meanings.
+  const requests = pairRequests(live, rows, metrics, choices)
+  const desk = choices.size ? { choices, at: choices.get(editing) === 'pending' ? editing : undefined } : undefined
+  // Only projection may hold a price. The editor still sees its original
+  // candidates. Check the instruction before choice rows were masked.
+  if (desk && editing == null) desk.beforeChoices = blocked
+  const check = choices.size ? new Set(blocked) : blocked
   for (const [ref, status] of choices) {
-    if (status === 'local' || blocked.has(ref) || !rows[ref]) continue
-    if (status === 'pending') {
+    if (status === 'local' || requests?.has(ref) ||
+        (ref === editing && (status === 'pending' || status === 'review'))) continue
+    check.add(ref)
+  }
+  const pending = pendingClaims(live, rows, check, desk)
+  if (pending) {
+    for (const ref of pending.refs.keys()) {
+      blocked.add(ref)
+      metrics.delete(ref)
+    }
+    live = { ...live, outline: pending.outline, sources: pending.sources }
+  }
+  const retiredPair = projectPairs(live, rows, requests, metrics, choices, blocked, withdrawn, policy.safe)
+  let waiting = 0, reviewing
+  const formulaCandidates = [], localFormula = [], retiredScalars = [], retiredInputs = new Set()
+  for (const [ref, status] of choices) {
+    if (status === 'review') {
+      const record = live.records[ref]
+      const removed = withdrawn.has(ref) || record?.withdrawn
+      const match = (!blocked.has(ref) || removed) && scalarCorrection(record?.text)
+      if (match) formulaCandidates.push([ref, match[1], removed || rows[ref]?.revision > 1])
+    }
+    if (status === 'local' || status === 'citation' || blocked.has(ref) || !rows[ref]) continue
+    if (status === 'pending' || status === 'review') {
       if (ref === editing) continue
+      // Only a final that passed every source check above can put
+      // its previous chart on hold while the command is processed.
+      if (status === 'review' && ref === rows.length - 1) reviewing = ref
       waiting++
     }
     blocked.add(ref)
     metrics.delete(ref)
   }
-  const desk = choices.size ? { choices, at: choices.get(editing) === 'pending' ? editing : undefined } : undefined
-  const pending = pendingClaims(live, rows, blocked, desk)
-  if (pending) {
-    for (const ref of pending.refs.keys()) blocked.add(ref)
-    for (const [i, metric] of metrics)
-      if (blocked.has(i) || blocked.has(metric.origin)) metrics.delete(i)
-    live = { ...live, outline: pending.outline, sources: pending.sources }
+  for (const [ref, name, redactOnly] of formulaCandidates) {
+    if (pending?.refs.has(ref)) continue
+    const proof = scalarProof(live, rows, ref, name, blocked, choices, policy.safe, retiredInputs, redactOnly)
+    if (!proof) continue
+    retiredInputs.add(proof.prior)
+    blocked.add(proof.prior)
+    metrics.delete(proof.prior)
+    retiredScalars.push(...proof.retired)
+    if (redactOnly) continue
+    choices.set(ref, 'formula')
+    if (ref !== editing) waiting--
+    blocked.add(ref)
+    metrics.delete(ref)
+    if (rows[ref].sourceId) localFormula.push(ref)
   }
   const retiredDirection = retiredDirections(live, rows, blocked)
-  const retiredValue = valueProjection(live, rows, blocked, metrics)
-  const retired = text => retiredDirection(text) || retiredValue(text)
+  const retiredValue = valueProjection(live, rows, blocked, metrics, reviewing)
+  const retired = text => retiredDirection(text) || retiredValue(text) || retiredPair?.(text) ||
+    obsoleteScalar(text, retiredScalars)
+  live = retainPairSibling(live, rows, metrics, blocked, withdrawn, policy.safe)
   const suppressed = new Set()
   const outline = live.outline.filter((b) => {
     const indices = sourceIds(live, b.label)
@@ -657,16 +768,17 @@ export function screenSources(live, rows, editing) {
     }
     return true
   }).flatMap(b => {
-    if (!b.points.some(retired)) return [b]
+    const omit = (p, i) => retired(p) || choices.get(b.pointSources?.[i]) === 'citation'
+    if (!b.points.some(omit)) return [b]
     suppressed.add(b.label)
-    const points = b.points.filter(p => !retired(p))
+    const points = b.points.filter((p, i) => !omit(p, i))
     if (!points.length) return []
     return [{ ...b, points, ...(Array.isArray(b.pointSources) && {
-      pointSources: b.pointSources.filter((_, i) => !retired(b.points[i])),
+      pointSources: b.pointSources.filter((_, i) => !omit(b.points[i], i)),
     }) }]
   })
   for (const [i, row] of rows.entries()) {
-    if (blocked.has(i)) continue
+    if (blocked.has(i) || choices.get(i) === 'citation') continue
     const at = live.records[i]?.at
     const begin = Number.isFinite(row.beginMs) ? row.beginMs : at?.length === 5 ? clock(at) * 1000 : undefined
     const end = Number.isFinite(row.endMs)
@@ -686,16 +798,29 @@ export function screenSources(live, rows, editing) {
   const publicTitle = (text) =>
     !text ||
     (!retired(text) && !pending?.copied(text) && validText(text, policy.safe) &&
-      !Array.from(blocked).some((i) => {
+      ![...blocked, ...citations].some((i) => {
         const source = live.records[i]?.text?.trim().replace(/[。！!，,]+$/u, '')
         return (
           source &&
           (source.includes(text) || text.includes(source) || nums(source).some((n) => nums(text).includes(n)))
         )
       }))
-  const fallback = redacted
+  // A split denial retires the two public phrases, not every other
+  // speaker action. Keep the user's setting only when this is the sole
+  // hold. All stored art is still discarded below; the live renderer
+  // must qualify each new stroke from the remaining public words.
+  const denialOnly = live.writer === 'excerpt' && !live.needsReview && !live.summaryReview &&
+    !withdrawn.size && !suppressed.size && !choices.size && !requests?.size && !retiredScalars.length &&
+    blocked.size > 0 && blocked.size === pending?.issues.size &&
+    [...blocked].every(i => ['denial','denialLink'].includes(pending.issues.get(i)))
+  let fallback = redacted
     ? {
         ...live,
+        ...(Array.isArray(live.spokenEdits) && { spokenEdits: visibleEdits(live.spokenEdits, blocked) }),
+        ...((retiredScalars.length || retiredPair) && live.sources && {
+          sources: Object.fromEntries(Object.entries(live.sources).filter(([key]) =>
+            !retiredPair?.(key) && !obsoleteScalar(key, retiredScalars))),
+        }),
         title: publicTitle(live.title) ? live.title : '现场记录',
         subtitle: publicTitle(live.subtitle) ? live.subtitle : '',
         outline,
@@ -706,12 +831,22 @@ export function screenSources(live, rows, editing) {
         photos: {},
         citations: {},
         reactions: {},
-        showReactions: false,
+        showReactions: !!denialOnly && live.showReactions !== false,
         emphasis: {},
-        records: live.records.map((r, i) => (blocked.has(i) ? { text: '' } : r)),
+        records: live.records.map((r, i) => (blocked.has(i) || requests?.has(i) ? { text: '' } : r)),
       }
     : live
-  return { policy, metrics, withdrawn, blocked, masked, fallback, retired,
+  if (citations.length) {
+    const records = [...fallback.records]
+    for (const i of citations) if (!blocked.has(i) && records[i]?.text)
+      records[i] = omitLineQuote(records[i], i, rows[i])
+    fallback = { ...fallback, records,
+      title: publicTitle(fallback.title) ? fallback.title : '现场记录',
+      subtitle: publicTitle(fallback.subtitle) ? fallback.subtitle : '' }
+  }
+  const receipt = receiptChanges(fallback, rows, blocked)
+  return { policy, metrics, withdrawn, blocked, masked, fallback, retired, receipt,
+    ...(localFormula.length && { localFormula: localFormula.filter(i => !retiredInputs.has(i)) }),
     ...(choices.size && { choices, waiting }), pendingClaims: pending?.issues }
 }
 export function bindProposals(raw, context, adapter, ticket) {
@@ -781,6 +916,37 @@ function closingPoint(row, branches, sourceFor, rows) {
   return match
 }
 
+// A privacy phrase is often kept out of the journal entirely. Read only
+// the adjacent, settled speaker instruction locally. Transfer an exclusion
+// for the existing public *object*, never a word or an additional source.
+function posterRetractions(records, rows, blocked, posterRows) {
+  if (!posterRows) return
+  const retired = new Set()
+  for (const row of posterRows) {
+    const i = row.order + 1
+    const prev = records[i - 1], cue = records[i], next = rows[i]
+    if (!cue?.recorded || cue.imported || cue.replayed || prev.imported || prev.replayed ||
+        reportPending(cue) || reportPending(prev) ||
+        cue.verifiedShort || prev.verifiedShort || !next?.sourceId ||
+        (prev.speaker || '') !== (cue.speaker || '') ||
+        !withdrawLastPoster(cue.text)) continue
+    // A different nonempty revision is never the instruction we saw.
+    if (blocked.has(i)) {
+      if (next.text || !hiddenSpeech(cue.text)) continue
+    } else if (next.text !== cue.text || next.speaker !== (cue.speaker || '')) continue
+    const prior = posterClock(rows[i - 1]), final = posterClock(next)
+    const start = final.beginMs ?? clock(cue.at) * 1000
+    const end = prior.endMs ?? row.endMs
+    const begin = prior.beginMs ?? row.beginMs
+    const finish = final.endMs ?? clock(cue.to) * 1000
+    if (Number.isFinite(start) && Number.isFinite(end) && start - end > 3500) continue
+    if (Number.isFinite(start) && Number.isFinite(begin) && start < begin) continue
+    if (Number.isFinite(start) && Number.isFinite(finish) && finish < start) continue
+    retired.add(row)
+  }
+  return retired
+}
+
 // Recover point identity from a source before using its heading. A topic can
 // move between islands. Matching by index alone would recycle a withdrawn id.
 export function projectStage(live, adapter, options = {}, previous = null) {
@@ -790,7 +956,8 @@ export function projectStage(live, adapter, options = {}, previous = null) {
     ? live.motionCues : null
   const rows = adapter.rows
   const screened = screenSources(live, rows)
-  const { policy, metrics, withdrawn, blocked, masked, fallback, retired } = screened
+  const { policy, metrics, withdrawn, blocked, masked, retired, receipt } = screened
+  const fallback = receiptCaptions(screened.fallback, receipt.captions)
   const offset = excerptOffset(live.outline)
   const map = publicMap({ ...fallback, overview: false }, hidden, offset)
   const base = contentGraph(map, previous?.base, theme)
@@ -800,8 +967,22 @@ export function projectStage(live, adapter, options = {}, previous = null) {
   const sourcePoints = new Map(),
     publicTime = new Map()
   const topicByLabel = new Map()
+  // Preserve the first and last actual edit for each point. Always read
+  // the current journal, including removals, before assigning identities.
+  const editsByTopic = new Map()
+  if (Array.isArray(live.spokenEdits)) for (const edit of live.spokenEdits) {
+    if (edit?.kind !== 'value') continue
+    if (!editsByTopic.has(edit.topicId)) editsByTopic.set(edit.topicId, new Map())
+    const slots = editsByTopic.get(edit.topicId)
+    const history = slots.get(edit.slot)
+    if (history) history.last = edit
+    else slots.set(edit.slot, { first: edit, last: edit })
+  }
+  const readingHolds = new Map()
   for (const [i, row] of rows.entries()) {
     const record = live.records[i]
+    if (live.writer === 'excerpt' && (screened.choices?.has(i) ||
+        (!blocked.has(i) && holdReadings(row.text)))) readingHolds.set(row.speaker, i)
     if (
       (record?.recorded || record?.to || record?.begin != null) &&
       (!options.playable || options.playable(record))
@@ -850,16 +1031,30 @@ export function projectStage(live, adapter, options = {}, previous = null) {
       const refs = owners.map((i) => rows[i]?.sourceId).filter(Boolean)
       // A value correction changes the evidence and seek time. Reuse the
       // original point's public identity, never the old assertion itself.
-      const edits = Array.isArray(live.spokenEdits) && live.spokenEdits.filter((e) =>
-        e?.kind === 'value' && e.topicId === b.topicId && e.slot === k)
-      const original = edits?.length && edits.at(-1).after === item.text &&
-        edits.at(-1).at === bound && indices.includes(edits[0].priorRef)
-        ? rows[edits[0].priorRef]?.sourceId : undefined
+      const edits = editsByTopic.get(b.topicId)?.get(k)
+      const original = edits && edits.last.after === item.text &&
+        edits.last.at === bound && indices.includes(edits.first.priorRef)
+        ? rows[edits.first.priorRef]?.sourceId : undefined
       const key = original || (refs.length === 1 ? refs[0] : id)
       if (refs.length === 1 && !sourcePoints.has(key)) sourcePoints.set(key, [])
       const n = 1 + (sourcePoints.get(key)?.length || 0)
       const pid = refs.length === 1 ? 'p:' + key + ':' + n : item.id
-      const data = { id: pid, text: item.text, refs }
+      const span = verified && refs.length === 1 && sentenceRef(live.records[bound], rows[bound], item.text)
+      const detail = matches.length === 1 ? rows[matches[0]].text : ''
+      const row = verified && rows[bound]
+      const motion = row && cues?.get(row)?.get(item.text)
+      const publicLine = !span && detail && !retired(detail) && detail.length <= 56 && !live.needsReview
+      const publicDetail = publicLine && detail !== item.text
+      // Keep the original edit slot and time. Only an already public,
+      // current single-source quotation can supply its missing reading.
+      const reading = publicDetail && row && !hidden && !edits && !motion &&
+        bound > (readingHolds.get(row.speaker) ?? -1) &&
+        fallback.records[bound] === live.records[bound] &&
+        (!item.image || (map.photos[old.label]?.automatic && !generated)) &&
+        readingContext(live, row, bound, b.topicId, k, item.text)
+      const expand = reading && validText(detail, policy.safe) &&
+        cited(live.records[bound], bound, live, rows, blocked)
+      const data = { id: pid, text: expand ? reading : item.text, refs: span ? [span] : refs }
       if (refs.length === 1) sourcePoints.get(key).push(data)
       points.push(data)
       // The latest contributing source is reproducible even without a previous
@@ -873,16 +1068,17 @@ export function projectStage(live, adapter, options = {}, previous = null) {
       // A public cue is a number. Never forward a person's name, the raw
       // recording or a file path through an evidence link.
       const cue = publicTime.get(refs[0])
-      const detail = matches.length === 1 ? rows[matches[0]].text : ''
       // Never infer an art owner from a matching word or a positional
       // fallback. Only the writer's explicit point attribution qualifies.
-      const row = verified && rows[bound]
-      const motion = row && cues?.get(row)?.get(item.text)
       const record = motion && live.records[bound]
       const directed = motion && motion.topicId === b.topicId && motion.revision === row.revision &&
         record?.recorded && !record.imported && !record.provisional && record.text === row.text
       media.set(pid, {
         ...(original && { original }),
+        // Carry an exact match internally even when the point already IS the
+        // full public line. No duplicated quote or private vocabulary travels.
+        ...(row && publicLine && b.spokenTopic !== false && !live.showcase && !live.summaryReview &&
+          dictatedLabel(live.records[bound], detail, item.text, label) && { dictatedName: item.text }),
         ...(directed && { motion: { ...motion, text: item.text, sourceId: row.sourceId } }),
         attributed:
           !live.summaryReview &&
@@ -895,9 +1091,15 @@ export function projectStage(live, adapter, options = {}, previous = null) {
             const record = live.records[i]
             return record?.recorded || record?.to || record?.begin != null
           }),
-        ...(image ? { image, generated, automatic: map.photos[old.label]?.automatic === true } : {}),
+        ...(image ? {
+          image, generated, automatic: map.photos[old.label]?.automatic === true,
+          // The picker writes explicit false. Do not infer a choice from
+          // missing flags or a generated image's public credit.
+          manualImage: fallback.photos?.[b.label]?.automatic === false &&
+            fallback.photos[b.label].src === map.photos[old.label]?.src,
+        } : {}),
         ...(Number.isFinite(cue) ? { cue } : {}),
-        ...(detail && !retired(detail) && detail !== item.text && detail.length <= 56 && !live.needsReview ? { detail } : {}),
+        ...(publicDetail ? { detail } : {}),
       })
     }
     if (!points.length && b.points.length) continue
@@ -927,16 +1129,50 @@ export function projectStage(live, adapter, options = {}, previous = null) {
       activeId = pid
     }
   }
+  const posterRows = options.presentationCards?.length
+    ? new Set(masked.filter(row => live.records[row.order]?.recorded)) : undefined
+  const stops = posterRows && adapter.current ? new Map() : undefined
+  // A private turn clears cached artwork for this projection. It cannot
+  // supply the actor, verb or object of a later public demonstration.
+  const firstHold = live.writer === 'excerpt' && live.showReactions === true &&
+    !live.needsReview && !live.summaryReview && !live.corrected && blocked.size
+    ? live.records.findIndex((_, i) => blocked.has(i)) : -1
+  function exactSource(row, allowLocal = false) {
+    const record = live.records[row.order]
+    const literal = allowLocal && live.speech === 'local' && record && !record.recorded &&
+      !record.speaker && !row.speaker && !live.corrected
+    return !live.needsReview && !live.summaryReview && (record?.recorded === true || literal) &&
+      !record.imported && !record.replayed && !reportPending(record) &&
+      record.text === row.text && (record.speaker || '') === (row.speaker || '')
+  }
   const output = projectKnowledge(
     {
       ...options,
       presentationCards: live.showcase || live.needsReview || live.summaryReview
         ? undefined : options.presentationCards,
-      rows: masked,
+      // Only a proven local formula input joins this projection. The
+      // general transcript, outline, model and export stay redacted.
+      rows: screened.localFormula
+        ? [...masked, ...screened.localFormula.map(i => ({ ...rows[i], order: i }))].sort((a,b) => a.order - b.order)
+        : masked,
       topics,
       media,
       publicTime,
-      posterRows: options.presentationCards?.length ? new Set(masked.filter(row=>live.records[row.order]?.recorded)) : undefined,
+      posterRows,
+      posterStops: stops ?? options.posterStops,
+      posterVetoRows: posterRetractions(live.records, rows, blocked, posterRows),
+      // Only share the adjacency decision. Restored clock fractions must
+      // stay off the public rows, including on a chain of focus requests.
+      posterAdjacent: (a, b) => posterAdjacent(adapter, live.records, b.order),
+      receipt,
+      receiptExcerpt: (row, text, ref) => receiptSentence(live, row, text, ref),
+      laterUtterance: firstHold < 0 ? undefined : row => row.order > firstHold && !blocked.has(row.order) &&
+        exactSource(row) && !live.records[row.order].private && !live.records[row.order].withdrawn,
+      receiptSource: exactSource,
+      // A local split can suppress a previous reference without altering
+      // either recording, the image itself, or any presentation grant.
+      posterHolds: live.posterHolds?.length ? new Map(live.posterHolds) : undefined,
+      posterOrigin: adapter.posterOrigin,
       activeId,
       base,
       safe: policy.safe,
@@ -955,11 +1191,17 @@ export function projectStage(live, adapter, options = {}, previous = null) {
     },
     previous,
   )
+  if (stops) {
+    rememberPosterStops(live, rows, adapter, stops)
+    for (const [id, index] of stops) options.posterStops?.set(id, index)
+  }
   // Reuse this exact source check for the presenter's other exits. Do not
   // add transcript metadata or capabilities to the public graph.
   const editor = options.editorProjection?.(live, rows, screened)
-  return { ...output, sessionId: live.id, base, fallback, blocked, withdrawn, topicByLabel,
+  const view = { ...output, sessionId: live.id, base, fallback, blocked, withdrawn, topicByLabel,
     ...(editor && { editor }) }
+  rememberPresented(view, live.records, rows, options.presentationCards)
+  return view
 }
 
 // While the outline is catching up, a later spoken instruction may already
@@ -1009,6 +1251,15 @@ export function projectKnowledge(
     media = new Map(),
     presentationCards,
     posterRows,
+    posterVetoRows,
+    posterAdjacent,
+    receipt,
+    receiptSource,
+    receiptExcerpt,
+    laterUtterance,
+    posterHolds,
+    posterOrigin,
+    posterStops,
     narrated = false,
     speakerReactions,
     publicTime = new Map(),
@@ -1041,7 +1292,11 @@ export function projectKnowledge(
   const knowledgeInput = { rows, topics, actions, proposals, formulaReviews, protectedIds, activeId, now, safe }
   const knowledge = buildKnowledge(knowledgeInput, previous?.knowledge)
   const evidence = evidenceIndex(rows)
-  const permitted = (item) => [...item.refs, ...(item.requires || [])].every((ref) => validRef(ref, evidence))
+  function permitted(item) {
+    for (const ref of item.refs) if (!validRef(ref, evidence)) return false
+    if (item.requires) for (const ref of item.requires) if (!validRef(ref, evidence)) return false
+    return true
+  }
   const key = (id) => {
     if (!publicIds.has(id)) publicIds.set(id, 'v' + (publicIds.size + 1))
     return publicIds.get(id)
@@ -1067,7 +1322,7 @@ export function projectKnowledge(
   }
   function items(id) {
     return (children.get(id) || []).map((n) => {
-      const { image, generated, automatic, cue, detail, mark, deltaLabel, spoken, mood } = media.get(n.id) || {}
+      const { image, generated, automatic, cue, detail, mark, deltaLabel, spoken, mood, dictatedName } = media.get(n.id) || {}
       const time = n.formula || n.variable ? publicTime.get(n.refs[0]?.sourceId) : cue
       // Spoken interpretations of a rule have not been checked against the
       // underlying document. Attribute only the public caption. Never change
@@ -1082,6 +1337,7 @@ export function projectKnowledge(
         ) &&
         !/讲者|发言人|据称|据说|有人说|听说|[？?]|^(?:“|「|如果|假设|是否)/u.test(n.label)
       const caption = reported ? '讲者称，' + n.label : n.label
+      const quote = detail && validText(detail, safe)
       visible.add(n.id)
       return {
         id: key(n.id),
@@ -1097,9 +1353,20 @@ export function projectKnowledge(
         ...(base.reactions !== false && isGesture(mood) && !n.names ? { mood } : {}),
         ...(mark ? { mark, deltaLabel } : {}),
         ...(Number.isFinite(time) ? { cue: time } : {}),
-        ...(detail && validText(detail, safe) ? { detail } : {}),
+        ...(quote && { detail }),
+        ...(dictatedName && dictatedName === n.label && narrated && !n.names && !reported &&
+          (quote || (!detail && validText(n.label, safe))) && { dictatedName: true }),
       }
     })
+  }
+  // Resolve nested membership once per child, in the original group
+  // order. Unrelated roots no longer each walk the entire parent chain.
+  const byRoot = new Map()
+  for (const [child, parent] of belongs) {
+    let top = parent, guard = belongs.size
+    while (belongs.has(top) && guard-- > 0) top = belongs.get(top)
+    if (!byRoot.has(top)) byRoot.set(top, [])
+    byRoot.get(top).push(child)
   }
   const branches = []
   for (const n of nodes.values()) {
@@ -1109,11 +1376,7 @@ export function projectKnowledge(
     const groups = members.length ? [{ id: 'body-' + id, label: '', items: members }] : []
     // The field has one zone depth. Preserve nested semantic edges, flatten
     // only the *display* of children of an explicitly approved group.
-    for (const [child, parent] of belongs) {
-      let top = parent,
-        guard = belongs.size
-      while (belongs.has(top) && guard-- > 0) top = belongs.get(top)
-      if (top !== n.id) continue
+    for (const child of byRoot.get(n.id) || []) {
       visible.add(child)
       groups.push({ id: key(child), label: labels.get(child), items: items(child) })
     }
@@ -1257,7 +1520,12 @@ export function projectKnowledge(
       last?.id,
   }
   placePosters(graph, presentationCards, rows, sourceFor, {
-    evidence, key, publicTime, posterRows, narrated, safe: text => validText(text, safe),
+    evidence, key, publicTime, posterRows, posterVetoRows, posterAdjacent, posterHolds, posterOrigin, posterStops, narrated,
+    manualImage(item) {
+      const current = media.get(visibleNodes.get(item.id)?.id)
+      return current?.manualImage && current.image === item.image
+    },
+    safe: text => validText(text, safe),
   })
   // Several clauses can arrive in a single final. Keep them in one camera
   // shot if they are ordered excerpts under the same public heading.
@@ -1325,7 +1593,150 @@ export function projectKnowledge(
         directions.set(point.id, motion.direction)
     }
     const order = orderedPoints.sort((a, b) => orderOf(a) - orderOf(b)).map((p) => p.id)
-    stagePerformances(graph, order, directions, revised)
+    // A lookup with no named object must never join different speakers or
+    // bridge a hidden turn. Only a yes/no result reaches the motion code.
+    // An edit has two positions. Keep the original order for walking
+    // through the list, and require a separately verified instruction
+    // to cross its later position. Neither may start a lookup.
+    const confirmed = new Map(), consumed = new Set(), names = new Map()
+    if (receipt?.edits.size) for (const item of orderedPoints) {
+      const source = sourceFor(item)
+      if (!source || !receiptSource?.(source)) continue
+      const caption = receipt.captions.get(source.order)
+      if (caption?.text === item.text) names.set(item.id, caption)
+      if (!revised.has(item.id)) continue
+      const change = receipt.edits.get(source.order)
+      if (!change || change.text !== item.text || positions.get(item.id) !== change.origin) continue
+      const original = rows.find(r => r.order === change.origin)
+      if (!original || evidence.get(original.sourceId) !== original || !receiptSource(original)) continue
+      confirmed.set(item.id, original)
+      consumed.add(source)
+    }
+    const matches = (point, source) => {
+      if (confirmed.has(point.id) || names.get(point.id)?.text === point.text || source.text === point.text)
+        return true
+      const node = visibleNodes.get(point.id)
+      const ref = node?.refs[0]
+      return point.text === point.excerpt && node?.label === point.text && !revised.has(point.id) &&
+        receiptSource?.(source) && validRef(ref, evidence) && receiptExcerpt?.(source, point.text, ref)
+    }
+    const sameReceiptRun = (prior, row, owner, purchase = false) => {
+      const before = confirmed.get(prior.id) || sourceFor(prior)
+      const now = confirmed.get(row.id) || sourceFor(row)
+      if (purchase && before && now && owner != null && !before.speaker && !now.speaker) {
+        // Each quoted purchase states both fields. The sequence can be
+        // displayed without inferring a speaker, a shared buyer or a total.
+        if (revised.has(owner) || revised.has(prior.id) || revised.has(row.id) ||
+            !matches(prior, before) || !matches(row, now) || lineSpeaker(owner,row) !== undefined) return false
+        if (receiptSource?.(before) && receiptSource(now)) return adjacentUnattributedFinals(now, before)
+        return !receiptSource?.(before) && !receiptSource?.(now) && now.order === before.order + 1 &&
+          receiptSource?.(before, true) && receiptSource?.(now, true)
+      }
+      if (!before || !now || !receiptSource?.(before) || !receiptSource(now) ||
+          (revised.has(prior.id) && !confirmed.has(prior.id)) ||
+          (revised.has(row.id) && !confirmed.has(row.id)) ||
+          !matches(prior, before) || !matches(row, now)) return false
+      if (owner == null) {
+        if (adjacentPublicFinals(now, before)) return true
+        if (!consumed.size || before.order >= now.order) return false
+        let last = before
+        for (let i = rows.indexOf(before) + 1; last.order + 1 < now.order; i++) {
+          const step = rows[i]
+          if (!step || !consumed.has(step) || !adjacentPublicFinals(step, last)) return false
+          last = step
+        }
+        return adjacentPublicFinals(now, last)
+      }
+      if (revised.has(owner) || revised.has(prior.id) || revised.has(row.id) ||
+          !adjacentPublicFinals(now, before)) return false
+      // Once connected, check only each subsequent link. Resolve the
+      // original receipt just once when the implicit inspection begins.
+      if (owner === prior.id) return true
+      const first = sourceFor({ id: owner })
+      if (!first || !receiptSource(first) || !Number.isSafeInteger(first.order) ||
+          !Number.isSafeInteger(before.order) || first.order >= before.order) return false
+      let prev = first
+      for (let i = rows.indexOf(first) + 1; prev !== before; i++) {
+        const next = rows[i]
+        if (!next || !receiptSource(next) || evidence.get(next.sourceId) !== next || !adjacentPublicFinals(next, prev)) return false
+        prev = next
+      }
+      return true
+    }
+    // Explicit line numbers survive an actual pause, unlike a lookup or
+    // a bare product label. A hidden turn, a different speaker or a gap
+    // in the journal still ends the sequence. Build runs once per view.
+    let runs
+    function lineSpeaker(owner, item) {
+      const first = confirmed.get(owner) || sourceFor({ id: owner })
+      const now = confirmed.get(item.id) || sourceFor(item)
+      if (first && now && first.speaker !== now.speaker) return false
+      // A validated edit has two positions. Leave it to the revision
+      // proof, but never introduce a subtotal from an ambiguous source.
+      if ((revised.has(owner) && !confirmed.has(owner)) ||
+          (revised.has(item.id) && !confirmed.has(item.id))) return
+      if (!first || !now || now.order <= first.order || !matches(item, now)) return false
+      if (!runs) {
+        runs = new Map()
+        let last, start, recorded
+        for (const step of rows) {
+          if (!Number.isSafeInteger(step.order) || evidence.get(step.sourceId) !== step || !receiptSource?.(step, true)) {
+            last = undefined
+            continue
+          }
+          // Explicit, public lines typed on this desk can list their
+          // own ordinals. Never join them to a live recording or use
+          // them as evidence for a lookup, a correction or a subtotal.
+          const captured = !!receiptSource(step)
+          if (!last || step.order !== last.order + 1 || step.speaker !== last.speaker ||
+              recorded !== captured) start = step
+          recorded = captured
+          runs.set(step, start)
+          last = step
+        }
+      }
+      if (!runs.has(first) || runs.get(first) !== runs.get(now)) return false
+      // No names in an entire run: preserve the stated ordinal only.
+      if (typeof first.speaker === 'string' && first.speaker.trim()) return true
+    }
+    stagePerformances(graph, order, directions, revised, sameReceiptRun, names, lineSpeaker)
+    // These ids describe a whole spoken action, never permission to
+    // recover an old picture, a hidden row, or a model suggestion.
+    if (laterUtterance && !graph.reactions && graph.speakerReactions && !graph.bridge &&
+        ['auto','talk'].includes(graph.sceneMode)) {
+      for (const b of graph.branches) for (const g of b.groups) for (const p of g.items) {
+        if (p.role !== 'claim' || !p.text || p.text.length > 31 || p.actorId || p.manual ||
+            p.image || p.artSlot || p.poster || p.generated || p.sceneLabel || p.replyTo || p.edited) continue
+        const own = sourceFor(p)
+        if (!own || !Number.isSafeInteger(own.order) || !laterUtterance(own) ||
+            own.provisional || own.verifiedShort || own.revision !== 1 ||
+            own.text.replace(/[。！.!]$/u,'') !== p.text || (p.detail && p.detail !== own.text)) continue
+        const gesture = sharedMoment(p.text)
+        if (gesture && isLiveGesture(gesture.id,gesture.word) && !penConflict(p))
+          (graph.spokenGestures ??= []).push(p.id)
+      }
+    }
+    // A screened correction need not have its own visible card. Carry
+    // only a veto on new pen art, never words, identities or evidence.
+    if (rows.length > 1 && !graph.bridge && ['auto','talk'].includes(graph.sceneMode)) {
+      let rowIndex
+      for (const b of graph.branches) for (const g of b.groups) for (const p of g.items) {
+        if (!subjectCandidate(p)) continue
+        const own = sourceFor(p)
+        if (!Number.isSafeInteger(own?.order)) continue
+        rowIndex ??= new Map(rows.map((row, i) => [row, i]))
+        const i = rowIndex.get(own)
+        for (const step of [-1, 1]) {
+          const near = rows[i + step]
+          if (near?.order !== own.order + step || evidence.get(near.sourceId) !== near ||
+              near.provisional || near.verifiedShort || near.imported || near.replayed) continue
+          if (penConflict({ text: near.text })) {
+            p.holdPenSubject = true
+            break
+          }
+        }
+      }
+    }
   }
   // No new revision on a status refresh, idle clock tick or editor keystroke.
   // Comparing original data URLs directly avoids constructing a multi-MB
@@ -1337,7 +1748,8 @@ export function projectKnowledge(
         return value
       })
     : JSON.stringify(graph)
-  const same = signature === previous?.signature &&
+  // A speaker or timing veto can change without changing any public words.
+  const same = signature === previous?.signature && receiptStill(graph) === receiptStill(previous?.graph) &&
     posterSources.every((src, i) => src === previous.posterSources?.[i])
   graph.revision = (previous?.graph?.revision || 0) + 1
   const priorCores = new Set(previous?.graph?.branches?.filter((b) => b.core).map((b) => b.id))

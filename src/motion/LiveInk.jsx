@@ -1,5 +1,6 @@
 import { withBrush } from './brush.js'
-import React, { useLayoutEffect, useRef } from 'react'
+import { releaseCanvasOnUnmount } from '../releaseCanvas.js'
+import React, { useEffect, useLayoutEffect, useRef } from 'react'
 import { hiddenSpeech } from '../speechRelations.js'
 import { disputed, unreliable, isQuestion } from '../statementChecks.js'
 import { drawPrint } from './print.js'
@@ -85,6 +86,7 @@ function trace(g, kind, t, level) {
 export function LiveInk({ channel, motion }) {
   const cover = useRef(null)
   const canvas = useRef(null)
+  useEffect(() => releaseCanvasOnUnmount(canvas.current), [])
   useLayoutEffect(() => {
     if (!channel?.subscribe) return
     const el = cover.current,

@@ -112,7 +112,7 @@ export function SourceButton({ access }) {
 }
 
 export function AtlasDialog({ access }) {
-  const { close, mode, quote, connected, preview }=access
+  const { dismiss: close, mode, quote, connected, preview }=access
   if (mode !== 'preview' && mode !== 'evidence') return null
   const proof = mode==='evidence'
   const label = proof ? '查原话' : '预览整场概览'

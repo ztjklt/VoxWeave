@@ -1,7 +1,9 @@
 import { matchPresentation } from './presentationMatch.js'
-import { namedPhrases } from './namedPhrases.js'
+import { foreignNames, namedPhrases, numberedReferences } from './namedPhrases.js'
 import { isQuestion } from './statementChecks.js'
-import { privateTerm } from './terms.js'
+import { insideIdentifier, privateHint } from './terms.js'
+import { disputedName, personalName, readingOwners } from './nameReading.js'
+import { restrictedSource, sensitivePrint } from './materialPrivacy.js'
 
 // Local, versioned preparation. There is no implicit consent derived from a
 // filename, a repeated name, a chapter title, or permission for a nearby card.
@@ -10,6 +12,7 @@ const clean = (s) =>
     .trim()
     .replace(/\s+/gu, ' ')
 const fold = (s) => clean(s).normalize('NFKC').toLowerCase()
+export const termKey = (term) => fold(term.name)
 const separators = /[，,、;；\n]+/u
 const segmenter = typeof Intl.Segmenter === 'function' && new Intl.Segmenter('zh', { granularity: 'word' })
 const stop =
@@ -29,24 +32,48 @@ const heading = (text) =>
     .replace(/^#{1,6}\s*/u, '')
     .split(/[。！？\n]/u)[0]
     .slice(0, 44)
-export function textSections(outline, prefix = 's') {
-  const lines = outline.split(
-    /\n+|(?<=[。！？])(?=第[一二三四五六七八九十\d]|下面|接下来|首先|其次|最后|回到)/u,
-  )
+// An inline attachment belongs to one section. If a long line would put
+// the cut inside its marker, carry the entire marker into the next part.
+function lineParts(line, marker) {
+  const parts = line.match(/[\s\S]{1,850}(?:[。！？]|$)|[\s\S]{1,850}/gu)
+  if (!marker || parts.length < 2) return parts
+  let start = 0, i = 0
+  for (const hit of line.matchAll(marker)) {
+    while (start + parts[i].length <= hit.index) start += parts[i++].length
+    const cut = start + parts[i].length - hit.index
+    if (cut >= hit[0].length) continue
+    parts[i + 1] = parts[i].slice(-cut) + parts[i + 1]
+    parts[i] = parts[i].slice(0, -cut)
+  }
+  return parts
+}
+export function textSections(outline, prefix = 's', marker, markdown = false) {
+  const turnBreak = /(?<=[。！？])(?=第[一二三四五六七八九十\d]|下面|接下来|首先|其次|最后|回到)/u
   const list = []
-  for (const raw of lines) {
+  let headed = false
+  for (const raw of outline.split(/\n+/u)) {
     const line = raw.trim()
     if (!line) continue
-    for (const part of line.match(/[\s\S]{1,850}(?:[。！？]|$)|[\s\S]{1,850}/gu)) {
+    let explicit = markdown && /^#{1,6}\s/u.test(line)
+    const parts = explicit ? [line] : line.split(turnBreak)
+    for (const part of parts.flatMap(v => lineParts(v, marker))) {
       const last = list.at(-1)
-      if (!last || (list.length < maxSections && (turn.test(part) || last.text.length + part.length > 880))) {
+      // In a Markdown chapter a list or spoken transition is body copy.
+      // Detaching it could also detach an image from a private heading.
+      if (explicit) headed = true
+      if (!last || ((markdown || list.length < maxSections) &&
+          (explicit || (!headed && turn.test(part)) || last.text.length + part.length > 880))) {
         list.push({
           id: prefix + (list.length + 1),
           title: heading(part) || '段落 ' + (list.length + 1),
           text: part,
           share: false,
+          // Consumed only while indexing the file, before any selection.
+          ...(explicit && { markdownHeading: line }),
         })
+        if (list.length > maxSections) return list
       } else last.text += '\n' + part
+      explicit = false
     }
   }
   return list
@@ -122,13 +149,10 @@ export function presentationTerms(sections, cards) {
     for (const match of text.matchAll(/[「“《『"]([^」”》』"。！？\n]{2,40})[」”》』"]/gu))
       add(match[1], '原文标注', id, 9)
     for (const match of text.matchAll(
-      /(?:名字是|叫做?|名为|简称|产品是|我叫|我是)[「“『"]?([\p{Script=Han}]{2,8})(?=的|是|[，。；：！？、\s”」』]|$)/gu,
+      /(?:名字是|叫(?!作)做?|名为|简称|产品是|我叫(?!作)|我是)[「“『"]?([\p{Script=Han}]{2,8})(?=的|是|[，。；：！？、\s”」』]|$)/gu,
     ))
       add(match[1], '名称', id, 10)
-    for (const match of text.matchAll(
-      /[A-Za-z][A-Za-z0-9._+-]*(?:[ \t]+(?:of|the|and|[A-Z][A-Za-z0-9._+-]*)){0,5}/gu,
-    )) {
-      const name = match[0].replace(/[.-]+$/u, '')
+    for (const name of foreignNames(text)) {
       add(name, /^[A-Z0-9]+$/u.test(name) ? '缩写' : '外文名', id, /[A-Z]/u.test(name) ? 9 : 4)
     }
     for (const word of words(text))
@@ -147,8 +171,99 @@ export function presentationTerms(sections, cards) {
     .map(({ score, count, ...term }) => term)
 }
 
+// A separately supplied glossary is not a guess extracted from a slide.
+// It can provide a spelling, never consent. Keep the source local to this
+// preparation: a shallow selection carries it, a saved copy cannot.
+const listed = new WeakMap()
+function bindListed(term, section) {
+  const listSource = Object.freeze({})
+  if (!listed.has(section)) listed.set(section, new WeakMap())
+  listed.get(section).set(listSource, {
+    title: section.title, text: section.text, id: section.id, page: section.page,
+    name: term.name, kind: term.kind,
+  })
+  // custom identifies the supplied spelling to scanApproval. It must
+  // never set selected or quickGranted, which belong to the review action.
+  return { ...term, custom: true, listSource }
+}
+
+const restrictedListText = value => privateHint(value) || sensitivePrint(value) || restrictedSource(value) ||
+  disputedName(value) || /私下|个人信息|未许可|仅供内部|内部(?:资料|项目|会议|文档)|证件|地址|凭证|电话|患者|病历/u.test(value)
+
+function listedWord(term) {
+  return (term.kind === '专名' || term.kind === '专业术语') &&
+    term.selected === false && term.custom === undefined && !term.quickGranted && !term.listSource &&
+    !term.private && !term.excluded && !term.reading && !term.aliases &&
+    typeof term.name === 'string' && /^[\p{Script=Han}]{2,15}(?:\d{1,3}[号型代版]?)?$/u.test(term.name) &&
+    !/[零〇幺一二两三四五六七八九\d]{4}/u.test(term.name) &&
+    !restrictedListText(term.name)
+}
+
+function listCheck(sections, terms, manual = '') {
+  const sources = new Map(), versions = new Map()
+  const { claim, unique } = readingOwners()
+  const stem = name => name.replace(/第?[零〇一二两三四五六七八九十百千\d]+[号型代版]?$/u, '')
+  for (const section of sections || []) {
+    if (!section?.id || typeof section.text !== 'string' || typeof section.title !== 'string') continue
+    sources.set(section.id, sources.has(section.id) ? null : section)
+    const refs = new Set([...namedPhrases(section.text), ...numberedReferences(section.text)])
+    for (const name of refs) claim(name)
+    versions.set(section, [...refs].filter(name => stem(name) !== name))
+  }
+  // Even an excluded spelling may reveal ambiguity. None of these
+  // readings or local aliases is copied to the output.
+  for (const term of terms) {
+    if (typeof term?.name !== 'string' || (term.reading != null && typeof term.reading !== 'string') ||
+        (term.aliases != null && typeof term.aliases !== 'string')) return () => undefined
+    claim(term.name)
+    claim(clean(term.reading), term.name)
+    for (const alias of (term.aliases || '').split(separators)) claim(clean(alias), term.name)
+  }
+  for (const item of manual.split(separators)) {
+    const [name, aliases] = item.split(/[=＝]/u).map(clean)
+    claim(name)
+    for (const alias of aliases?.split(/[/／]/u) || []) claim(clean(alias), name)
+  }
+  const checked = new Map()
+  return term => {
+    const section = sources.get(term.sectionId)
+    if (!section || section.private || section.manualOnly || section.ocrConfidence !== undefined ||
+        term.reading || term.aliases || !unique(term.name)) return
+    if (Object.hasOwn(term, 'listSource')) {
+      const original = listed.get(section)?.get(term.listSource)
+      if (!original || term.custom !== true || original.id !== section.id || original.page !== section.page ||
+          original.text !== section.text || original.title !== section.title ||
+          original.name !== term.name || original.kind !== term.kind) return
+    }
+    if (!checked.has(section))
+      checked.set(section, !restrictedListText(section.title) && !restrictedListText(section.text))
+    if (!checked.get(section)) return
+    const base = stem(term.name)
+    if (base.length >= 2 && versions.get(section).some(name => name !== term.name && stem(name) === base)) return
+    // A shortened version or a personal reference is not independent
+    // evidence of a glossary entry with the same prefix.
+    for (const text of [section.title, section.text]) {
+      for (let i = text.indexOf(term.name); i !== -1; i = text.indexOf(term.name, i + 1))
+        if (insideIdentifier(text, i, term.name) ||
+            personalName(text.slice(0, i), text.slice(i + term.name.length))) return
+    }
+    return section
+  }
+}
+
 export function preparePresentation({ outline = '', cards = [], sections, terms }) {
   sections ??= textSections(outline)
+  if (terms?.some(listedWord)) {
+    // Keep extracted terms on their existing evidence and proposal path.
+    // Only a separately supplied entry can use the glossary as its source.
+    const extracted = new Set(presentationTerms(sections, []).filter(t => t.kind !== '常用词').map(termKey))
+    const current = listCheck(sections, terms)
+    terms = terms.map(term => {
+      if (!listedWord(term) || extracted.has(termKey(term))) return term
+      const section = current(term)
+      return section ? bindListed(term, section) : term
+    })
+  }
   return { version: 2, outline, cards, sections, terms: terms ?? presentationTerms(sections, cards) }
 }
 
@@ -160,22 +275,57 @@ export function presentationHintList(doc, manual = '') {
     seen = new Set()
   let withheld = 0
   const privateSections = new Set((doc?.sections || []).filter(s => s.private).map(s => s.id))
+  const blocked = new Set((doc?.terms || []).filter(t => t.excluded || t.private).map(termKey))
+  let current
   const requested = (doc?.terms || [])
     .filter((t) => {
       if (!t.selected || t.excluded) return false
-      if (!t.private && !privateSections.has(t.sectionId) && !privateTerm(t.name)) return true
+      if (t.quickGranted && Object.hasOwn(t, 'listSource')) {
+        current ??= listCheck(doc.sections, doc.terms, manual)
+        if (!current(t)) {
+          withheld++
+          return false
+        }
+      }
+      if (!t.private && !privateSections.has(t.sectionId) && !privateHint(t.name)) return true
       withheld++
       return false
     })
     .sort((a, b) => Number(!!a.quickGranted) - Number(!!b.quickGranted))
-  for (const item of [...manual.split(separators), ...requested.flatMap((t) => [t.name, t.reading])]) {
+  const typed = new Set()
+  function append(item, outside = false, manualEntry = false) {
     const value = clean(item)
     const key = fold(value)
-    if (!value || seen.has(key)) continue
-    if (privateTerm(value)) { withheld++; continue }
+    // Retain both explicit case variants so the local spelling resolver
+    // can see a conflict. A deck must still defer to the manual spelling.
+    if (!value || (manualEntry ? typed.has(value) : seen.has(key))) return
+    if (privateHint(value)) {
+      blocked.add(fold(value.split(/[=＝]/u, 1)[0]))
+      withheld++
+      return
+    }
     seen.add(key)
-    if ([...retained, value].join(',').length > 600) exceeded.push(value)
+    if (manualEntry) typed.add(value)
+    if (outside || [...retained, value].join(',').length > 600) exceeded.push(value.split(/[=＝]/u, 1)[0].trim())
     else retained.push(value)
+  }
+  // Compare the standard spelling, not its private alias list, with later
+  // suggestions. Preserve independent manual aliases for local corrections.
+  const spellings = new Set()
+  for (const match of manual.matchAll(/[^，,、;；\r\n\u2028\u2029]+/gu)) {
+    append(match[0], match.index + match[0].length > 600, true)
+    spellings.add(fold(match[0].split(/[=＝]/u, 1)[0]))
+  }
+  for (const name of spellings) seen.add(name)
+  for (const term of requested) {
+    // An old bulk grant cannot reintroduce a refused spelling via a
+    // second reading. Preserve independent, explicit manual grants.
+    if (term.quickGranted && (blocked.has(termKey(term)) || (term.reading && blocked.has(fold(term.reading))))) {
+      withheld++
+      continue
+    }
+    append(term.name)
+    append(term.reading)
   }
   return { hints: retained.join(','), exceeded, ...(withheld && { withheld }) }
 }
@@ -274,6 +424,7 @@ export function validateMaterials(doc, cards) {
       !bounded(s.text, 20000) ||
       !bool(s.share) ||
       !bool(s.private) ||
+      !bool(s.manualOnly) ||
       (s.ocrConfidence !== undefined &&
         (!Number.isInteger(s.ocrConfidence) || s.ocrConfidence < 0 || s.ocrConfidence > 100)) ||
       (s.page !== undefined && (!Number.isSafeInteger(s.page) || s.page < 1)) ||
@@ -287,10 +438,12 @@ export function validateMaterials(doc, cards) {
       text: s.text,
       share: !s.private && s.share === true,
       ...(s.private && { private: true }),
+      ...(s.manualOnly && { manualOnly: true }),
       ...(s.page && { page: s.page }),
       ...(s.ocrConfidence !== undefined && { ocrConfidence: s.ocrConfidence }),
     })
   }
+  let currentList
   for (const t of doc.terms) {
     if (
       !bounded(t?.name, 64) ||
@@ -299,6 +452,7 @@ export function validateMaterials(doc, cards) {
       !bounded(t.kind, 24) ||
       !bounded(t.sectionId, 100) ||
       !bool(t.selected) ||
+      !bool(t.private) ||
       !bool(t.excluded) ||
       !bool(t.quickGranted) ||
       (t.excluded && t.selected) ||
@@ -306,17 +460,31 @@ export function validateMaterials(doc, cards) {
       /[,，、;；\r\n=＝]/u.test(t.name + t.reading)
     )
       return
-    terms.push({
+    const term = {
       name: t.name,
       reading: t.reading,
       aliases: t.aliases,
       kind: t.kind,
       sectionId: t.sectionId,
       selected: t.selected === true,
+      ...(t.private && { private: true }),
       ...(t.custom === true && { custom: true }),
       ...(t.excluded && { excluded: true }),
       ...(t.quickGranted && { quickGranted: true }),
-    })
+    }
+    if (Object.hasOwn(t, 'listSource')) {
+      currentList ??= listCheck(doc.sections, doc.terms)
+      if (currentList(t)) {
+        terms.push(bindListed(term, sections.find(s => s.id === term.sectionId)))
+        continue
+      }
+      delete term.custom
+      if (term.quickGranted) {
+        delete term.quickGranted
+        term.selected = false
+      }
+    }
+    terms.push(term)
   }
   return { version: 2, outline: doc.outline, cards, sections, terms }
 }

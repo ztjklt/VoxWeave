@@ -34,8 +34,11 @@
   z-index: 3;
   pointer-events: none;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
   align-content: start;
   justify-content: start;
+  text-align: left;
   color: var(--f-ink);
   font:
     500 20px/1.5 'PingFang SC',
@@ -89,11 +92,26 @@
 .voice-caption[data-side='above'] {
   align-content: end;
 }
-.voice-caption[data-side='left'] {
-  justify-content: end;
+/* The placement rectangle already chooses the side or centre. Keep the
+   text origin fixed as the phrase grows, including opening and left slots. */
+.voice-caption[data-docked] .voice-phrase::before {
+  box-shadow: none;
 }
-.voice-caption[data-opening] {
-  justify-content: center;
+.voice-caption .voice-phrase:has(> :is(.voice-expression, .voice-picture)) {
+  width: 100%;
+  height: 3.56em;
+  margin-top: 0;
+}
+.voice-caption .voice-phrase > :is(.voice-expression, .voice-picture) {
+  order: 1;
+  margin-inline-start: auto;
+}
+.voice-phrase > :is(.voice-expression, .voice-picture) + .voice-lines {
+  /* The same origin as the 0.8em signal plus its 0.42em gap. */
+  margin-inline-start: 1.22em;
+}
+.voice-caption:is([data-lower], [data-side='above']) :is(.voice-expression, .voice-picture) + .voice-lines {
+  align-self: flex-end;
 }
 /* Reuse the generic opening's measured area until a real point arrives.
    The original title remains in the graph and in every export. A narrow
@@ -215,6 +233,7 @@
 }
 .voice-signal {
   display: inline-flex;
+  width: 0.8em;
   align-items: center;
   gap: 0.064em;
   height: 1.5em;

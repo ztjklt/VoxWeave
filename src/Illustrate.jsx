@@ -1,3 +1,4 @@
+import { availablePlacement } from './pen/placement.js'
 import { CanvasFill } from './CanvasFill.jsx'
 import { ModalLayer } from './ModalLayer'
 import React, { useState, useRef } from 'react'
@@ -6,10 +7,13 @@ import { useMaterials } from './materials'
 import { artInstruction, directionFor } from './artDirection'
 import { tagsFor, houseArt } from './editorial'
 import { Artwork, imageTypes, readImage, isGif } from './Media.jsx'
+import { PenSample } from './pen/PenShelf.jsx'
 import { Shelf } from './Shelf.jsx'
 import { chartFor } from './live.js'
 import { imageLimitLabel, unlimited, validImageLimit } from './imageLimits.js'
-import { drawingOffer, grantedProvider, imageProviderName, isImageProvider } from './artProvider.js'
+import {
+  drawingOffer, grantedProvider, imageProviderName, isImageProvider, photoChoice, photoModeLabel,
+} from './artProvider.js'
 import { api, routeDefaults, serverAvailable } from './ai.js'
 import { assetMetadata, usageFor } from './assetMemory.js'
 import { canReview, imageAspect, reviewAsset } from './assetReview.js'
@@ -35,14 +39,17 @@ export function Illustrate({
   setLibrary,
   visuals,
   initialLabel,
+  initialAnchor,
   initialTab = 'apply',
   preparing,
   rehearsalServices,
   photoReviewFiles = rehearsalServices?.photoReviewFiles,
   presentation,
   prepared,
+  resumeCanvas,
   saveDoc,
   showPoster,
+  spokenStop,
   locked,
 }) {
   const visible = approval?.fallback
@@ -61,8 +68,10 @@ export function Illustrate({
     (session.library || []).map((a) => ({ ...a, keywords: a.tags.join('，') })),
   )
   const [automatic, enable] = useState(prepared || session.autoArt !== false)
+  const defaultPhotoMode = preparing ? 'auto' : 'manual'
   const [fill, setFill] = useState(() => ({
-    photos: !!session.canvasFill?.photos,
+    photoMode: defaultPhotoMode,
+    ...photoChoice(session.canvasFill),
     photoLimit: session.canvasFill?.photoLimit || unlimited,
     draw: grantedProvider(session),
     limit: session.artLimit || unlimited,
@@ -71,7 +80,7 @@ export function Illustrate({
   const canSearch = !!(serverAvailable && services.includes('deepseek'))
   const offer = drawingOffer(services, routeDefaults)
   const access = {
-    photos: canSearch && fill.photos,
+    ...photoChoice(canSearch && fill),
     photoLimit: fill.photoLimit,
     grant: offer && fill.draw === offer.provider ? offer : null,
     limit: fill.limit,
@@ -106,11 +115,12 @@ export function Illustrate({
     : session.cover
       ? { src: session.cover, ...session.coverSource }
       : null
+  const [penPreview, previewPen] = useState(null)
   const [choice, choose] = useState(old),
     [error, fail] = useState(''),
     [busy, wait] = useState('')
   const missingCredit = choice && unsupportedPhoto(choice)
-  const [anchor, setAnchor] = useState(old?.anchor || '')
+  const [anchor, setAnchor] = useState(old?.anchor || initialAnchor || '')
   const placement = label ? 'point' : 'cover'
   const branch = session.outline.find((b) => b.label === label)
   const points = branch?.points || []
@@ -118,10 +128,22 @@ export function Illustrate({
   const input = useRef()
   const updateAsset = (item, patch) =>
     changeLibrary((list) => list.map((a) => (a === item ? { ...a, ...patch } : a)))
+  // A library review follows this panel and session, not the moving transcript.
+  const reviewJob = useRef(null)
+  React.useLayoutEffect(() => () => reviewJob.current?.abort(), [session.id, tab])
   function review(item) {
+    if (busy || reviewJob.current) return
+    const job = new AbortController()
+    reviewJob.current = job
     run('Gemini 正在识别', async () => {
-      const suggestion = await reviewAsset(item.src, api)
-      updateAsset(item, { suggestion })
+      try {
+        const suggestion = await reviewAsset(item.src, api, undefined, { signal: job.signal })
+        if (!job.signal.aborted) updateAsset(item, { suggestion })
+      } catch (error) {
+        if (!job.signal.aborted) throw error
+      } finally {
+        if (reviewJob.current === job) reviewJob.current = null
+      }
     })
   }
   async function run(name, fn) {
@@ -136,7 +158,9 @@ export function Illustrate({
     }
   }
   const [retrieval, setRetrieval] = useState(null)
-  const missing = !!(approval?.failed || (label && !branch))
+  const lostTarget = !!anchor && allowAnchor && points.filter(p=>p===anchor).length !== 1
+  const unavailableTarget = () => !availablePlacement(approval, session, label, allowAnchor ? anchor : '')
+  const missing = lostTarget || unavailableTarget()
   const blocked = !!(missing || locked || session.needsReview || session.summaryReview || session.showcase)
   const allowed = publicImageTerm(approval, term)
   const accountRevision = useRef(0)
@@ -171,12 +195,13 @@ export function Illustrate({
   const [photoTarget, setPhotoTarget] = useState()
   React.useLayoutEffect(() => accountScope.listen(changed => {
     accountRevision.current++
+    if (changed.includes('gemini')) reviewJob.current?.abort()
     const writer = requestAccounts('outline', { provider: session.writer })
     if (changed.some(p => p === session.speech || writer.includes(p))) {
       original.current = releaseRecommendations(original.current)
       changeDoc(value => releaseRecommendations(value))
     }
-    const reset = { ...fill, photos: false, draw: null }
+    const reset = { ...fill, photos: false, photoMode: defaultPhotoMode, draw: null }
     appliedFill.current = reset
     setFill(reset)
     results([])
@@ -212,6 +237,7 @@ export function Illustrate({
   }
   function dismiss() {
     if (!canLeaveDoc()) return
+    reviewJob.current?.abort()
     target.current?.controller.abort()
     close()
   }
@@ -286,24 +312,26 @@ export function Illustrate({
             draft={draft}
             setDraft={setDraft}
             fillSummary={[
-              access.photos && '实景' + imageLimitLabel(fill.photoLimit),
-              access.grant && name + ' ' + imageLimitLabel(fill.limit),
+              access.photos && 'DeepSeek 搜实景' + imageLimitLabel(fill.photoLimit) + ' · ' + photoModeLabel(access.photoMode),
+              access.grant && name + ' 生图' + imageLimitLabel(fill.limit),
             ].filter(Boolean).join(' · ')}
+            resumeCanvas={resumeCanvas}
             speech={session.speech}
             manualHints={session.manualHints ?? session.hints ?? ''}
             canSummarize={serverAvailable && !!(rehearsalServices?.deepseek || services.includes('deepseek'))}
             rehearsalServices={preparing && serverAvailable ? rehearsalServices : undefined}
             change={changeDoc}
-            onLibraryLoad={preparing ? undefined : () => setFill({ ...fill, photos: false, draw: null })}
+            onLibraryLoad={preparing ? undefined : () => setFill({ ...fill, photos: false, photoMode: 'manual', draw: null })}
             resetAccess={hasQuickGrant(original.current) ? () => {
               if ((doc !== original.current || appliedFill.current !== fill) &&
                   !window.confirm('撤销已生效的一键授权？保留上次应用的手选和补图设置，本次未应用的修改将丢弃。')) return
               const old = revokedChoice(original.current, appliedFill.current, offer, canSearch)
-              saveDoc(old.doc, old.access)
+              // Revoking document recommendations must not apply a pending mode change.
+              saveDoc(old.doc, { ...old.access, ...photoChoice(old.access.photos && appliedFill.current) })
             } : undefined}
-            save={doc => {
-              if (doc && !validLimits) return fail('请打开「原位补图」，填写正整数或选择不限次数。')
-              saveDoc(doc, doc && access)
+            save={(doc, promptOnly) => {
+              if (doc && !promptOnly && !validLimits) return fail('请打开「原位补图」，填写正整数或选择不限次数。')
+              saveDoc(doc, doc && !promptOnly ? access : undefined)
             }}
             supplements={<CanvasFill documentMode offer={offer} canSearch={canSearch} photoReviewFiles={photoReviewFiles}
               value={fill} change={setFill} session={session} disabled={!!busy || locked} />}
@@ -313,6 +341,8 @@ export function Illustrate({
             wait={wait}
             locked={locked}
             showPoster={doc === presentation ? showPoster : undefined}
+            spokenStop={doc === presentation && appliedFill.current === fill && !draft.trim() &&
+              !busy && !locked ? spokenStop : undefined}
           />
         ) : tab === 'library' ? (
           <div className="art-library">
@@ -574,9 +604,10 @@ export function Illustrate({
                     插图顺序
                     <select value={anchor} onChange={(e) => setAnchor(e.target.value)}>
                       <option value="">话题开头</option>
+                      {lostTarget && <option value={anchor} disabled>观点已变化，请重新选择</option>}
                       {points.map((p, i) => (
                         <option key={i} value={p}>
-                          {'放在「' + p + '」之后'}
+                          {(initialAnchor === p && initialLabel === label ? '当前观点「' : '关联「') + p + '」'}
                         </option>
                       ))}
                     </select>
@@ -585,6 +616,7 @@ export function Illustrate({
               </div>
               {tab === 'apply' ? (
                 <Shelf
+                  onPreview={previewPen}
                   visuals={visuals}
                   choice={choice?.src}
                   select={choose}
@@ -698,7 +730,10 @@ export function Illustrate({
                   )}
                 </>
               )}
-              {choice?.src ? (
+              {tab === 'apply' && penPreview && (!choice?.src || choice.src === penPreview.src) ? (
+                <PenSample large generation={penPreview.generation}
+                  entry={penPreview.entry} motion={visuals?.motion} />
+              ) : choice?.src ? (
                 <div className="img-preview">
                   {tab === 'apply' && <strong>{choice.caption || label || session.title}</strong>}
                   <Artwork visuals={visuals} src={choice.src} alt="配图预览" />
@@ -746,6 +781,7 @@ export function Illustrate({
                   {choice.author && <small>作者 · {choice.author}　{choice.width} × {choice.height}</small>}
                   {choice.description && <small>{choice.description.slice(0,100)}</small>}
                   {stalePhoto && <p className="error">目标内容已变动，请重新检索。</p>}
+                  {missing && <p className="error">这个位置已变化或不能配图，请重新选择。</p>}
                   {missingCredit && <p className="error">无法核对图片的来源或许可，已暂停使用。请重新选择有出处的图片。</p>}
                   {choice.source && !missingCredit && (
                     <a target="_blank" rel="noreferrer" href={choice.source}>
@@ -793,7 +829,7 @@ export function Illustrate({
                 className="confirm"
                 disabled={missing || !!missingCredit || !choice?.src || !!busy || !!stalePhoto || (!!choice.source && blocked)}
                 onClick={() =>
-                  canLeaveDoc() && commit(label, { ...choice, automatic: false, anchor: allowAnchor ? anchor : '' })
+                  !unavailableTarget() && canLeaveDoc() && commit(label, { ...choice, automatic: false, anchor: allowAnchor ? anchor : '' })
                 }
               >
                 应用到画布

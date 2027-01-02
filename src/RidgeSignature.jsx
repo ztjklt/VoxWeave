@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useRef } from 'react'
 import { createLandscape, ridgePosition, ridgeMargin } from './ridges.js'
 import { createShore } from './shore.js'
+import { releaseCanvasOnUnmount } from './releaseCanvas.js'
 import { createHandwriting, signatureTiming } from './handwriting.js'
 
 export const RidgeSignature = memo(function RidgeSignature({ motion, mode, scene }) {
@@ -12,6 +13,10 @@ export const RidgeSignature = memo(function RidgeSignature({ motion, mode, scene
   const shoreRef = useRef(null)
   const pulse = useRef(null)
   const previous = useRef({ mode, scene })
+  useEffect(() => releaseCanvasOnUnmount(canvasRef.current), [])
+  useEffect(() => releaseCanvasOnUnmount(shoreRef.current), [])
+  useEffect(() => releaseCanvasOnUnmount(emblemRef.current), [])
+  useEffect(() => releaseCanvasOnUnmount(nameRef.current), [])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -28,6 +33,7 @@ export const RidgeSignature = memo(function RidgeSignature({ motion, mode, scene
     const home = canvas.closest('.loom-home')
     const breeze = { x: 0, y: 0, strength: 0 }
     const wind = { x: 0, y: 0, strength: 0 }
+    let disposed = false
     let waterRect, shore
     let target = { x: 0, y: 0, strength: 0 }
     let time = 0,
@@ -49,6 +55,7 @@ export const RidgeSignature = memo(function RidgeSignature({ motion, mode, scene
       }
     }
     function tick(now) {
+      if (disposed) return
       frame = requestAnimationFrame(tick)
       const fast =
         elapsed() < signatureTiming.end ||
@@ -72,6 +79,7 @@ export const RidgeSignature = memo(function RidgeSignature({ motion, mode, scene
       handwriting.draw(elapsed(), again)
     }
     function refresh() {
+      if (disposed) return
       cancelAnimationFrame(frame)
       last = 0
       mark.disabled = !active()
@@ -97,11 +105,13 @@ export const RidgeSignature = memo(function RidgeSignature({ motion, mode, scene
     const area = canvas.closest('.loom-scroll')
     const content = canvas.closest('.loom-center')
     function fit() {
+      if (disposed) return
       const box = canvas.getBoundingClientRect()
       const headroom = box.top + box.height * 0.49 - area.getBoundingClientRect().top + area.scrollTop
       canvas.style.maxHeight = Math.max(78, Math.floor(2 * headroom)) + 'px'
     }
     function resize() {
+      if (disposed) return
       const { width, height, top } = canvas.getBoundingClientRect()
       if (!width || !height) return
       const ratio = Math.min(2, window.devicePixelRatio || 1)
@@ -177,6 +187,9 @@ export const RidgeSignature = memo(function RidgeSignature({ motion, mode, scene
     reduce.addEventListener('change', refresh)
     document.addEventListener('visibilitychange', refresh)
     return () => {
+      // An observer delivery already queued before disconnect must not
+      // start painting the old home screen again after navigation.
+      disposed = true
       cancelAnimationFrame(frame)
       observer.disconnect()
       layout.disconnect()

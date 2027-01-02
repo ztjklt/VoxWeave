@@ -1,12 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'vite'
 import WebSocket from 'ws'
 import config from '../vite.config.js'
 
 test('Local HTTP + WebSocket gateway with mock upstream, no real API calls', async (t) => {
-  process.env.GEMINI_API_KEY = 'test-only-key'
+  const upstreamToken = randomUUID()
+  process.env.GEMINI_API_KEY = upstreamToken
   process.env.OPENAI_API_KEY = ''
   process.env.DEEPSEEK_API_KEY = ''
   const opts = config({ mode: 'test' })
@@ -38,7 +40,10 @@ test('Local HTTP + WebSocket gateway with mock upstream, no real API calls', asy
   assert.ok(!JSON.stringify(enabled.setup).includes(process.env.GEMINI_API_KEY))
   assert.equal((await post('status', {}, 'https://example.org')).status, 403)
   assert.equal((await post('outline', { provider: 'openai' })).status, 409)
-  const secret = 'test-only-secret-value'
+  assert.equal((await post('outline', { provider: 'gemini' })).status, 400)
+  assert.equal((await post('outline', { provider: 'openai', private: true, text: '内容暂不公开' })).status, 400)
+  assert.equal((await post('transcript', { provider: 'openai', title: '标题', text: '原文', withdrawn: true })).status, 400)
+  const secret = randomUUID()
   const setting = { provider: 'deepseek', action: 'save', persist: false, secret }
   assert.equal((await post('credentials', setting, 'https://example.org')).status, 403)
   assert.equal((await post('minutes', { provider: 'deepseek' })).status, 409)
@@ -51,7 +56,7 @@ test('Local HTTP + WebSocket gateway with mock upstream, no real API calls', asy
   let hits = 0
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     assert.ok(url.startsWith('https://generativelanguage.googleapis.com/'))
-    assert.equal(opts.headers['x-goog-api-key'], 'test-only-key')
+    assert.equal(opts.headers['x-goog-api-key'], upstreamToken)
     hits++
     const text = JSON.parse(opts.body).generationConfig
       ? JSON.stringify({ branches: [{ label: '主题', points: ['一叶小舟'] }] })

@@ -18,19 +18,28 @@ import {
 } from 'lucide-react'
 import { CanvasTourButton, CanvasTools } from './InfiniteStage'
 import { StageTopics } from './Controls'
+import { inputAction, inputNotice } from './inputStartup.js'
+import { TranscriptDock } from './LiveText'
 
-// The window lives beside the viewport. Moving it must never re-fit the
-// camera, change the audience framing or dispatch gestures to the map.
-export function TranscriptWindow({ children }) {
+// Reserve space when following starts, then keep the same viewport during
+// a pan, crop or topic visit. Only a deliberate window action undocks it.
+export function TranscriptWindow({ children, follow = false }) {
+  const [choice, dock] = React.useState(follow ? true : undefined)
+  const beside = choice ?? follow
+  useLayoutEffect(() => {
+    if (follow && choice === undefined) dock(true)
+  }, [follow, choice])
   const windowRef = useRef(null)
   const drag = useRef(null)
+  const position = useRef(null)
   useLayoutEffect(() => {
     const panel = windowRef.current
     const opener = document.activeElement
     const bounds = panel.parentElement
     function constrain() {
-      if (!panel.style.left) return
-      place(panel, panel.offsetLeft, panel.offsetTop)
+      // offsetLeft/Top refer to the dock while it is active. Preserve the
+      // user's last floating position independently of that temporary inset.
+      if (position.current) place(panel, position.current.x, position.current.y)
     }
     const observer = new ResizeObserver(constrain)
     observer.observe(bounds)
@@ -41,18 +50,32 @@ export function TranscriptWindow({ children }) {
       if (panel.contains(document.activeElement) && opener?.isConnected) opener.focus({ preventScroll: true })
     }
   }, [])
+  useLayoutEffect(() => {
+    if (!beside && position.current) place(windowRef.current, position.current.x, position.current.y)
+  }, [beside])
   function place(panel, x, y) {
     const parent = panel.parentElement
     const margin = 8
     panel.style.left = Math.max(margin, Math.min(x, parent.clientWidth - panel.offsetWidth - margin)) + 'px'
     panel.style.top = Math.max(margin, Math.min(y, parent.clientHeight - panel.offsetHeight - margin)) + 'px'
   }
+  function move(x, y) {
+    position.current = { x, y }
+    // Moving an already floating window is also an explicit preference,
+    // including when a manual camera visit preceded the first follow.
+    if (choice !== false) dock(false)
+    place(windowRef.current, x, y)
+  }
   function start(e) {
-    if (e.button !== 0 || !e.isPrimary || !e.target.closest('.side-title') || e.target.closest('button'))
-      return
+    const handle = e.target.closest('.side-title')
+    if (e.button !== 0 || !e.isPrimary || !handle || e.target.closest('button')) return
     const el = windowRef.current
-    el.setPointerCapture(e.pointerId)
-    drag.current = { id: e.pointerId, dx: e.clientX - el.offsetLeft, dy: e.clientY - el.offsetTop }
+    // Keep the click target on the handle so a double click still resets it.
+    handle.setPointerCapture(e.pointerId)
+    drag.current = {
+      id: e.pointerId, x: e.clientX, y: e.clientY,
+      dx: e.clientX - el.offsetLeft, dy: e.clientY - el.offsetTop,
+    }
   }
   return (
     <div
@@ -65,13 +88,18 @@ export function TranscriptWindow({ children }) {
       onPointerDown={start}
       onPointerMove={(e) => {
         const d = drag.current
-        if (d?.id === e.pointerId) place(windowRef.current, e.clientX - d.dx, e.clientY - d.dy)
+        if (d?.id !== e.pointerId) return
+        if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return
+        d.moved = true
+        move(e.clientX - d.dx, e.clientY - d.dy)
       }}
       onLostPointerCapture={() => {
         drag.current = null
       }}
       onDoubleClick={(e) => {
         if (e.target.closest('.side-title') && !e.target.closest('button')) {
+          position.current = null
+          dock(follow ? true : undefined)
           windowRef.current.style.left = ''
           windowRef.current.style.top = ''
         }
@@ -81,10 +109,10 @@ export function TranscriptWindow({ children }) {
         e.preventDefault()
         e.stopPropagation()
         const panel = windowRef.current
-        place(panel, e.key === 'ArrowLeft' ? 12 : panel.parentElement.clientWidth, panel.offsetTop)
+        move(e.key === 'ArrowLeft' ? 12 : panel.parentElement.clientWidth, panel.offsetTop)
       }}
     >
-      {children}
+      <TranscriptDock.Provider value={{ beside, dock }}>{children}</TranscriptDock.Provider>
     </div>
   )
 }
@@ -143,6 +171,7 @@ export function StageControls({
       bar.removeEventListener('focusout', reset)
     }
   }, [show, more, transcript, collapse])
+  const opening = inputNotice(recording)
   return (
     <div
       ref={controls}
@@ -155,13 +184,9 @@ export function StageControls({
         <Tool
           icon={Square}
           className="tool stage-stop"
-          name={
-            recording.startsWith('导入') || recording === '读取中'
-              ? '停止导入'
-              : recording === '试跑中'
-                ? '停止试跑'
-                : '停止收音'
-          }
+          data-input={opening?.short}
+          hint={opening && opening.action + ' · ' + opening.title + '。' + opening.detail}
+          name={opening ? opening.action + ' · ' + opening.title : inputAction(recording)}
           disabled={micDisabled}
           onClick={toggleMic}
         />

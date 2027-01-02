@@ -7,7 +7,10 @@ import {
   voiceBeats,
   voiceLines,
   voicePosition,
+  voiceOutlet,
+  projectedMeasure,
   voiceOverlap,
+  clearReadingExit,
   previousLine,
   carryTime,
 } from './fieldVoice.js'
@@ -17,7 +20,9 @@ import { Expression } from './motion/Expression.jsx'
 import { speakerFeeling, stableFeeling } from './motion/feelings.js'
 import { voicePhrase, visiblePhrase, openingQuote, keepPreviousLine, captionTakesInk } from './voicePhrase.js'
 import { paintedInk, continueCaptionInk, canKeepPosition, retainedInk } from './captionTransfer.js'
+import { roomForCaptionArt } from './captionFlow.js'
 import './voiceCaption.css'
+import './captionScript.css'
 
 // These are local rendering opportunities, not proof that a physical
 // audience could read the line. Avoid layout reads outside an observed run.
@@ -30,8 +35,25 @@ function onScreen(node) {
     rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth
 }
 
+let measureColumns
+function lineMeasure() {
+  if (!measureColumns) {
+    // One em table for the caption's heaviest weight. Never measure the
+    // transcript, retain a canvas or force a layout for an incoming letter.
+    try {
+      const context = document.createElement('canvas').getContext('2d')
+      if (context) {
+        context.font = '650 100px "PingFang SC", "Microsoft YaHei", sans-serif'
+        measureColumns = projectedMeasure(glyph => context.measureText(glyph).width / 100)
+      }
+    } catch { /* Measurement may be disabled. Keep the conservative advances. */ }
+    measureColumns ??= projectedMeasure()
+  }
+  return measureColumns
+}
+
 // Read stationary UI only on placement, never on a microphone sample.
-function place(root, camera) {
+function place(root, camera, prior) {
   // An approved session index sits outside the graph's stacking context.
   // Move the same live caption to its reserved lane on this display only.
   // Never copy text into the page or create a new channel subscription.
@@ -40,11 +62,8 @@ function place(root, camera) {
     const outlet = panel.querySelector(':scope > .atlas-voice-lane')
     if (!outlet) return null
     const { width, height } = outlet.getBoundingClientRect()
-    const font = Math.min(32, Math.floor(height / 3.7), Math.max(16, Math.round(width / 59)))
-    const columns = Math.min(28, Math.floor(width / font - 2.8))
-    if (font < 16 || columns < 6) return null
-    return { outlet, x: width / 2, y: height / 2, w: width, h: 3.6 * font, font,
-      columns, lines: 2, docked: true }
+    const box = voiceOutlet(panel.getBoundingClientRect(), width, height)
+    return box && { ...box, outlet }
   }
   const bounds = root.getBoundingClientRect()
   const extras = []
@@ -62,14 +81,30 @@ function place(root, camera) {
       })
   }
   // These views lay text out independently of the graph's world coordinates.
-  const covered =
-    !!root.querySelector('.story-cue, .story-preview, .field-layer[data-bridge]:not([data-lens="story"])') ||
+  const overlay = !!root.querySelector('.story-cue, .story-preview, .field-layer[data-bridge]:not([data-lens="story"])')
+  let covered = overlay ||
     (!camera.scene?.reading && !!root.querySelector('.story-scene[data-departing]'))
   // A resize can arrive before the canvas camera catches up. Keep the
   // caption wholly inside both surfaces during that frame.
   const width = Math.min(bounds.width, camera.width)
-  const height = Math.min(bounds.height, camera.height)
-  const box = voicePosition({ ...camera, covered, width, height }, extras)
+  let height = Math.min(bounds.height, camera.height)
+  let captionHeight = camera.captionHeight || 0
+  if (captionHeight && (Math.abs(bounds.height - camera.height - captionHeight) > 1 ||
+      Math.abs(bounds.width - camera.width) > 1)) {
+    // The old strip may now be inside the map or outside the window.
+    const pane = root.querySelector(':scope > .field-camera-window')
+    if (!pane) return null
+    height = pane.getBoundingClientRect().bottom - bounds.top
+    captionHeight = bounds.height - height
+    if (captionHeight < 38) return null
+    covered = true
+    prior = undefined
+  }
+  // At landing the departing illustration may remain mounted until
+  // React commits the next frame. It already cleared the original line.
+  if (prior && !overlay && !root.matches('.weaving-box') &&
+      clearReadingExit({ ...camera, width, height, captionHeight }, prior, extras)) return prior
+  const box = voicePosition({ ...camera, covered, width, height, captionHeight }, extras)
   if (box && !covered && !root.matches('.weaving-box') && !camera.mode && camera.settled && camera.captionHeight &&
       camera.world.nodes[0]?.opening && camera.scale >= 0.45) {
     const slot = root.querySelector('.field-opening-slot')
@@ -96,6 +131,7 @@ export const VoiceCaption = memo(function VoiceCaption({ channel, cameraRef, roo
   useLayoutEffect(() => {
     const meter = cadence()
     let camera, box, latest, fading, expiry, quiet, release, focus, meterFrame
+    let leavingReading = false
     function level(value) {
       // Keep the envelope across partial replacements. Newly mounted
       // syllables inherit the current value without repainting the map.
@@ -107,6 +143,7 @@ export const VoiceCaption = memo(function VoiceCaption({ channel, cameraRef, roo
       latest = null
       focus = null
       box = null
+      leavingReading = false
       clearTimeout(fading)
       clearTimeout(expiry)
       clearTimeout(quiet)
@@ -119,7 +156,9 @@ export const VoiceCaption = memo(function VoiceCaption({ channel, cameraRef, roo
       // Resizing the caption area can move glyphs into another line
       // container. A layout update is not a new speech packet.
       if (box && !newPhrase) latest.change = { from: 0, until: 0, append: false }
-      box = place(root.current, camera)
+      const prior = leavingReading && !newPhrase ? box : undefined
+      box = place(root.current, camera, prior)
+      if (box !== prior) leavingReading = false
       if (latest.inline && !canKeepPosition(latest, box, camera)) {
         retired.current.add(latest.inline)
         latest = { ...latest, inline: null }
@@ -136,10 +175,18 @@ export const VoiceCaption = memo(function VoiceCaption({ channel, cameraRef, roo
         position()
       })
     })
+    let controls
     function trackWindow() {
       panel.disconnect()
       const floating = main?.querySelector('.transcript-window')
       if (floating) panel.observe(floating, { attributeFilter: ['style'] })
+      const dock = main?.querySelector('.stage-controls')
+      if (controls !== dock) {
+        if (controls) resize.unobserve(controls)
+        controls = dock
+        if (controls) resize.observe(controls)
+      }
+      if (controls) panel.observe(controls, { childList: true })
       position()
     }
     const windows = new MutationObserver(trackWindow)
@@ -159,14 +206,18 @@ export const VoiceCaption = memo(function VoiceCaption({ channel, cameraRef, roo
     const resize = new ResizeObserver(() => position())
     // A page can open, close or lose its grant without the camera changing.
     // Watch only the two sets of immediate children, never their text.
-    let observedPage, observedLane
+    let observedPage, observedLane, observedBadge
     const pages = new MutationObserver(watchPage)
     function watchPage() {
       const parent = root.current?.parentElement
       if (!parent) return
       const panel = parent.querySelector(':scope > .atlas-showing')
       const lane = panel?.querySelector(':scope > .atlas-voice-lane')
-      if (panel === observedPage && lane === observedLane) return
+      const badge = parent.querySelector(':scope > .map-join')
+      if (panel === observedPage && lane === observedLane && badge === observedBadge) return
+      if (observedBadge) resize.unobserve(observedBadge)
+      observedBadge = badge
+      if (badge) resize.observe(badge)
       pages.disconnect()
       pages.observe(parent, { childList: true })
       if (panel) pages.observe(panel, { childList: true })
@@ -185,6 +236,8 @@ export const VoiceCaption = memo(function VoiceCaption({ channel, cameraRef, roo
       if (!camera) {
         main = root.current?.closest('main')
         if (main) windows.observe(main, { childList: true })
+        const board = root.current?.closest('.viewport')
+        if (board) windows.observe(board, { childList: true })
         const viewport = root.current?.querySelector('.field-camera-window')
         if (viewport) overlays.observe(viewport, { childList: true })
         if (root.current) resize.observe(root.current)
@@ -201,6 +254,12 @@ export const VoiceCaption = memo(function VoiceCaption({ channel, cameraRef, roo
       let relocate = false
       camera = info
       if (!latest) return
+      // Only the same utterance leaving an actual reading view may
+      // stay put. A new destination, manual view or resize starts afresh.
+      if (resizing || info.mode || info.scene || info.world.previewFocus || !info.captionHeight)
+        leavingReading = false
+      else if (changed)
+        leavingReading = !!(info.departingReading && before?.scene?.reading && !before.mode && box?.side)
       if (changed || info.mode || info.world.previewFocus || !info.captionHeight || !info.settled ||
           (latest.inline && before?.world !== info.world)) {
         focus = null
@@ -394,22 +453,24 @@ export const VoiceCaption = memo(function VoiceCaption({ channel, cameraRef, roo
   // Once confirmed, the map takes over. Keep space for the original words
   // on narrow screens and never show a face after its words scroll away.
   const packet = !cue.clipped && !final ? change : undefined
-  const short =
-    feeling && !final && box.columns >= 7 + reserve && voiceLines(text, box.columns - reserve, box.lines, packet)
-  const face = short && short.visible[0]?.[0]?.offset <= start
-  const columns = face ? box.columns - reserve : box.columns
+  const measure = lineMeasure()
+  const full = voiceLines(text, box.columns, box.lines, packet, measure)
+  const carry = !opening && cue.previous && full.visible.length < box.lines &&
+    previousLine(cue.previous, box.columns, measure)
+  const face = feeling && !final && !carry &&
+    roomForCaptionArt(full.visible, box, reserve, start, measure)
   const words = accentByVoice(
-    face ? short : voiceLines(text, columns, box.lines, packet),
+    full,
     change,
     packet ? cue.beat.stress : 0,
     !!packet && cue.beat.sampled,
+    cue.clipped,
   )
   const visible = voiceBeats(words, change, final)
   // Reuse the reserved caption footprint. Only an intact phrase next to
   // the current subject can lead. A docked or occluded caption stays plain.
   const phrase = (box.side && visiblePhrase(cue.phrase, visible)) ||
     (cue.inline && !retired.current.has(cue.inline) && retainedInk(cue, visible))
-  const carry = !opening && cue.previous && visible.length < box.lines && previousLine(cue.previous, columns)
   const caption = (
     <div
       ref={element}
@@ -423,6 +484,8 @@ export const VoiceCaption = memo(function VoiceCaption({ channel, cameraRef, roo
       data-opening={box.opening || undefined}
       data-quoted={(opening && final) || undefined}
       data-docked={box.docked || undefined}
+      data-carry={!!carry || undefined}
+      data-still={motion === false || undefined}
       data-lower={(cue.lower && !carry && visible.length < box.lines) || undefined}
       data-leading={cue.leading || undefined}
       data-final={final}
@@ -457,12 +520,13 @@ export const VoiceCaption = memo(function VoiceCaption({ channel, cameraRef, roo
           </span>
         )}
         <span className="voice-lines">
-          {carry && <span className="voice-previous">{carry}</span>}
+          {carry && <span className="voice-previous"><span>{carry}</span></span>}
           {visible.map((line) => (
             <span key={line[0]?.offset} className="voice-line">
-              {line.map(({ glyph, offset, motion, delay, emphasis, edge, recent }) => (
+              {line.map(({ glyph, offset, motion, delay, emphasis, edge, recent }, index) => (
                 <span
                   key={offset + '-' + glyph}
+                  data-wrap-space={(index === 0 && glyph === ' ') || undefined}
                   data-feeling={((!phrase || !!cue.feeling) && offset >= start && offset < end) || undefined}
                   data-fresh={!!motion || undefined}
                   data-arrival={motion}

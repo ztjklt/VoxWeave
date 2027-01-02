@@ -1,5 +1,5 @@
 import { localSignal } from '../meetingGraph.js'
-import { adjacentScope, evidenceScope, refFor } from './evidence.js'
+import { adjacentScope, evidenceScope, refFor, unprovenCause } from './evidence.js'
 
 const disputed =
   /[？?]|[吗呢吧][。！!]*$|没(?:有|能|法)|不(?:一定|可能|再|是|会|会再|能|要|可|会|太|应|成立|导致|支持|反对|属于|包含|包括|代表|足以|表示|意味着|说明|相关|赞同|赞成|认同|同意)|并非|未必|无关|否认|也许|可能|大概|尚未|是否|能否|假设|假如|据说|听说|有人说|他说|她说|建议|希望|预计|待定|“|”|「|」|『|』|["‘’]/u
@@ -43,7 +43,7 @@ export function nameIndex(nodes) {
       // predicate between two labels. Treating it as a name hides both.
       if (
         node.owner &&
-        /支持|表明|反对|反驳|目的|为了|属于|包含|包括|并列|导致|造成|如果|归到|纳入|最重要|先.+再/u.test(
+        /支持|印证|证实|佐证|表明|反对|反驳|目的|为了|属于|包含|包括|组成|构成|并列|导致|造成|引起|引发|致使|使得|由于|因为|源于|原因是|如果|归到|纳入|最重要|先.+再/u.test(
           label,
         )
       )
@@ -117,6 +117,13 @@ function connective(before, bridge, after) {
     return ['contains', true]
   if (/^(?:为|给)$/u.test(middle) && /^提供(?:了)?(?:直接|有力)?支持(?:[。！!，,；;]|$)/u.test(after))
     return ['support']
+  if (/^(?:是)?(?:被|由)$/u.test(middle) &&
+      /^(?:所)?(?:支持|佐证|印证|证实|证明)(?:的)?(?:[。！!，,；;]|$)/u.test(after)) return ['support', true]
+  if (/^(?:得到|获得|受到)(?:了)?$/u.test(middle) &&
+      /^的(?:直接|有力)?(?:支持|佐证|印证)(?:[。！!，,；;]|$)/u.test(after)) return ['support', true]
+  if (/^(?:是)?由$/u.test(middle) && /^(?:组成|构成)(?:的)?(?:[。！!，,；;]|$)/u.test(after))
+    return ['contains']
+  if (/^(?:共同)?组成(?:了)?$/u.test(middle)) return ['contains', true]
   if (middle === '对' && /^提出(?:了)?(?:质疑|异议|反驳)(?:[。！!，,；;]|$)/u.test(after)) return ['rebut']
   if (/^(?:是)?由$/u.test(middle) && /^(?:所)?(?:引起|导致|造成|引发)(?:的)?(?:[。！!，,；;]|$)/u.test(after))
     return ['cause',true]
@@ -148,11 +155,11 @@ function connective(before, bridge, after) {
   if (/^(?:(?:需要|必须)?以|需要|取决于|依赖于?)$/u.test(middle) && (!middle.endsWith('以') || /^为(?:前提|条件)/u.test(after)))
     return ['condition', true]
   if (
-    /^(?:也|都|共同|直接|间接|会|进一步)*(?:导致|造成|引发|引起)(?:了|的是)?$/u.test(middle) ||
+    /^(?:也|都|共同|直接|间接|会|进一步)*(?:导致|造成|引发|引起|使得|致使)(?:了|的是)?$/u.test(middle) ||
     (/因为$/u.test(before) && /^所以/u.test(middle))
   )
     return ['cause']
-  if (/^(?:是)?(?:由于|源于|因为|是因为)$/u.test(middle)) return ['cause', true]
+  if (/^(?:(?:是)?(?:由于|源于|因为)|的?原因是)$/u.test(middle)) return ['cause', true]
   if (
     /^(?:之后|然后|接着|进而|过渡到|升级为|发展到|早于|之后再|之后是)$/u.test(middle) ||
     (/先|第一步|然后|接着|再/u.test(before) && /^(?:再|然后|最后|再做|再看|再到|接着是|接下来(?:是)?)$/u.test(middle))
@@ -160,6 +167,39 @@ function connective(before, bridge, after) {
     return ['progress']
   if (/^(?:晚于|在此之前是)$/u.test(middle)) return ['progress', true]
   if (/为了$/u.test(before) && /^(?:需要|必须|我们要|我们|应当|要)?$/u.test(middle)) return ['purpose', true]
+}
+
+// A later review can quote a third turn about two earlier points. If
+// both names are literally present, use this sentence's grammar again.
+// Zero means ambiguous. Undefined means the caller needs independent
+// evidence (e.g. a quantified subset, rather than two literal names).
+export function statedDirection(kind, sentence, first, second) {
+  const locate = value => {
+    const label = value.trim().replace(/[。！!]+$/u, '')
+    const at = sentence.indexOf(label)
+    if (!label || at < 0) return
+    return { at, end: at + label.length, repeated: at !== sentence.lastIndexOf(label) }
+  }
+  const a = locate(first), b = locate(second)
+  if (!a || !b) return
+  const [x, y] = a.at < b.at ? [a, b] : [b, a]
+  if (x.end > y.at || x.repeated || y.repeated || /[。！？!?；;\n]/u.test(sentence.slice(x.at, y.end))) return 0
+  const before = sentence.slice(0, x.at), after = sentence.slice(y.end)
+  const bridge = sentence.slice(x.end, y.at)
+  const order = x === a ? 1 : -1
+  // The review vocabulary includes application. Always point from the
+  // method to the case where it was used.
+  if (kind === 'application') {
+    const middle = clean(bridge)
+    if (/^(?:应用到|应用于|用在|用于|推广到|迁移到|运用到)$/u.test(middle)) return order
+    if (middle === '用到' && !/(?:将|把)\s*$/u.test(before)) return 0
+    if (/^(?:用到|沿用|套用|照搬|借鉴)(?:了)?$/u.test(middle))
+      return /(?:将|把)\s*$/u.test(before) ? order : -order
+    return 0
+  }
+  const relation = connective(before, bridge, after)
+  if (relation?.[0] !== kind) return 0
+  return relation[1] ? -order : order
 }
 
 // Parse complete assertions before considering a provider's shorter quote.
@@ -238,6 +278,7 @@ export function statements(row, hits, previous) {
       const relation = connective(before, bridge(i), after)
       if (!relation) continue
       const [kind, reverse] = relation
+      if (kind === 'cause' && unprovenCause(text)) continue
       for (const a of here.slice(left, i + 1)) {
         for (const b of here.slice(i + 1, right + 1)) {
           if (reverse) add(kind, b.id, a.id)

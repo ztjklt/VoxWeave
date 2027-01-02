@@ -1,13 +1,33 @@
+import { elapsedResult } from './elapsedFrame.js'
 // World units are shared by the presenter, the audience and the exported map.
 // A branch is an island in its own right. The title is document metadata.
+import { disownedExcerpt, independentAlternative, separateDenial } from './motion/introContext.js'
+import { framedPointWords } from './motion/pointWords.js'
+import { pictureNames } from './motion/pictureNames.js'
 import { unreliable, disputed, isQuestion } from './statementChecks.js'
+import { artWithheld, blankDrawing, contextGuards, seriousPoint, numericPoint } from './pen/intent.js'
+import { gestureIsAction, reactionFor } from './visuals.js'
+import { conflicts, objectSlot, subjectCandidate } from './pen/naturalSubject.js'
+import { roomActivity } from './pen/placeUse.js'
+import { namingFragment } from './namingOrigin.js'
+import { illustrationCue, inkSetting, livedAside, prefersSubject, presentedWord, unpicturedForeground, literalTopic, spokenStep, spreadDrawing, repeatsAction, sceneFigure } from './pen/library.js'
+import { barePrintAction, isSharedMoment } from './pen/momentInSpeech.js'
+import { isLiveGesture } from './pen/liveGesture.js'
+import { afterGesture, landing, landingEvidence, possibleHandoff, sameOpening } from './pen/gestureArrival.js'
+import { sketchablePlate } from './motion/plateInk.js'
+import { repeatKey, sameTurnKey, outsideTitles } from './motion/utterance.js'
+import { directWorkflow, documentInspection } from './motion/workflow.js'
+import { measurePair } from './motion/measurePair.js'
 import { seriesFor } from './series.js'
 import { nativeTheme } from './visualIdentity.js'
-import { pictureFor, spokenQuestion } from './motion/album.js'
+import { canWriteMark, pictureFor, retainedPicture, spokenQuestion } from './motion/album.js'
 import { isSubject } from './motion/partScore.js'
-import { deferStockPrint, reserveText } from './illustrationLexicon.js'
-import { localPrints } from './inkArt.js'
-import { literalNameLead, motionPanel } from './motionScore.js'
+import { quotationEligible } from './motion/score.js'
+import { backgroundUse, deferStockPrint } from './illustrationLexicon.js'
+import { avoidSubstitute } from './sourceMedia.js'
+import { objectArt, staticIllustrationLabel } from './fieldIllustrations.js'
+import { catalogue, localPrints, plates } from './inkArt.js'
+import { panelNameLead, motionPanel, ownedQuotation } from './motionScore.js'
 import { excerptNumber } from './publicMap.js'
 import { enclose, fitAddition, packTrees } from './fieldPacking.js'
 import { routeConnections } from './fieldWires.js'
@@ -102,16 +122,49 @@ const replaceablePrint = (p) => p.autoPhoto && localPrints.has(p.image) && !p.po
 // A spoken excerpt can drop a final full stop. Keep the underlying record
 // intact but don't print the same sentence twice or reserve two rows for it.
 // Questions, emphasis, numbers and all other differences remain significant.
-function panelCaption({ text, detail }) {
+export function panelCaption({ text, detail }) {
   if (typeof detail !== 'string' || detail === text) return ''
   if (typeof text === 'string' && text &&
     (detail === text + '。' || text === detail + '。')) return ''
   return detail
 }
-function measurePanel(item, narrated=false) {
+// When AI is the tool, keep the drawing of the actual work. Reuse
+// the same disambiguation as the visible panel. Never free space for
+// artwork from a longer, hidden sentence or replace an authored image.
+const tasks = new Set(['receipt', 'wallet', 'search', 'captions', 'dialogue', 'workspace', 'program'])
+function showTask(item) {
+  if (item.image !== plates.ai || item.manual || item.manualPhoto || item.candidate ||
+      item.approved || item.visuallyChecked || item.author || item.provider || item.source ||
+      item.credit || item.license || item.reviewed || item.automatic === false) return false
+  const art = objectArt({ ...item, kind: 'note', panel: true, label: item.text })
+  return tasks.has(art?.kind)
+}
+
+const printTerms = new Map(catalogue.map(art => [art.src, art.tags]))
+function backdropPrint(item) {
+  if (!item.text || item.autoPhoto !== true || item.manual || item.manualPhoto || item.approved ||
+      item.reviewed || item.candidate || item.source || item.credit || item.author || item.license ||
+      item.provider || item.visuallyChecked) return false
+  let matched = false
+  const frame = elapsedResult(item.text)
+  for (const word of printTerms.get(item.image) || []) {
+    if (!word || word.length < 2) continue
+    for (let at = item.text.indexOf(word); at >= 0; at = item.text.indexOf(word, at + 1)) {
+      const inside = frame && at >= frame.start && at + word.length <= frame.end
+      const tail = item.text.slice(at + word.length)
+      if (!inside && !(frame && inkSetting(word, tail)) && !backgroundUse(item.text.slice(0, at), tail)) return false
+      matched = true
+    }
+  }
+  return matched
+}
+
+function measurePanel(item, narrated=false, simple=false) {
   // Hand-picked originals and remote results keep their own slots. Only the
   // automatic stock fallback yields to a specific drawing or its veto.
-  if (replaceablePrint(item) && deferStockPrint(item.text, item.detail)) {
+  if (replaceablePrint(item) && (item.dictatedName || item.paperBlank ||
+      (narrated && simple && backdropPrint(item)) || showTask(item) || deferStockPrint(item.text, item.detail) ||
+      !staticIllustrationLabel(item.text, item.detail))) {
     const { image, autoPhoto, ...point } = item
     item = point
   }
@@ -152,16 +205,21 @@ function measurePanel(item, narrated=false) {
     return { ...item, kind:'note', label:item.text, w:640, h:339.2, font:25.6, panel:true, visual:'performance' }
   if (!reserved && item.performance && !item.poster)
     return { ...item, kind:'note', label:item.text, w:800, h:424, font:32, panel:true, visual:'performance' }
+  // Choose a mount before any request, without seeing its result, credit
+  // or pixels. In a spoken map use more of the leaf for short captions.
+  const scenery = !!(reserved && narrated && simple && !item.hasNotes &&
+    !item.tag && !item.sceneLabel && !item.annotation && !caption &&
+    !item.listPart && !item.opening && item.text && glyphs(item.text) <= 20)
   const width = reserved ? 556 : 480
   if (item.visual === 'formula' && item.formula) return measureFormula(item, width)
   const label = item.text || ''
   const size = glyphs(label)
-  const font = size > 32 ? 27 : size > 18 ? 29 : 32
+  const font = scenery ? (size > 14 ? 27 : 30) : size > 32 ? 27 : size > 18 ? 29 : 32
   const series = item.mark?.kind === 'series' ? item.mark.values : null
-  const lines = textLines(label, Math.floor((series ? 432 : 282) / (1.08 * font)))
+  const lines = textLines(label, Math.floor((scenery ? 202 : series ? 432 : 282) / (1.08 * font)))
   const header = textLines(item.visualLabel || item.sceneLabel || item.tag, series ? 16 : 10)
   const body =
-    Math.max(reserved ? 170 : 132, Math.ceil(lines * font * 1.35 + 43 + (header - 1) * 27)) +
+    Math.max(scenery ? 273 : reserved ? 170 : 132, Math.ceil(lines * font * 1.35 + 43 + (header - 1) * 27)) +
     (series ? 12 + series.length * 33 : 0)
   const detail = caption
   const extra = detail ? 24 + textLines(detail, 18) * 30 : 0
@@ -172,6 +230,7 @@ function measurePanel(item, narrated=false) {
     kind: 'note',
     panel: true,
     // Keep reserved media out of compact text lists and full-page performances.
+    ...(scenery && { scenery: true }),
     ...(reserved && { visual: 'art', performance: undefined, actorId: undefined }),
     mark: item.mark || null,
     bar: null,
@@ -237,7 +296,7 @@ function formulaIsland(b, weight) {
   const { w, h } = enclose(nodes)
   return { id: b.id, nodes, hub, w, h, equation: formula.id }
 }
-function makeIsland(b, weight, modern, links, mode, narrated = false) {
+function makeIsland(b, weight, modern, links, mode, narrated = false, simple = false) {
   if (
     modern &&
     b.groups.length === 1 &&
@@ -247,9 +306,24 @@ function makeIsland(b, weight, modern, links, mode, narrated = false) {
     b.groups[0].items.slice(1).every((item) => item.visual === 'variable')
   )
     return formulaIsland(b, weight)
+  const paper = modern && narrated && simple && !b.arc && !b.collection
+  const relationIds = paper && new Set((links || []).filter(e=> e.kind !== 'reference' && e.kind !== 'timeline')
+    .flatMap(e=>[e.from,e.to]))
   function measureGroup(g) {
+    const excluded = paper && new Set(relationIds)
+    if (paper) for (const item of g.items) {
+      if (item.visualLabel || item.tag || item.replyTo || item.hasNotes || item.artSlot ||
+          panelNameLead(item,item.text,g.label || b.label) ||
+          (panelCaption(item) && !/^片段\s*\d+$/u.test(g.label || b.label))) excluded.add(item.id)
+    }
+    const ink = mapInk(paper ? g.items : [], excluded)
     if (modern) return g.items.map(item => {
-      const panel = measurePanel(item,narrated)
+      const panel = measurePanel(item,narrated,simple)
+      applyMapInk(panel,item,ink)
+      if (panel.penKey || panel.paired) {
+        panel.narratedExcerpt = true
+        return panel
+      }
       // After promotion, a numbered excerpt can move beneath a semantic
       // chapter. Keep its actual art and footprint there as well.
       if (narrated && !panel.artSlot && /^片段\s*\d+$/u.test(g.label || b.label) && motionPanel(panel)) {
@@ -367,7 +441,172 @@ function sizeNarration(node) {
   node.h = glyphs(node.label) > 22 || glyphs(node.detail) > 25 ? 266 : 230
 }
 
-function excerptBlock(b, index, modern, narrated = false) {
+// Choose pen marks from the same public words in the chronological map and
+// after regrouping. Keep generated keys ephemeral. A real asset, a sourced
+// chart or an authored relationship always has first claim on its space.
+// An empty receipt has no numbers to reveal. While introducing the
+// physical stationery, show its drawing. The first amount, operation,
+// linked detail or live preview restores the original structured object.
+function bareReceipt(shot) {
+  return shot?.kind === 'receipt' && shot.action === 'introduce' &&
+    !shot.main && !shot.expected && !shot.statedTotal && !shot.items?.length &&
+    !shot.lookup && shot.inspectIndex == null && !shot.picture && !shot.flip &&
+    !shot.priorCount && !shot.changed?.length && !shot.relabelled?.length &&
+    !/(?:金额|总额|合计|价格|明细|账目|数字|交易|一共|一笔|核对|查找|检查|细看|放大|展开|打开|原件|凭证|含税|[0-9０-９])/u.test(shot.phrase)
+}
+
+// This projection may release a protected performance before mapInk.
+// Carry a veto only. Never copy the print or the previous source text.
+const heldScene = Symbol('source already occupied')
+const heldPrint = Symbol('print present before projection')
+const printPoint = new Set(['id','text','role','detail','performance'])
+
+// New foreground decisions are limited to plain public excerpts. A
+// protected slot may already have lost its performance during projection.
+const ordinaryFields = new Set(['id','text','role','detail','cue','speaker','speakerId','who','final','performance'])
+// planField decorates every plain line before either window sees it.
+// Only the matched pair is inert. Keep every other property as a veto.
+function plainFields(item, allowed) {
+  const planned = item.visual === 'text' && item.mark === null
+  return Object.keys(item).every(k => allowed.has(k) ||
+    (planned && (k === 'visual' || k === 'mark')) ||
+    (allowed === ordinaryFields && k === 'generated' && item.generated === false))
+}
+function mapInk(items, excluded, trail) {
+  const pairs = new Set()
+  const pen = new Map()
+  const figures = new Map()
+  const echoes = new Set()
+  const emphasis = new Map()
+  const used = new Set()
+  const actors = new Set(items.map(item=>item.actorId).filter(Boolean))
+  for (const item of items) {
+    const prior = trail?.last
+    if (trail) trail.last = undefined
+    if (actors.has(item.id) || excluded?.has(item.id)) continue
+    if (item.hasNotes || item.listPart || item.artSlot || item.formula || item.mark || item.variable ||
+        item.poster || item.generated || (item.sceneLabel && !spokenStep(item)) || item.ordinal || item.actorId) continue
+    const row = replaceablePrint(item) ? { ...item, image: undefined } : item
+    if (measurePair(row) && glyphs(row.text) <= 42) {
+      pairs.add(item)
+      continue
+    }
+    // Resolve local media once for this projection. A temporary print
+    // cannot displace a literal drawing or acquire a second owner.
+    const shot = row.performance
+    const slip = bareReceipt(shot)
+    const printAction = shot?.kind==='print' && plainFields(item,printPoint) && barePrintAction(item,shot)
+    if (shot && ((!slip && !printAction && shot.kind !== 'spread') || shot.id !== row.id || shot.owner !== row.id ||
+        shot.source !== row.text || shot.phrase !== row.text || shot.live || shot.manual ||
+        shot.feeling || shot.cover || shot.picture === 'scroll' || shot.items?.length)) continue
+    if (glyphs(row.text) > 31 || !row.text || row.mood || row.dictatedName) continue
+    const open = trail && !item.holdPenSubject && !trail.veto.has(item) && item[landing] !== false && !item[heldScene] &&
+      plainFields(item,ordinaryFields) &&
+      (!shot || (shot.action === 'introduce' && shot.label === shot.word && shot.accent === shot.word &&
+        !artWithheld(shot) && Object.keys(shot).every(k => leadFields.has(k))))
+    const source = row.detail || row.text
+    const question = typeof source === 'string' && /[?？]/u.test(source) && /[?？]/u.test(outsideTitles(source))
+    // A room anchoring a complete activity keeps its plate. Let the
+    // plate validate the predicate before a participant can take over.
+    // Carry only the local veto to the drawing pass, never the neighbour.
+    if (shot?.picture === 'book' && roomActivity(shot.word,row.text)) {
+      if ((trail && !open) || panelCaption(row)) figures.set(item, {...shot, paperQuiet:true})
+      continue
+    }
+    if (question && !open) continue
+    // The extractor may have kept just the opening question. Offer the
+    // complete public quotation as a unit or keep the old card intact.
+    const label = question && row.role === 'question' ? row.detail : row.text
+    if (!label || (question && label.length > 31)) continue
+    const panel = {...row, panel:true, kind:'note', label, w:640,
+      [landing]:prior && landingEvidence(prior,row)}
+    const replay = sameOpening(prior,row)
+    const cue = illustrationCue(panel, replay ? undefined : used, open && question)
+    if (item[heldScene] && isSharedMoment(cue?.id)) continue
+    if (open && !question && !item[heldPrint] && shot?.word && Array.isArray(shot.items) &&
+        (!cue || cue.word === shot.word) && row.text.includes('一') &&
+        !blankDrawing(row) && staticIllustrationLabel(row.text, row.detail)) {
+      const word = unpicturedForeground(row, shot)
+      // Only the very same automatic scene can yield its own space.
+      const automatic = word && pictureFor(row.text)
+      if (automatic?.word === shot.word && automatic.picture === shot.picture &&
+          !pictureFor(word) && !objectArt({ kind:'note', panel:true, label:word }) &&
+          !catalogue.some(art => art.tags?.includes(word))) emphasis.set(item, word)
+    }
+    if (!cue || (printAction && cue.id!==printAction) || (slip && !['invoice','receiptRoll'].includes(cue.id))) continue
+    const figure = open && shot && sceneFigure(row, cue)
+    if (!figure && !cue.landed && shot?.picture && shot.picture !== 'verse' &&
+        !prefersSubject(cue,shot,row.text,open ? row : undefined)) continue
+    if (prior && ((replay && cue.id===prior.id) || (cue.landed && prior.done))) {
+      trail.last = prior
+      echoes.add(item)
+      continue
+    }
+    if (trail) trail.last = afterGesture(prior,row,cue)
+    if (figure) figures.set(item, figure)
+    else pen.set(item,cue)
+    used.add(cue.id)
+  }
+  return { pairs, pen, figures, echoes, emphasis }
+}
+function applyMapInk(n, item, {pairs, pen, figures, echoes, emphasis}) {
+  delete n.paired
+  delete n.penKey
+  delete n.penWord
+  delete n[landing]
+  delete n[heldScene]
+  delete n[heldPrint]
+  delete n[objectSlot]
+  if (figures.has(item) && n.performance && n.label === item.text) {
+    n.performance = figures.get(item)
+  } else if (pairs.has(item) || pen.has(item) || echoes.has(item)) {
+    delete n.performance
+    delete n.image
+    delete n.autoPhoto
+    delete n.folio
+    if (echoes.has(item)) {
+      n.paperBlank = true
+      n.visual = 'text'
+      return
+    }
+    if (pairs.has(item)) n.paired = true
+    else {
+      n.penKey = pen.get(item).id
+      n.penWord = pen.get(item).word
+      if (n.role === 'question') n.label = n.detail
+      if (pen.get(item).landed) n[landing] = pen.get(item)[landing]
+    }
+    n.w = n.paired ? 640 : 632
+    n.h = n.paired ? 300 : glyphs(n.label) > 22 ? 314 : 280
+    n.visual = 'text'
+  } else if (emphasis.has(item) && n.performance && n.label === item.text) {
+    // Consume only the measured automatic scene. Keep all hit boxes.
+    const word = emphasis.get(item)
+    const text = typeSpread(n, true)
+    Object.assign(n, text, {performance: {...text.performance, word, label:word, accent:word}})
+  }
+}
+
+function excerptBlock(b, index, modern, narrated = false, simple = false, trail) {
+  const items = b.groups.flatMap((g) => g.items)
+  const ink = mapInk(narrated && simple && /^片段\s*\d+$/u.test(b.label) &&
+    b.groups.length === 1 && !b.groups[0].label ? items : [], undefined, trail)
+  const {pairs, pen} = ink
+  // Only a generated subject tab can yield to the pair. Authored titles,
+  // document photos, reservations and directed links keep their role.
+  // speakingMap can already have released the original actor. The
+  // generated title then lives on the branch while its performance no
+  // longer lives on the point. Compare only the published ink word.
+  const subject = items.length === 1 && pen.get(items[0])?.word
+  const partOfSubject = b.subjectTitle && subject && subject !== b.subjectTitle &&
+    subject.includes(b.subjectTitle) && items[0].text.includes(subject)
+  const paintedTitle = b.subjectTitle && (b.subjectTitle === subject || partOfSubject &&
+    items[0].text.indexOf(b.subjectTitle) === items[0].text.lastIndexOf(b.subjectTitle))
+  if (paintedTitle || !partOfSubject && b.subjectTitle && items.some(p => p.performance?.label === b.subjectTitle &&
+      (pairs.has(p) || pen.has(p) || (simple && narrated && !p.actorId &&
+        (p.performance.kind === 'receipt' && !p.performance.items?.length ||
+          p.performance.kind === 'idea' && p.text?.replace(/[。！!]$/u,'') === b.subjectTitle)))))
+    b = { ...b, subjectTitle: undefined }
   const ring = Math.floor(Math.sqrt(index))
   const step = index - ring * ring
   const u = Math.min(ring, step),
@@ -388,11 +627,20 @@ function excerptBlock(b, index, modern, narrated = false) {
     y: 0,
   }
   const nodes = [hub]
-  const items = b.groups.flatMap((g) => g.items)
   const horizontal = narrated || items.length > 1
   let top = horizontal ? 0 : hub.h / 2 + 52
   for (const item of items) {
-    const n = modern ? measurePanel(item,narrated) : measureNote(item, null, false)
+    const n = modern ? measurePanel(item,narrated,simple) : measureNote(item, null, false)
+    applyMapInk(n,item,ink)
+    // An illustrated excerpt may already have its exact headline on the
+    // adjacent navigation node. In that case give this space to the full
+    // sentence. Leave the source, hit target and overview label intact.
+    const shot = n.performance
+    delete n.sharedTitle
+    if (narrated && shot?.kind === 'spread' && shot.picture && shot.picture !== 'verse' &&
+      !shot.cover && !shot.feeling && !shot.live && b.subjectTitle &&
+      b.subjectTitle === shot.word && shot.word === shot.label && shot.phrase?.includes(shot.word))
+      n.sharedTitle = true
     // The animation belongs to the point's permanent footprint. Reserving
     // it at layout time keeps selection, routing and overview in agreement.
     if (narrated && n.actorId && !item.hasNotes) {
@@ -402,7 +650,7 @@ function excerptBlock(b, index, modern, narrated = false) {
       const aside = n.feeling?.word
       const note = aside && !n.label.includes(aside) ? aside + '　' + n.label : n.label
       n.h = Math.max(78, textLines(note, 19) * 36 + 34)
-    } else if (narrated && !n.artSlot && motionPanel(n)) sizeNarration(n)
+    } else if (!n.penKey && !n.paired && narrated && !n.artSlot && motionPanel(n)) sizeNarration(n)
     Object.assign(n, {
       x: horizontal ? (hub.w + n.w) / 2 + 102 : 0,
       y: top + n.h / 2,
@@ -455,7 +703,35 @@ function treeGrid(blocks) {
 }
 // Keep the speaker's public quotation in the same 800x424 frame even
 // after topic promotion. Do not add a semantic performance to a question.
-function spokenPage(item, index) {
+function spokenPage(item, index, chapter, title, guard, sober, reactions, adjacent) {
+  // A switch to the full page must not restore a vetoed picture.
+  if (automaticLead(item)) {
+    const rejected = disownedExcerpt(item)
+    if (rejected || item.paperProof || guard?.paperProof ||
+        (blankDrawing(item) && (guard || sober || !reactions || !keepAlternative(item, title)))) {
+      if (!rejected && !guard && !item.paperProof && !item.paperSober && !sober &&
+          spokenEmphasis(item, title)) return typeSpread(item, false)
+      const { performance, ...point } = item
+      return { ...point, paperBlank: true, paperQuiet: true }
+    }
+  }
+  // A screened source can already have lost its stock image. Do not
+  // turn that absence into a quotation with a seal.
+  if (item.paperBlank || item.paperProof) return item
+  const shot = item.performance
+  if (reactions && !sober && !guard && !adjacent?.has(item) && !item.paperSober &&
+      !item.paperQuiet && !item.holdPenSubject && plainFields(item, ordinaryFields) &&
+      ['garden', 'river'].includes(shot?.picture) && shot.kind === 'spread' &&
+      shot.action === 'introduce' && shot.id === item.id && shot.owner === item.id &&
+      shot.source === item.text && shot.phrase === item.text && !shot.layout &&
+      Object.keys(shot).every(k => leadFields.has(k)) && !artWithheld(shot) && !blankDrawing(item)) {
+    const cue = illustrationCue({ ...item, kind: 'note', panel: true, w: 640, label: item.text })
+    const figure = cue && sceneFigure(item, cue)
+    if (figure) return { ...item, performance: figure }
+  }
+  // A new line that contains only a name belongs on the lettering plate.
+  // With its original lead still in the same sentence we can quote it.
+  if (namingFragment(item.text) && (!item.detail || namingFragment(item.detail))) return item
   if (!['claim', 'question'].includes(item.role) || item.performance || item.actorId ||
     item.artSlot || item.image || item.poster || item.formula || item.variable || item.mark || item.generated ||
     item.listPart || item.ordinal || item.hasNotes || item.private || item.withdrawn ||
@@ -466,8 +742,31 @@ function spokenPage(item, index) {
     id:item.id, owner:item.id, phrase:item.text, source:item.text, kind:'spread',
     action:'introduce', accent:'', label:'', word:'', picture:'verse', items:[],
     artSide:index % 2 ? 'left':'right', variant:question ? 'question':'quote',
+    ...(chapter && canWriteMark(item, question) && { writeMark: true }),
   }}
 }
+const publicSerial = b => b && b.groups.length===1 && !b.groups[0].label && !b.arc && !b.collection &&
+  Number(/^片段\s*(\d+)$/u.exec(b.label)?.[1])
+function adjacentVeto(branches) {
+  const veto = new WeakSet()
+  // Only inspect a neighbour for an actual tie or a possible question.
+  let prior, mayFocus, serial
+  for (const branch of branches) {
+    const number = publicSerial(branch)
+    if (!number || number !== serial + 1) prior = undefined
+    serial = number
+    if (!number) continue
+    for (const item of branch.groups[0].items) {
+      const possible = subjectCandidate(item)
+      if (prior && possible && conflicts(prior)) veto.add(item)
+      if (prior && mayFocus && conflicts(item)) veto.add(prior)
+      prior = item
+      mayFocus = possible
+    }
+  }
+  return veto
+}
+
 function buildBlocks(graph) {
   const modern = graph.engineVersion === 2
   const order = placeCores(graph, graph.slots)
@@ -475,16 +774,35 @@ function buildBlocks(graph) {
     (/^片段\s*\d+$/u.test(b.label) || excerptNumber(b.label)) && b.groups.every((g) => !g.label)
   const excerpts = graph.branches.length > 0 && graph.branches.every(chronological)
   const pages = !graph.simpleMotion && narratedMap(graph) && !graph.bridge && ['auto','talk'].includes(graph.sceneMode)
+  const reactions = graph.reactions !== false && graph.speakerReactions !== false
+  const adjacent = pages && reactions ? adjacentVeto(graph.branches) : null
+  // Only chronological public excerpts can share the previous gesture.
+  // No later turn can supply a gesture. An adjacent correction can
+  // only veto a new subject on the current projection.
+  const simple = graph.simpleMotion && !graph.bridge && ['talk', 'auto'].includes(graph.sceneMode)
+  const trail = modern && simple && narratedMap(graph) ? {veto:adjacentVeto(graph.branches)} : null
   const blocks = graph.branches.map((branch, i) => {
-    const b = pages ? { ...branch, groups:branch.groups.map(g=>({
-      ...g,items:g.items.map((item,j)=>spokenPage(item,i+j))
-    }))} : branch
+    const chapter = pages && typeof branch.label === 'string' && !!branch.label.trim() && !chronological(branch)
+    const guards = pages && branch.groups.some(g => g.items.some(automaticLead))
+      ? contextGuards(branch.groups.flatMap(g => g.items)) : null
+    const b = pages ? { ...branch, groups: branch.groups.map(g => {
+      const sober = guards && (seriousPoint(branch.label) || seriousPoint(g.label))
+      return { ...g, items: g.items.map((item, j) =>
+        spokenPage(item, i + j, chapter, branch.label, guards?.get(item.id), sober, reactions, adjacent)) }
+    }) } : branch
     // A single newly recognised concept must not reclassify every earlier
     // chronological excerpt or restart the presenter's spatial sequence.
-    if (excerpts || (modern && chronological(b))) return excerptBlock(b, order[b.id], modern, narratedMap(graph))
+    const serial = trail && publicSerial(b)
+    if (trail) {
+      if (!serial || serial!==trail.serial+1) trail.last = undefined
+      trail.serial = serial
+    }
+    if (excerpts || (modern && chronological(b))) return excerptBlock(b, order[b.id], modern, narratedMap(graph),
+      simple,serial ? trail : undefined)
     const weight = clamp(Number(graph.weights?.[b.id]) || 0, 0, 1)
     return {
-      ...makeIsland(b, weight, modern, graph.links, graph.sceneMode, narratedMap(graph)),
+      ...makeIsland(b, weight, modern, graph.links, graph.sceneMode, narratedMap(graph),
+        simple),
       ...slot(order[b.id]),
       index: order[b.id],
     }
@@ -797,15 +1115,19 @@ const groupedPlaces = new WeakMap()
 // The presenter may be reading the compact version of the same branch.
 // Map the on-screen position back to the published geometry once. Feeding
 // compact coordinates into the full layout directly accumulates a shift
-// on every unrelated revision. Measure just the selected branch.
+// on every unrelated revision. A branch beginning with the second gesture
+// needs the preceding handoff when re-measuring its actual footprint.
 function publishedPosition(graph, blocks, point, places) {
   if (!point || !(point.simple || point.hideScenes)) return point
   const branch = graph.branches.find((b) => b.id === point.owner)
   const block = blocks.find((b) => b.id === point.owner)
   if (!branch || (!block?.composed && !block?.hub.compact)) return point
-  const base = { ...graph, branches: [branch] }
+  const serial = point.simple && !point.hideScenes && publicSerial(branch)
+  const prev = serial && graph.branches[graph.branches.indexOf(branch)-1]
+  const pair = prev && publicSerial(prev)===serial-1 && possibleHandoff(prev.groups[0]?.items.at(-1))
+  const base = { ...graph, branches: pair ? [prev,branch] : [branch] }
   const compact = point.simple ? speakingMap(base, !point.hideScenes) : { ...base, narrated: false }
-  const visible = buildBlocks(compact).blocks[0]
+  const visible = buildBlocks(compact).blocks.at(-1)
   const rendered = visible.nodes.find((n) => n.id === point.id)
   const source = block.nodes.find((n) => n.id === point.id)
   if (!rendered || !source) return
@@ -822,8 +1144,14 @@ function publishedPosition(graph, blocks, point, places) {
 }
 // Publish only geometry for the *current* public IDs. Receivers can render
 // the exact same world without having observed any of its earlier revisions.
-export function stabilizeField(graph, previous, { lockedIds = [], fixedPoint } = {}) {
+export function stabilizeField(graph, previous, options = {}) {
   if (graph?.engineVersion !== 2) return graph
+  return measureAndPlace(graph, previous, options).graph
+}
+
+// A compact projection needs both the placement and these exact measurements.
+// Keep the blocks on this call stack only, never on the published graph.
+function measureAndPlace(graph, previous, { lockedIds = [], fixedPoint } = {}) {
   const prior = previous?.engineVersion === 2 ? previous : null
   const saved = groupedPlaces.get(prior) || new Map()
   const pending = new Map()
@@ -844,7 +1172,8 @@ export function stabilizeField(graph, previous, { lockedIds = [], fixedPoint } =
     places[b.id] = restored.place
     if (restored.parentPlace) places[restored.parent] = restored.parentPlace
   }
-  const { order, blocks } = buildBlocks({ ...graph, slots })
+  const measured = buildBlocks({ ...graph, slots })
+  const { order, blocks } = measured
   const next = {
     ...graph,
     slots: order,
@@ -853,25 +1182,190 @@ export function stabilizeField(graph, previous, { lockedIds = [], fixedPoint } =
     ),
   }
   if (pending.size) groupedPlaces.set(next, pending)
-  return next
+  return { graph: next, measured }
 }
 // Preserve a specific public illustration as a map card. Generic quotations
 // and naming pages have their own typography. Never re-use a stale drawing
 // when a correction changes the phrase or its public owner.
 function illustratedPoint(item, title) {
   const shot = item.performance
-  return shot?.kind === 'spread' && shot.id === item.id && shot.owner === item.id &&
+  return !item.paperBlank && shot?.kind === 'spread' && shot.id === item.id && shot.owner === item.id &&
     shot.picture && !['verse', 'scroll'].includes(shot.picture) && shot.word &&
     shot.phrase === item.text && shot.source === item.text && item.text?.includes(shot.word) &&
     !item.private && !item.withdrawn && !item.partial && !item.draft && !item.provisional &&
-    item.final !== false && !item.speakerReview && !item.formula && !item.mark && !item.variable &&
+    item.final !== false && !item.speakerReview && !item.captionCheck && !item.gapReview &&
+    !item.verifiedShort && !item.formula && !item.mark && !item.variable &&
     !item.generated && !item.listPart && !item.ordinal && item.role === 'claim' &&
-    !literalNameLead(item.text, item.detail, title) && !reserveText(item.text) && !spokenQuestion(item.text) &&
+    (shot.picture === 'ledger' || !numericPoint(item.text)) && literalTopic(shot.picture,item.text,shot.word,item.detail) &&
+    !panelNameLead(item, item.text, title) && retainedPicture(item.text, item.detail, shot) &&
     (!item.image || replaceablePrint(item))
+}
+// A new, text-only projection may consume an existing automatic lead.
+// Never accept a saved flag as authority, infer an accent, or repurpose
+// a manually assigned plate, a workbench, a linked actor or an edit.
+const leadFields = new Set(['id', 'owner', 'kind', 'action', 'word', 'label', 'accent', 'items',
+  'picture', 'variant', 'layout', 'artSide', 'phrase', 'source'])
+function automaticLead(item) {
+  const shot = item.performance
+  return shot?.kind === 'spread' && shot.action === 'introduce' && !!item.id && !artWithheld(item) &&
+    typeof item.text === 'string' && typeof item.detail === 'string' && !!panelCaption(item) &&
+    shot.id === item.id && shot.owner === item.id && shot.phrase === item.text && shot.source === item.text &&
+    item.role === 'claim' && (!item.image || replaceablePrint(item)) &&
+    !item.actorId && !item.manual && !item.manualPhoto && !item.live &&
+    !item.candidate && !item.source && !item.credit && !item.license && !item.author && !item.provider &&
+    !item.approved && !item.reviewed && !item.visuallyChecked && item.automatic !== false &&
+    !item.artSlot && !item.poster && !item.hasNotes && !item.edited && !item.dictatedName &&
+    !item.feeling && !item.mood && !artWithheld(shot) &&
+    Object.keys(shot).every(k => leadFields.has(k)) && Object.hasOwn(pictureNames, shot.picture) &&
+    Array.isArray(shot.items) && !shot.items.length && typeof shot.word === 'string' &&
+    shot.word.length >= 2 && shot.word === shot.label && shot.word === shot.accent &&
+    shot.picture !== 'scroll' && item.text.includes(shot.word) && shot.word !== item.text
+}
+function spokenEmphasis(item, title) {
+  return !item.paperQuiet && illustratedPoint(item, title) &&
+    (separateDenial(item.text, item.detail, item.performance.word) || framedPointWords(item))
+}
+// Only for an automatic, self-owned introduction. A new choice of
+// illustration or a hand gesture still requires the ordinary checks.
+function keepAlternative(item, title) {
+  return !item.paperSober && !item.paperQuiet && !item.sceneLabel && !item.holdPenSubject &&
+    illustratedPoint(item, title) && independentAlternative(item.text, item.detail, item.performance.word)
+}
+// This is a projection only. Never pass the original motif or detail to
+// a renderer that could use them to look up another drawing.
+function typeSpread(item, compact) {
+  const { image, autoPhoto, ...point } = item
+  const { id, owner, kind, action, items, phrase, source, word, label, accent } = point.performance
+  return { ...point, paperBlank: true, paperQuiet: true, performance: {
+    id, owner, kind, action, items, phrase, source, word, label, accent,
+    picture: 'verse', variant: 'emphasis', paperQuiet: true, ...(compact && { layout: 'map' }),
+  } }
 }
 // Keep the public points, images and links. A full-page performance otherwise
 // fills the camera with one actor and hides the parent of the spoken point.
-function speakingMap(graph, scenes) {
+// These booleans live only on the current public projection. A preceding
+// serious point can suppress a comic aside, never create one. Do not retain
+// hidden text, look ahead, or allow stored flags to grant permissions.
+function paperContext(graph, emphasis) {
+  const disabled = graph.reactions === false || graph.speakerReactions === false
+  const later = graph.speakerReactions === true && graph.reactions === false && Array.isArray(graph.spokenGestures)
+    ? new Set(graph.spokenGestures) : null
+  const branches = graph.branches.map(branch => {
+    const fallback = contextGuards(branch.groups.flatMap(g=>g.items))
+    return {
+      ...branch,
+      // Keep expressions on their own point. Before suppressing the
+      // performance remove any generated chapter label derived from it.
+      ...(branch.subjectTitle && /^片段\s*\d+$/u.test(branch.label) &&
+        branch.groups.some(g => g.items.some(p => p.performance?.kind === 'aside' &&
+          p.performance.label === branch.subjectTitle)) && { subjectTitle:undefined }),
+      groups: branch.groups.map(group => {
+        const chapter = seriousPoint(branch.label) || seriousPoint(group.label)
+        return {
+          ...group,
+          items: group.items.map(item => {
+            const local = fallback.get(item.id)
+            const lead = automaticLead(item)
+            const rejected = lead && disownedExcerpt(item)
+            const blank = !!(item.paperProof || local?.paperProof || rejected ||
+              (blankDrawing(item) && !(lead && !disabled && !chapter && !local?.paperSober &&
+                keepAlternative(item, branch.label))))
+            const held = blank || chapter || item.paperSober || local?.paperSober
+            // Apply the normal drawing checks again after field planning.
+            // A hand in fresh, complete speech can be drawn in isolation.
+            // A mood, background or old illustration cannot use this path.
+            const cue = !held && later?.has(item.id) && !item.holdPenSubject && !item.paperQuiet &&
+              !item.mood && !item.feeling && !item.image && !item.artSlot && !item.actorId &&
+              illustrationCue({...item,kind:'note',panel:true,w:640,label:item.text})
+            const quiet = held || (disabled && !(cue && isLiveGesture(cue.id,cue.word)))
+            if (!quiet && !blank) return item
+            const next = { ...item, paperQuiet: true, paperBlank: blank }
+            if (emphasis && blank && !chapter && !item.paperProof && !local?.paperProof &&
+                !item.paperSober && !local?.paperSober && !rejected && lead &&
+                spokenEmphasis(item, branch.label)) emphasis.add(next)
+            delete next.mood
+            // A speaker can name their own feeling in a screened replay. The
+            // automatic library stays quiet, even when the literal aside stays.
+            if (!blank && !chapter && !item.paperSober && !local?.paperSober &&
+                graph.speakerReactions === true && graph.reactions === false) return next
+            delete next.feeling
+            if (next.performance?.kind === 'aside') delete next.performance
+            else if (next.performance?.feeling) {
+              const { feeling, ...shot } = next.performance
+              next.performance = shot
+            }
+            return next
+          }),
+        }
+      }),
+    }
+  })
+  return { ...graph, branches }
+}
+// Only a fresh, self-owned quotation can replace a generic reaction.
+// Keep authored fields and all media out, even if a later step drops them.
+const objectFields = new Set([...ordinaryFields, 'mood', 'holdPenSubject'])
+const asideFields = new Set(['id','owner','kind','action','label','accent','phrase','source','items','feeling'])
+
+// A generic smile is a fallback. Only a fully spoken first-person gag
+// can take its place, and only when the original smile is reproducible
+// from this very line. An edited mood, another actor or any media wins.
+function specificSmile(item) {
+  if (item.mood !== 'happy' || item.role !== 'claim' || item.holdPenSubject ||
+      !plainFields(item,objectFields) || typeof item.detail !== 'string' ||
+      !item.text?.startsWith('我') || item.text.length > 31 || reactionFor(item.detail) !== item.mood) return
+  const { performance: shot, mood, ...point } = item
+  if (!shot || artWithheld(item) || artWithheld(shot) || blankDrawing(item)) return
+  if (shot.kind === 'aside') {
+    if (shot.id !== item.id || shot.owner !== item.id || shot.action !== 'introduce' ||
+        shot.source !== item.text || shot.phrase !== item.text || !Array.isArray(shot.items) || shot.items.length ||
+        !Object.keys(shot).every(k => asideFields.has(k)) || shot.feeling?.mood !== 'joy' ||
+        !Object.keys(shot.feeling).every(k => k === 'mood' || k === 'word') ||
+        !shot.label || !item.detail.includes(shot.label) ||
+        shot.accent !== shot.label || shot.feeling.word !== shot.label) return
+  } else if (!ownedQuotation(shot,item.id,item.text) || shot.label !== '' || shot.accent !== '' ||
+      shot.word !== '' || !Object.keys(shot).every(k => leadFields.has(k) || k === 'quotation')) return
+  const body = item.detail.replace(/^(?:哈{2,6}|嘿{2,5}|嘻{2,5})[，,、 \t]+/u,'').replace(/[。！!]+$/u,'')
+  if (body !== item.text) return
+  const cue = illustrationCue({...point, kind:'note', label:point.text, panel:true, w:640})
+  if (livedAside(cue?.id) && cue.word === point.text) return point
+}
+function quotationWord(item) {
+  const shot = item.performance
+  if (!plainFields(item, objectFields) || artWithheld(item) || artWithheld(shot) ||
+      shot.word !== '' || shot.label !== '' || shot.accent !== '' ||
+      !Object.keys(shot).every(k => leadFields.has(k) || k === 'quotation') ||
+      typeof item.detail !== 'string' ||
+      (item.mood && (!gestureIsAction(item.mood) || reactionFor(item.detail) !== item.mood))) return
+  return presentedWord(item)
+}
+// Keep only an existing document inspection. Recheck both visible captions
+// so a removed step, an assigned plate or a stale actor cannot revive it.
+const deskStep = new Set([...ordinaryFields, 'actorId'])
+const deskFields = new Set(['id', 'owner', 'kind', 'action', 'label', 'accent', 'items',
+  'source', 'phrase', 'steps', 'previousSteps', 'priorCount', 'priorMain', 'priorFlip'])
+function inspectedDocument(item, group) {
+  const shot = item.performance
+  if (shot?.kind !== 'document' || shot.owner !== item.id || item.actorId || shot.source !== item.text ||
+      !shot.accent || shot.items?.length || !Object.keys(shot).every(k => deskFields.has(k))) return false
+  const step = shot.id === item.id ? item : group.items.find(p => p.id === shot.id)
+  if (!step || (step !== item && (step.actorId !== item.id || step.performance)) ||
+      shot.phrase !== step.text || documentInspection(step.text) !== shot.accent) return false
+  const pair = step === item ? [item] : [item, step]
+  if (pair.some(p => p.role !== 'claim' || !plainFields(p, deskStep) || blankDrawing(p) ||
+      typeof p.detail !== 'string' || repeatKey(p.detail) !== repeatKey(p.text))) return false
+  const check = directWorkflow(pair).at(-1)
+  return check?.kind === 'document' && check.id === shot.id && check.owner === item.id &&
+    check.action === shot.action && check.label === shot.label && check.accent === shot.accent
+}
+function speakingMap(graph, scenes, quotations) {
+  let quoteVeto
+  const plain = scenes && narratedMap(graph) && graph.theme === 'ink' && !graph.bridge &&
+    ['auto', 'talk'].includes(graph.sceneMode)
+  const keepText = quotations && plain
+  // Use object identity for this pass only, never a saved id or flag.
+  const emphasis = keepText ? new WeakSet() : null
+  if (scenes && narratedMap(graph) && !graph.bridge) graph = paperContext(graph, emphasis)
   let activeId = graph.activeId
   // Data-bearing objects belong to the map in every motion mode. Replacing
   // them by the last sentence loses the earlier rows and their relationships.
@@ -881,6 +1375,7 @@ function speakingMap(graph, scenes) {
     for (const group of b.groups) for (const p of group.items)
       if (!p.artSlot && !p.poster && !p.hasNotes &&
         ((!p.image && isSubject(p.performance) && p.performance.owner === p.id) ||
+          (plain && publicSerial(b) && inspectedDocument(p, group)) ||
           (!graph.bridge && illustratedPoint(p, b.label)))) owners.add(p.id)
   const branches = graph.branches.map((branch) => ({
     ...branch,
@@ -888,12 +1383,52 @@ function speakingMap(graph, scenes) {
       ...group,
       items: group.items.map((item) => {
         if (!item.performance && !item.actorId) return item
+        if (emphasis?.has(item)) return typeSpread(item, true)
+        if (plain && item.mood === 'happy' && publicSerial(branch) &&
+            graph.reactions === true && graph.speakerReactions === true &&
+            !(quoteVeto ??= adjacentVeto(graph.branches)).has(item)) {
+          const smile = specificSmile(item)
+          if (smile) return smile
+        }
         if (owners.has(item.id)) {
           const { image, autoPhoto, ...point } = item
-          return { ...point, performance: { ...item.performance, layout: 'map' } }
+          // A contextual veto is projection-only. Pass no neighbouring text
+          // or permissions to a plate when resolving its optional pen art.
+          if (image || autoPhoto) point[heldPrint] = true
+          // The planner marked an automatic library image, which this
+          // projection just released. A real picture still keeps its slot.
+          if (point.visual === 'image' && point.mark === null && replaceablePrint(item))
+            point.visual = 'text'
+          const performance = { ...item.performance, layout: 'map' }
+          if (item.paperQuiet && performance.kind === 'spread') performance.paperQuiet = true
+          return { ...point, performance }
         }
         if (owners.has(item.actorId) && !item.artSlot) return item
         const { performance, actorId, ...point } = item
+        if (performance?.kind==='print' || performance?.picture==='river') point[heldScene] = true
+        // Dropping a spread with a different owner or source cannot turn
+        // the remaining excerpt into a free slot for a replacement pen.
+        if (performance?.kind === 'spread' && performance.picture && performance.picture !== 'verse' &&
+            (performance.id !== item.id || performance.owner !== item.id || performance.source !== item.text ||
+             performance.phrase !== item.text || !item.text?.includes(performance.word))) point.paperBlank = true
+        // Releasing an assigned role for text layout cannot turn it into
+        // evidence for an interaction. Carry only the veto, never its text.
+        if (actorId || (performance && (performance.manual || performance.live || performance.cover ||
+            performance.image || performance.artSlot || performance.items?.length || artWithheld(performance) ||
+            performance.action==='revise' || performance.owner!==item.id))) point[landing] = false
+        if (plain && !actorId && !item.artSlot && ownedQuotation(performance, item.id, item.text) &&
+            quotationEligible(branch, group, item)) {
+          quotations?.set(item.id, performance)
+          const word = publicSerial(branch) ? quotationWord(item) : undefined
+          if (word !== undefined) {
+            if (!word || item.holdPenSubject || (quoteVeto ??= adjacentVeto(graph.branches)).has(item))
+              point.paperBlank = true
+            else {
+              delete point.mood
+              point[objectSlot] = word
+            }
+          }
+        }
         if (!item.artSlot && item.id === graph.activeId && performance?.id &&
             (!graph.livePointId || graph.livePointId === graph.activeId) && !graph.shortFocus)
           activeId = performance.id
@@ -905,10 +1440,153 @@ function speakingMap(graph, scenes) {
     activeId = graph.activeId
   return { ...graph, narrated: scenes && graph.narrated, simpleMotion: true, branches, activeId }
 }
+// An older snapshot may go straight to print, without re-running the
+// selectors. Remove only known automatic art. A supplied page, a manual
+// drawing, a credited result and the footprint of a lookup stay intact.
+function sourceSnapshot(p) {
+  const shot = p.performance
+  // A previously automated spread can lose ownership after an edit.
+  // A stale shot must not skip all source checks simply because it no
+  // longer qualifies as a fresh introduction. Keep assigned art intact.
+  if (shot?.kind === 'spread' && shot.action === 'introduce' && shot.id === p.id &&
+      !shot.manual && !shot.live && !shot.cover && !shot.quotation && !shot.image &&
+      !shot.artSlot && !shot.items?.length && !p.actorId && !p.manualPhoto && !p.poster &&
+      !p.artSlot && (!p.image || replaceablePrint(p)) && p.detail && shot.source && shot.phrase &&
+      (p.edited || p.manual || shot.owner !== p.id || shot.source !== p.text || shot.phrase !== p.text) &&
+      blankDrawing(p)) {
+    const { performance, ...point } = p
+    return { ...point, paperBlank: true, paperQuiet: true }
+  }
+  // Text projections are never inputs. Reopening must start from the
+  // original automatic decision, not from a previous frame's permission.
+  if (shot?.kind === 'spread' && shot.picture === 'verse' && shot.variant === 'emphasis' &&
+      !shot.manual && !p.manual && !p.image && !p.artSlot) {
+    const { performance, ...point } = p
+    return { ...point, paperBlank: true, paperQuiet: true }
+  }
+  // Old maps can retain an automatic illustration from before the name
+  // was promoted. It must not displace the literal spelling notice.
+  // Keep explicitly assigned art, linked objects and saved user choices.
+  if (namingFragment(p.text) && shot && shot.id === p.id && shot.owner === p.id &&
+      !p.actorId && !p.manual && !p.manualPhoto && !p.generated && !p.image &&
+      !p.artSlot && !p.poster && !p.hasNotes && !shot.manual && !shot.live &&
+      !shot.cover && !shot.image && !shot.artSlot && !shot.items?.length &&
+      shot.action === 'introduce' && !shot.statedTotal && !shot.main) {
+    const point = { ...p }
+    delete point.performance
+    return point
+  }
+  const spread = shot?.kind === 'spread' && !shot.manual && !shot.cover &&
+    shot.id === p.id && shot.owner === p.id
+  const slot = p.artSlot
+  const local = (p.autoPhoto === true || p.pendingPrint || slot?.state === 'fallback') &&
+    p.image && localPrints.has(p.image)
+  if ((!spread && !local) ||
+      (!avoidSubstitute(p.text) && !avoidSubstitute(p.detail) && !namingFragment(p.text))) return p
+  const point = {...p, paperBlank:true, paperQuiet:true}
+  if (spread) delete point.performance
+  if (!local) return point
+  const interim = slot?.kind === 'photo' && p.pendingPrint === true && slot.state === 'pending' &&
+    Object.keys(slot).every(k => ['kind','state','wrapAt'].includes(k))
+  const fallback = slot?.state === 'fallback' && ['photo','illustration'].includes(slot.kind) &&
+    slot.credit === '本机贴图' &&
+    Object.keys(slot).every(k => ['kind','state','wrapAt','credit'].includes(k))
+  const automatic = (!slot && p.autoPhoto === true) || (p.autoPhoto === undefined && (interim || fallback))
+  delete point.autoPhoto
+  if (!automatic || p.poster || p.generated || p.generatedBy || p.manual || p.manualPhoto || p.hasNotes ||
+      p.automatic === false || p.source || p.credit || p.license || p.author || p.provider ||
+      p.approved || p.reviewed || p.visuallyChecked || p.candidate) return point
+  delete point.image
+  delete point.pendingPrint
+  if (fallback) {
+    point.artSlot = {...slot, state:'empty'}
+    delete point.artSlot.credit
+  }
+  return point
+}
+// A previous projection may still own an illustration when a public
+// point loses permission. Discard cached rendering instructions before
+// *any* layout path, including static maps and full-scene exports.
+function recheckArt(graph) {
+  let dropped = false
+  const branches = graph.branches.map(b => {
+    let changed = false
+    const groups = b.groups.map(g => {
+      let dirty = false
+      const items = g.items.map(p => {
+        if (!artWithheld(p)) {
+          const checked = sourceSnapshot(p)
+          if (checked !== p) dirty = changed = dropped = true
+          return checked
+        }
+        const point = {...p, paperBlank:true, paperQuiet:true}
+        for (const k of ['mood','feeling','penKey','penWord','performance','artSlot',
+          'image','autoPhoto','generated','poster','actorId']) delete point[k]
+        dirty = changed = dropped = true
+        return point
+      })
+      return dirty ? {...g,items} : g
+    })
+    return changed ? {...b, subjectTitle:undefined, groups} : b
+  })
+  return dropped ? {...graph,branches} : graph
+}
+// A full spread and a fallback pen card can contain exactly the same
+// illustration. Suppress only the latter, after measuring both cards.
+// Do not rotate to a different picture or change any public source.
+function repeatedInk(graph,byId) {
+  let last, serial
+  for (const b of graph.branches) {
+    const number = Number(/^片段\s*(\d+)$/u.exec(b.label)?.[1])
+    if (!number || number!==serial+1) last=undefined
+    serial=number
+    if (!number || b.groups.length!==1 || b.groups[0].label) {
+      last=undefined
+      continue
+    }
+    for (const point of b.groups[0].items) {
+      if (artWithheld(point)) continue
+      const n = byId.get(point.id)
+      if (!n?.compact || n.role!=='claim' || n.label!==point.text || !n.label ||
+          n.image || n.artSlot || n.actorId || n.paired || n.replyTo || n.manual || n.hasNotes ||
+          n.performance?.manual || n.performance?.live || n.performance?.cover || blankDrawing(point)) {
+        last=undefined
+        continue
+      }
+      const turn = sameTurnKey(point.detail || point.text,point.text)
+      if (last && last.speakerId===point.speakerId &&
+          last.speaker===point.speaker && last.who===point.who) {
+        const old = last.node
+        const id = last.turn===turn && !n.performance &&
+          (old.penKey || (sketchablePlate(old.performance) && spreadDrawing(old.performance)?.[0]))
+        // An explicit "look again" can repeat even the exact same sentence.
+        const exact = id && (!n.penKey || (n.penKey===id && !illustrationCue(n,new Set([id]))))
+        if (!n[landing] && (exact || (old.penKey && repeatsAction(n,old.penKey)))) {
+          delete n.penKey
+          delete n.penWord
+          if (n.performance) {
+            delete n.performance
+            delete n.sharedTitle
+            n.visual='text'
+          }
+          n.paperBlank = true
+          continue
+        }
+      }
+      last={turn,node:n,speakerId:point.speakerId,speaker:point.speaker,who:point.who}
+    }
+  }
+}
 export function layoutField(graph, {scenes = true, simpleMotion = false} = {}) {
-  if (simpleMotion && graph.engineVersion === 2) graph = stabilizeField(speakingMap(graph, scenes))
-  else if (!scenes && narratedMap(graph)) graph = stabilizeField({...graph, narrated:false})
-  const { order, blocks, excerpts } = buildBlocks(graph)
+  if (graph?.engineVersion === 2 && graph.branches) graph = recheckArt(graph)
+  // Keep the public reference only for this layout pass. Size and pack the
+  // text before associating the action, so it never allocates an art panel.
+  const quotations = simpleMotion && scenes ? new Map() : null
+  const placed = simpleMotion && graph.engineVersion === 2
+    ? measureAndPlace(speakingMap(graph, scenes, quotations))
+    : !scenes && narratedMap(graph) ? measureAndPlace({ ...graph, narrated: false }) : null
+  if (placed) graph = placed.graph
+  const { order, blocks, excerpts } = placed?.measured || buildBlocks(graph)
   const modern = graph.engineVersion === 2
   const placements =
     (modern && graph.placements) || stablePlaces(blocks, null, [], graph.links, graph.sceneMode)
@@ -923,6 +1601,9 @@ export function layoutField(graph, {scenes = true, simpleMotion = false} = {}) {
       n.index = b.index
       n.x = anchor + (b.composed ? 1 : side) * n.x
       n.y += y
+      const quote = quotations?.get(n.id)
+      if (quote && !n.paired && !n.penKey && n.kind === 'note' && n.panel && !n.performance && n.label === quote.phrase)
+        n.performance = { ...quote, layout: 'map' }
       nodes.push(n)
       // The local tree records ownership, independent of semantic edges.
       // A collection is a navigational grouping, not a claim of causality.
@@ -968,7 +1649,7 @@ export function layoutField(graph, {scenes = true, simpleMotion = false} = {}) {
   if (!nodes.length) {
     const title = graph.title || '现场记录'
     const hit = !graph.simpleMotion && narratedMap(graph) && !graph.cover && ['auto','talk'].includes(graph.sceneMode) &&
-      title.length <= 26 && pictureFor(title)
+      title.length <= 26 && !avoidSubstitute(title) && pictureFor(title)
     nodes.push({
       id: 'root',
       label: graph.title || '现场记录',
@@ -1009,6 +1690,8 @@ export function layoutField(graph, {scenes = true, simpleMotion = false} = {}) {
     })
   }
   const byId = new Map(nodes.map((n) => [n.id, n]))
+  if (simpleMotion && scenes && modern && narratedMap(graph) && !graph.bridge &&
+      ['auto','talk'].includes(graph.sceneMode)) repeatedInk(graph,byId)
   const known = new Set(),
     valid = []
   // An explicit relationship carries more information than an island's

@@ -20,3 +20,37 @@ export function isQuestion(text) {
       /^(?:请问|为什么|怎么会|能否|是否|是不是|可不可以|能不能|会不会|要不要)/u.test(line))
   )
 }
+
+// These predicates only recognise the complete denial at a speech edge.
+// They never attribute speech, authorise a source or join different finals.
+const indirect =
+  /[“”「」『』"'‘’？?。；;！!\n]|如果|假如|假设|要是|可能|难道|何尝|为何|怎么|为什么|是否|能否|有无|是不是|有没有|会不会|该不该|可不可以|要不要|需不需要|谁(?:会|能|敢)?|据说|听说|有人说|[他她]们?说|转述|引述|引用|举例|比如|例如|原话是|不是没|不(?:是|会|能)?不|没(?:有)?不|(?:不(?:是|能|会|曾)?|没(?:有)?|未曾?|无法|难以|并非|无不)(?:表示|公开|直接)?(?:否认|反对|反驳)/u
+function edge(text) {
+  if (typeof text !== 'string') return ''
+  const s = text.trim().replace(/[，,。！!；;：:\s]+$/u, '')
+  return indirect.test(s) ? '' : s
+}
+
+const lead =
+  /(?:否认|反驳|反对|(?:没(?:有)?(?:人|能)?|未曾?|不(?:曾|能|敢|会|愿)?|无法|难以)(?:说|讲|宣(?:布|称)|声称|表示|要求|承诺|允许|同意|承认|赞成|接受|认为|觉得|断言|认定|证明|证实|保证|主张|批准|建议|决定))(?:过|了)?$/u
+export function denialLead(text) {
+  return lead.test(edge(text))
+}
+
+// A demonstrative explicitly points back to the statement. Match the
+// whole predicate so a question or the start of another word cannot pass.
+const reference =
+  /这(?:句话|一点|一说法|件事|(?:个|种|条|些|份)?(?:说法|结论|推断|判断|消息|通知|声明|观点|传闻|信息|推论))?|上(?:一|面那)句(?:话)?|刚才那句话/u
+const verdict =
+  /^(?:并)?(?:不(?:成立|对|正确|属实|准确|可靠|是事实)|有误|是(?:错(?:误)?的|假的|假消息|谣言|误传|错误))$/u
+const disagreement = /^我(?:们)?(?:并)?不(?:同意|接受|认可|赞成|相信|认同)$/u
+export function denialReply(text, { attached = false } = {}) {
+  const s = edge(text).replace(/^(?:但(?:是)?|不过|其实|然而)[，,\s]*/u, '')
+  // Only at a comma inside the same sentence may "I disagree" stand alone.
+  if (attached && disagreement.test(s)) return true
+  const target = reference.exec(s)
+  if (!target) return false
+  const end = target.index + target[0].length
+  if (target.index) return end === s.length && target[0] !== '这' && disagreement.test(s.slice(0, target.index))
+  return verdict.test(s.slice(end)) || (target[0] !== '这' && disagreement.test(s.slice(end)))
+}

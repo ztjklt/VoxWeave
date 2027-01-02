@@ -1,4 +1,5 @@
 import { allowDecoration } from './visuals.js'
+import { avoidSubstitute } from './sourceMedia.js'
 import { denied, sceneStrength } from './artPlan.js'
 import { systemFor } from './visualSystem.js'
 import { materialId } from './assetMemory.js'
@@ -95,13 +96,25 @@ export function searchCandidates(
     topicId,
   },
 ) {
-  const headline = printed(label)
-  const visible = printed([label, ...points].join('\n'))
-  if (!allowDecoration(visible) || denied.test(visible) || isFigurative(visible)) return []
+  // A tag on a shelf item does not identify an original or prove a photo.
+  // Filter the relevant point before scoring. Keep independent siblings
+  // available, as well as manual browsing and specifically chosen media.
+  if (avoidSubstitute(label)) return []
+  const full = printed([label, ...points].join('\n'))
+  if (!allowDecoration(full) || denied.test(full) || isFigurative(full)) return []
   const notes = records.filter((r) => !r.partial && r.final !== false).map((r) => printed(r.text))
   if (notes.some((t) => /不配图|不要(?:配图|放图|图片|上屏)|不放图|请勿展示|保密|不公开|别上屏|撤回/.test(t)))
     return []
-  const text = [visible, ...notes].join('\n')
+  const clues = notes.filter(t => !avoidSubstitute(t))
+  const usable = points.filter(p => !avoidSubstitute(p) && (clues.length === notes.length ||
+    clues.some(t => t.includes(printed(p).replace(/[。.!！]+$/u,'')))))
+  if (points.length && !usable.length) return []
+  const reserved = usable.length !== points.length || clues.length !== notes.length
+  points = usable
+  const headline = printed(label)
+  const visible = reserved ? printed([label, ...points].join('\n')) : full
+  if (reserved && (!allowDecoration(visible) || denied.test(visible) || isFigurative(visible))) return []
+  const text = [visible, ...clues].join('\n')
   const matches = []
   const term = printed(focus?.term || '')
   const fragments = points.map((p) => ({ p, normalized: printed(p), vector: topicVector([p, 1]) }))
@@ -179,7 +192,7 @@ export function searchCandidates(
       }))
       .filter((v) => v.weight)
       .sort((a, b) => b.weight - a.weight)[0]?.p
-    matches.push({ score, asset, label, anchor, manual, similarity })
+    if (!reserved || anchor) matches.push({ score, asset, label, anchor, manual, similarity })
   }
   return matches.sort((a, b) => b.score - a.score || Number(actionObject(b)) - Number(actionObject(a)))
 }

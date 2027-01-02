@@ -4,7 +4,7 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { WebSocketServer } from 'ws'
 import { lanAddress } from './remote.js'
-import { isFormulaTree, linkKey, mapLeaseMs, nodeKey } from './mapProtocol.js'
+import { isFormulaTree, linkKey, mapCoverGroup, mapCoverId, mapLeaseMs, nodeKey } from './mapProtocol.js'
 
 export const mapMaxPayload = 512 * 1024
 const privateIPv4 = (ip) => isIPv4(ip) && /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)
@@ -51,6 +51,7 @@ const nodeFields = new Set([
 ])
 const linkFields = new Set(['from', 'to', 'kind', 'label'])
 const receiptFields = new Set(['type', 'version'])
+const clearanceFields = new Set(['type', 'version', 'cover'])
 const mapFields = new Set(['title', 'focus', 'nodes', 'links'])
 function isSource(url) {
   if (!isText(url, 2048) || !/^https:\/\//i.test(url)) return false
@@ -246,6 +247,7 @@ export function attachMapRoom(host, address = lanAddress(), options = {}) {
   const lease = Math.min(options.leaseMs || mapLeaseMs, mapLeaseMs)
   const attempts = new Map()
   const members = new Set()
+  const covers = mapCoverGroup(send)
   const audience = new WebSocketServer({ noServer: true, maxPayload: 256 })
   let publishedAt,
     painted = 0,
@@ -269,6 +271,7 @@ export function attachMapRoom(host, address = lanAddress(), options = {}) {
   function end() {
     if (closed) return
     closed = true
+    covers.close()
     map = null
     clearTimeout(expiration)
     clearTimeout(renewal)
@@ -322,13 +325,22 @@ export function attachMapRoom(host, address = lanAddress(), options = {}) {
     }
     if (!['publish', 'blackout'].includes(msg.type) || !Number.isSafeInteger(msg.version)) return end()
     if (msg.version <= version) return
+    if ('cover' in msg && (msg.type !== 'blackout' || !mapCoverId(msg.cover))) return end()
+    covers.cancel()
     renew()
     const previous = map,
       base = version
     version = msg.version
     publishedAt = receivedAt
     map = msg.type === 'publish' && isPublicMap(msg.map) ? msg.map : null
-    broadcast(previous && map ? mapDelta(previous, map, base, version) : snapshot())
+    if (map) for (const peer of members) covers.expose(peer)
+    if (msg.cover) {
+      // A late join receives only the already-empty snapshot. It never
+      // inherits a previous socket's challenge or place in the count.
+      const peers = new Set(members)
+      broadcast({ ...snapshot(), cover: msg.cover })
+      covers.begin(peers, version, msg.cover, lease)
+    } else broadcast(previous && map ? mapDelta(previous, map, base, version) : snapshot())
     if (!map && msg.type === 'publish') send({ error: '公开画布格式不符，已暂停观众显示' })
   })
   http.on('upgrade', (req, socket, head) => {
@@ -346,7 +358,10 @@ export function attachMapRoom(host, address = lanAddress(), options = {}) {
       peer.on('error', () => peer.terminate())
       peer.on('close', () => {
         clearTimeout(deadline)
-        if (members.delete(peer) && !closed) count()
+        if (members.delete(peer) && !closed) {
+          covers.leave(peer)
+          count()
+        }
       })
       peer.once('message', (raw, binary) => {
         const join = !binary && parse(raw)
@@ -380,6 +395,12 @@ export function attachMapRoom(host, address = lanAddress(), options = {}) {
           }
           if (--budget < 0) return peer.close(4001, 'rate limit')
           const msg = !isBinary && parse(bytes)
+          if (msg?.type === 'cleared') {
+            if (!hasOnly(msg, clearanceFields) || !mapCoverId(msg.cover) || !Number.isSafeInteger(msg.version))
+              return peer.close(4001, 'read only')
+            if (!expired() && !map && msg.version === version) covers.accept(peer, msg)
+            return
+          }
           if (msg?.type !== 'paint' || !hasOnly(msg, receiptFields) || !Number.isSafeInteger(msg.version))
             return peer.close(4001, 'read only')
           if (expired() || !map || version !== msg.version || version === painted || now - lastReceipt < 100)
@@ -389,6 +410,7 @@ export function attachMapRoom(host, address = lanAddress(), options = {}) {
           send({ paint: { version, ms: Math.round((now - publishedAt) * 10) / 10 } })
         })
         members.add(peer)
+        if (map) covers.expose(peer)
         peer.send(JSON.stringify(snapshot()))
         count()
       })

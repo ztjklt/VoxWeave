@@ -41,6 +41,20 @@ export function reopenedBudget(value) {
   return value === undefined ? { ...liveBudget(), paused: true, needsLimit: true } : pausedBudget(value)
 }
 
+// A version is an earlier point in this same canvas. Only a later ledger
+// which accounts for every known attempt can replace it. A downgrade or
+// divergent counters leave the trace readable but never reopen a paid lane.
+export function versionBudget(version, working) {
+  const prior = pausedBudget(version)
+  const current = pausedBudget(working)
+  if (!prior || (prior.needsLimit && !prior.invalid)) return current || prior
+  if (current && !prior.invalid && !current.needsLimit && current.limit === prior.limit &&
+      current.earlierUnknown === prior.earlierUnknown &&
+      liveKinds.every(key => current.counts[key] >= prior.counts[key])) return current
+  const known = usedLive(current) > usedLive(prior) ? current : prior
+  return { ...known, invalid: true }
+}
+
 // Only a missing ledger can start a new, explicitly finite allowance.
 // A known, damaged or exhausted ledger must not be reset this way.
 export function startRestoredBudget(budget, limit) {

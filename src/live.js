@@ -1,3 +1,6 @@
+import { startsExchange } from './pen/actionScope.js'
+import { unavailable } from './motion/utterance.js'
+import { reportPending, reportText } from './reportPolicy.js'
 import { reportSource, reportMarkdown } from './ai.js'
 import { publicReport } from './publicReport.js'
 import { branches, createMap, coverFor } from './model.js'
@@ -6,6 +9,7 @@ export * from './outlineText.js'
 import { symbolFor } from './visuals.js'
 import { overviewNodes } from './overview.js'
 import { spokenExcerpt } from './spokenExcerpt.js'
+import { directFinal, recordedSubject } from './spokenSubject.js'
 import { isImageProvider } from './artProvider.js'
 
 export function liveMap(session, positions = {}, layout = 'landscape') {
@@ -215,6 +219,9 @@ export function collect(outline, record, records, ref) {
   const next = outline.slice()
   const room = record.recorded || next.length < 80
   const { point: excerpt, label: subject, boundary } = chosen
+  // A quoted name or a pending spelling is still in the journal, but a
+  // detached naming phrase cannot establish the speaker's own heading.
+  if (subject && !directFinal(record, records, ref)) return outline
   const name = (typeof record.speaker === 'string' && record.speaker) || '记录'
   const last = next.at(-1)?.excerptClosed ? null : next.at(-1)
   // A spoken name is only a heading when the words occur literally in this
@@ -223,11 +230,41 @@ export function collect(outline, record, records, ref) {
     if (room) next.push({ label: subject, spokenTopic: true, points: [excerpt] })
     return next
   }
-  if (record.recorded && last?.spokenTopic && last.points.length < 6 && excerpt.includes(last.label)) {
+  if (record.recorded && last?.spokenTopic && last.points.length < 6 && excerpt.includes(last.label) &&
+      (subject || recordedSubject(outline, record, records, ref)) === last.label) {
     if (!last.points.includes(excerpt)) next[next.length - 1] = { ...last, points: [...last.points, excerpt] }
     return next
   }
-  if (!last || boundary || last.from !== name || last.points.length >= 3) {
+  // A full paragraph should not turn an adjacent verbatim repeat into a
+  // second owner. Retain both transcript rows; never merge across a turn,
+  // review, heading, explicit break, or merely similar shortened excerpt.
+  if (record.recorded && !boundary && !subject && last?.from === name &&
+      last.points.length >= 3 && last.points.at(-1) === excerpt &&
+      Number.isSafeInteger(ref) && ref >= 1 && Array.isArray(last.pointSources) && Array.isArray(records)) {
+    const source = last.pointSources.at(-1)
+    const clean = r => r?.recorded && !r.imported && !r.replayed && !reportPending(r) &&
+      reportText(r.text) && r.text.trim().replace(/。$/u, '') === excerpt
+    const aligned = last.pointSources.length === last.points.length &&
+      last.points.every((_, i) => {
+        const n = last.pointSources[i]
+        return Number.isSafeInteger(n) && n >= 0 && n < ref && !!records[n] &&
+          (!i || last.pointSources[i - 1] < n)
+      })
+    if (aligned && ref <= records.length && clean(record) &&
+        (ref === records.length || (clean(records[ref]) && records[ref].speaker === record.speaker))) {
+      let i = ref
+      while (i > source && clean(records[i - 1]) && records[i - 1].speaker === record.speaker) i--
+      if (i === source) return outline
+    }
+  }
+  // Do not wait for the fourth line and then move a published point.
+  // A literal transfer can use the next paragraph's first slot. Keep
+  // repeated text, imported slides and incomplete utterances unchanged.
+  const exchange = last?.points.length === 2 && last.from === name && record.recorded === true &&
+    !boundary && !subject && !last.points.includes(excerpt) && !record.imported && !record.replayed &&
+    !record.typed && !unavailable(record) && record.text.trim().replace(/[。！.!]$/u, '') === excerpt &&
+    startsExchange(excerpt) && directFinal(record, records, ref)
+  if (!last || boundary || exchange || last.from !== name || last.points.length >= 3) {
     if (!room) return next
     let serial = next.length + 1,
       label

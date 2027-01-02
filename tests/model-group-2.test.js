@@ -22,7 +22,7 @@ const source = (text) => ({
 })
 const entry = (text, quote = text) => ({ ref: 4, text, quote })
 const answer = (...points) => ({ label: '项目进度', points })
-test('测试模型组-2 只在服务端支持且三方都可用时成为默认值，保留手选与本地模式', () => {
+test('测试模型组-2 只在服务端支持且三方都可用时可选，仍需手选', () => {
   assert.equal(routes.writer.options[group2], groupName)
   assert.equal(Object.hasOwn(vendors, group2), false)
   assert.ok(isCloud(group2))
@@ -33,7 +33,8 @@ test('测试模型组-2 只在服务端支持且三方都可用时成为默认�
     assert.equal(usable(status, group2), false)
   }
   for (const mode of ['voice', 'file', 'text']) {
-    assert.equal(routesFor(available, mode).writer, group2)
+    assert.equal(routesFor(available, mode).writer, 'deepseek')
+    assert.equal(routesFor(available, mode, { writer: group2 }).writer, group2)
     assert.equal(routesFor(available, mode, { writer: 'excerpt' }).writer, 'excerpt')
   }
   assert.deepEqual(liveOptions(group2, true), {

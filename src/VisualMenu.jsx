@@ -101,7 +101,7 @@ export function VisualMenu({ expanded, toggle, visuals, setVisuals, showExample,
           </div>
           {[
             ['emphasis', '突出反复提及的主题', TrendingUp],
-            ['reactions', '情绪与动作插画', Smile],
+            ['reactions', '情绪插画与趣味图', Smile],
             ['scenes', '随讲场景', Trees],
             ['motion', '播放动效与 GIF', Clapperboard],
           ].map(([key, title, Icon]) => (

@@ -1,4 +1,5 @@
 import { ModalLayer } from './ModalLayer'
+import { inputNotice } from './inputStartup.js'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   AudioLines,
@@ -134,11 +135,21 @@ export function Header({
   startLive,
   exitLive,
   capturing,
+  spoken,
   handset,
   poster,
   visualMenu,
   runCommand,
 }) {
+  const opening = inputNotice(capturing)
+  const listening = !!capturing && capturing.startsWith('正在收音')
+  const [justOpened, indicateOpening] = useState(false)
+  useEffect(() => {
+    indicateOpening(listening)
+    if (!listening) return
+    const timer = setTimeout(() => indicateOpening(false), 2500)
+    return () => clearTimeout(timer)
+  }, [listening])
   return (
     <header className="app-header">
       <div className="left-head">
@@ -233,12 +244,18 @@ export function Header({
             <span>返回首页</span>
           </button>
         ) : capturing ? (
-          <span className="rec-dot">
+          <span className="rec-dot" data-input={opening?.title}
+            title={opening?.detail} role="status">
             {capturing.startsWith('导入') || capturing === '读取中'
               ? '转写中'
-              : capturing === '正在收音'
-                ? '收音中'
-                : capturing}
+              : listening
+                ? justOpened && !spoken ? '可以讲话了' : '收音中'
+                : opening ? (
+                  <>
+                    <span className="input-title">{opening.title}</span>
+                    <span className="input-short">{opening.short}</span>
+                  </>
+                ) : capturing}
           </span>
         ) : null}
         {visualMenu}

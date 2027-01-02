@@ -1,0 +1,437 @@
+/* Numbered slips sit in screen space. Keep the card hit boxes at their real
+   coordinates, along with the two location marks and any approved media. */
+.field-root[data-index-rest][data-simple-motion]:has(~ .field-reading-index[data-ink-list])
+  .field-layer .field-node:not(.is-cover):not(:has(img)):not([data-locator]) {
+  box-shadow: none;
+  background: color-mix(in srgb, var(--f-color) 5%, transparent);
+  border-radius: 24% 14% 21% 11% / 16% 24% 13% 8%;
+}
+/* Chronology remains a dotted thread at any zoom. A scaled SVG dash
+   can disappear entirely between two distant, thumbnail-sized chapters. */
+.field-root[data-index-rest][data-simple-motion][data-map-directory] .field-wires [data-kind='timeline'] {
+  opacity: 1;
+}
+.field-root[data-index-rest][data-simple-motion][data-map-directory] .field-wires .ms-sequence {
+  stroke: var(--f-wire, #355f53);
+  /* The camera scales the entire SVG element from an outer HTML layer.
+     Size the dots in screen pixels only when the index has settled. */
+  stroke-width: clamp(1.35px, calc(var(--read-scale, 1) * 1.4px), 13px);
+  stroke-dasharray: calc(var(--read-scale, 1) * 1.3px) calc(var(--read-scale, 1) * 4px);
+  stroke-opacity: .98;
+}
+.field-root[data-index-rest][data-simple-motion][data-map-directory] .field-wires .mind-wire > .ms-link.sketch-stroke {
+  stroke-width: clamp(1.2px, calc(var(--read-scale, 1) * 1.16px), 10px) !important;
+}
+.field-root[data-index-rest][data-simple-motion][data-map-directory] .field-wires [data-traced] .mind-wire > .ms-link.sketch-stroke {
+  stroke-width: clamp(1.7px, calc(var(--read-scale, 1) * 1.78px), 14px) !important;
+}
+.field-reading-index[data-ink-list] {
+  --directory-paper: #fbf9ef;
+  --directory-caption: #485d50;
+  --directory-rule: #d2cbb4;
+  --directory-active: #1e5648;
+  --directory-old: #993d27;
+  --bay: #225b4a;
+  --clay: #984831;
+  --lake: #2e6076;
+  --bark: #82541e;
+}
+.field-reading-index[data-ink-list][data-night] {
+  --directory-paper: #182a29;
+  --directory-caption: #cadad3;
+  --directory-rule: #495c51;
+  --directory-active: #99e5c9;
+  --directory-old: #ffb391;
+  --bay: #9ddfc4;
+  --clay: #ffb490;
+  --lake: #a8d5ee;
+  --bark: #efd499;
+}
+.field-reading-index[data-ink-list] [data-ink-tone="0"] { --stain: var(--bay); }
+.field-reading-index[data-ink-list] [data-ink-tone="1"] { --stain: var(--clay); }
+.field-reading-index[data-ink-list] [data-ink-tone="2"] { --stain: var(--lake); }
+.field-reading-index[data-ink-list] [data-ink-tone="3"] { --stain: var(--bark); }
+.field-reading-index .directory-wash {
+  color: var(--stain);
+  stroke-linejoin: round;
+  stroke-width: 1.06px;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.field-reading-index[data-ink-list] .field-index-pins [data-index-pin] {
+  color: var(--stain);
+  background: var(--directory-paper);
+  border: 1.6px solid currentColor;
+  border-radius: 46% 54% 41% 56% / 57% 44% 55% 42%;
+  font-weight: 730;
+}
+.field-reading-index[data-ink-list] .field-index-pins [data-index-pin]::before {
+  content: '';
+  position: absolute;
+  inset: -1px 0 0 -1px;
+  border-left: 1.2px solid;
+  border-bottom: 1px solid;
+  border-radius: 58% 39% 55% 47%;
+  transform: rotate(-12deg);
+  opacity: .66;
+  pointer-events: none;
+}
+.field-reading-index[data-ink-list] .field-index-pins [data-place="current"] {
+  background: var(--directory-active);
+  border-color: var(--directory-active);
+  color: var(--directory-paper);
+}
+.field-reading-index[data-ink-list] .field-index-pins [data-place="previous"] {
+  color: var(--directory-old);
+  border-radius: 16% 7% 19% 8%;
+  border-style: dashed;
+}
+.field-reading-index[data-ink-list] .field-index-pins [data-place="previous"]::before { content: none }
+.field-reading-index[data-ink-list] .field-index-box {
+  border-left: 0;
+  background:
+    linear-gradient(90deg, color-mix(in srgb,var(--directory-rule) 65%,transparent), transparent .26em),
+    var(--directory-paper);
+}
+.field-reading-index[data-ink-list] .field-index-box header {
+  border: 0;
+  position: relative;
+}
+.field-reading-index[data-ink-list] .field-index-box header > span {
+  font-family: 'Kaiti SC','STKaiti','KaiTi','Songti SC',serif;
+  font-size: 1.05em;
+  font-weight: 780;
+  color: var(--directory-active);
+  position: relative;
+}
+.field-reading-index[data-ink-list] .field-index-box header > span::after {
+  content: '';
+  position: absolute;
+  inset: auto -4% -.07em -1%;
+  height: .19em;
+  background: var(--bark);
+  opacity: .49;
+  clip-path: polygon(0 51%, 26% 14%, 77% 8%, 99% 26%, 91% 45%, 100% 59%, 98% 72%, 66% 71%, 2% 100%);
+}
+.field-reading-index[data-ink-list] .field-index-entry {
+  border: 0;
+  position: relative;
+}
+.field-reading-index[data-ink-list] .field-index-box header::after,
+.field-reading-index[data-ink-list] .field-index-entry::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: .27em;
+  right: .32em;
+  pointer-events: none;
+  background: var(--directory-rule);
+  height: 1.8px;
+  clip-path: polygon(0 46%, 8% 15%, 54% 27%, 94% 4%, 100% 45%, 93% 71%, 42% 79%, 6% 96%);
+}
+.field-reading-index[data-ink-list] .field-index-entry:nth-child(even)::after { transform: scaleX(-1); }
+.field-reading-index[data-ink-list] .field-index-entry > [data-index-item] > span {
+  color: var(--stain);
+  position: relative;
+  font-size: max(12px,.76em);
+  font-weight: 720;
+  line-height: 1.42;
+}
+.field-reading-index[data-ink-list] .field-index-entry > [data-index-item] > span::before {
+  content: '';
+  position: absolute;
+  inset: -.02em .01em;
+  background: currentColor;
+  opacity: .115;
+  border-radius: 55% 40% 59% 41% / 43% 49% 52% 64%;
+}
+.field-reading-index[data-ink-list] .field-index-entry[data-place] > [data-index-item] > span {
+  color: inherit;
+}
+.field-reading-index[data-ink-list] .field-index-entry[data-place="current"] {
+  border-radius: .29em .1em .28em .13em / .34em .24em .33em .16em;
+  background: color-mix(in srgb, var(--directory-active) 10%, transparent);
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .field-root[data-motion="true"][data-index-rest][data-canvas-motion="simple"] ~
+    .field-reading-index[data-ink-list] .field-index-box header > span::after {
+      transform-origin: left;
+      animation: directory-underline 440ms cubic-bezier(.23,.36,.22,1) both;
+  }
+}
+@keyframes directory-underline {
+  from { transform: scaleX(.04) }
+  to { transform: scaleX(1) }
+}
+/* Reuse the resting stamp. No second word match, extra image request,
+   animation replay or new copy of a manual or generated illustration. */
+.field-root[data-index-rest][data-map-directory] .field-layer
+  .field-node[data-directory-plate]:not(:has(img)) :is(.pen-stamp[data-pen],.directory-plate) {
+  visibility: visible;
+  display: block;
+  position: absolute;
+  inset: 4% 5%;
+  width: 90%;
+  height: 92%;
+  max-height: 92%;
+  max-width: 90%;
+  margin: 0;
+  transform: none;
+  pointer-events: none;
+}
+.field-root[data-index-rest][data-map-directory][data-simple-motion] .field-layer
+  .field-node[data-directory-plate]:has(.pen-stamp,.directory-plate) {
+  background: color-mix(in srgb, var(--f-surface) 91%, var(--f-color));
+  box-shadow: none;
+}
+.field-root[data-index-rest][data-map-directory][data-simple-motion] .field-layer
+  .field-node[data-directory-plate]:has(.pen-stamp) .ms-score {
+  position: relative;
+}
+.directory-plate { display:none; }
+.field-root[data-index-rest][data-map-directory] .field-layer
+  .field-node[data-directory-plate] .album-paper:has(.pen-stamp) {
+  position: static;
+  transform: none;
+  overflow: visible;
+  contain: none;
+}
+/* An exact word from this public note, at screen scale. Keep the original
+   index legible even when no complete word fits on the miniature. */
+.field-reading-index[data-ink-list] .field-index-pins .directory-word {
+  position: absolute;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  transform: translate(-50%, -50%);
+  color: var(--stain);
+  font-family: 'Kaiti SC', STKaiti, KaiTi, 'PingFang SC', sans-serif;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: normal;
+  white-space: nowrap;
+  pointer-events: none;
+  border-radius: .25em;
+  text-shadow: 0 0 .18em var(--directory-paper);
+}
+
+/* Match the actual branch number. The margins already belong to the map,
+   so a bookmark never moves any branch or shortens the reading column. */
+.field-reading-index .directory-tabs {
+  position: absolute;
+  inset: 0 auto 0 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.field-reading-index .directory-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  border: 0;
+  padding: 0;
+  color: var(--stain);
+  font-family: 'Kaiti SC', STKaiti, KaiTi, 'PingFang SC', sans-serif;
+  font-weight: 600;
+  line-height: 1.22;
+  white-space: nowrap;
+  background: transparent;
+  opacity: 1;
+}
+.field-reading-index .directory-tab:disabled {pointer-events: none}
+.field-reading-index .directory-tab:enabled:hover {
+  border-radius: 15% 6% 14% 7%;
+  background: color-mix(in srgb, var(--stain) 7%, transparent);
+}
+.field-reading-index .directory-tab > span {
+  position: relative;
+  text-shadow: 0 0 .25em var(--directory-paper), 0 0 .35em var(--directory-paper);
+}
+.field-reading-index .directory-tab > span::after {
+  content: '';
+  position: absolute;
+  inset: auto -2px -.16em 0;
+  height: .31em;
+  background: currentColor;
+  opacity: .19;
+  border-radius: 66% 12% 45% 6%;
+  transform: rotate(-2deg);
+}
+.field-reading-index .directory-tab small {
+  margin-right: .38em;
+  font: 670 .77em/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.field-reading-index .directory-tab > .directory-plate {
+  display: block;
+  width: 100%;
+  height: 2.45em;
+  margin: -.13em auto 0;
+  flex: none;
+}
+
+/* At thumbnail scale an empty card outline looks like a second control.
+   Leave the real pointer surface and both location outlines in place. */
+.field-root[data-index-rest][data-simple-motion]:has(~ .field-reading-index[data-compact-map])
+  .field-layer .field-node:not(.is-cover):not(:has(img)):not([data-locator]):not([data-directory-plate]) {
+  background: transparent;
+  box-shadow: none;
+}
+.field-reading-index .directory-tab[data-shape] {
+  line-height: 1.18;
+  gap: 1px;
+}
+.field-reading-index .directory-tab[data-shape] > * {
+  pointer-events: none;
+}
+.field-reading-index .directory-tab[data-shape="both"] {
+  flex-direction: row;
+  gap: 4px;
+}
+.field-reading-index .directory-tab[data-shape] > .directory-plate {
+  width: 2.3em;
+  height: 2.02em;
+  margin: 0;
+}
+.field-reading-index .directory-tab[data-shape] small {
+  font-size: max(12px, .78em);
+  color: var(--stain);
+}
+.field-reading-index .directory-tab[data-shape="stamp"] > span {
+  line-height: 1;
+  font-family: system-ui, sans-serif;
+}
+.field-reading-index .directory-tab[data-shape="stamp"] small {
+  display: block;
+  margin: 0;
+}
+.field-reading-index .directory-tab[data-shape="stamp"] > span::after {content: none}
+.field-reading-index .directory-tab[data-waypoint] small {
+  text-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+.field-reading-index .directory-tab[data-waypoint="current"] small {
+  background: var(--directory-active);
+  border-radius: 38% 24% 32% 18%;
+  box-shadow: 0 0 0 1.5px var(--directory-active);
+  color: var(--directory-paper);
+}
+.field-reading-index .directory-tab[data-waypoint="previous"] small {
+  color: var(--directory-old);
+  outline: 1px dashed currentColor;
+  outline-offset: 1px;
+}
+.field-reading-index .directory-tab[data-shape="quote"] > span,
+.field-reading-index .directory-tab[data-shape="fold"] > span {
+  display: flex;
+  align-items: center;
+  line-height: 1.25;
+  color: var(--directory-active);
+}
+.field-reading-index .directory-tab[data-shape="fold"] > span {
+  flex-direction: column;
+}
+.field-reading-index .directory-tab[data-shape="quote"] > span::after {
+  bottom: -.06em;
+  transform: rotate(-.8deg);
+}
+.field-reading-index .directory-tab[data-shape="fold"] small {
+  margin: 0 0 .32em;
+}
+.field-reading-index[data-compact-map] .directory-tab[data-waypoint="previous"] > span {
+  color: var(--directory-old);
+}
+.field-reading-index[data-compact-map][data-night] .directory-tab[data-waypoint] {
+  border-radius: .28em;
+  background-color: var(--directory-paper);
+  text-shadow: none;
+}
+.field-reading-index[data-compact-map][data-night] .directory-tab[data-waypoint] > span {
+  text-shadow: none;
+}
+.field-reading-index .directory-tab[data-echo],
+.field-reading-index .field-index-entry[data-echo] {
+  background-color: color-mix(in srgb, var(--stain) 13%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--stain);
+}
+.field-reading-index .field-index-pins [data-echo] {
+  box-shadow: 0 0 0 1px var(--directory-paper), 0 0 0 2px var(--stain);
+}
+
+.field-reading-index .field-index-entry [data-index-item] > .directory-plate {
+  display: block;
+  margin-inline-start: auto;
+  flex: 0 0 2.12em;
+  height: 2em;
+  width: 2.12em;
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .field-reading-index .field-index-entry [data-index-item] > .directory-plate { display: none; }
+}
+
+/* Complete quotes below their branch, sharing its ink colour and location.
+   The same public layout works for the non-interactive guest. */
+.field-reading-index .index-branches {
+  min-width: 0;
+  padding-left: .78em;
+  padding-right: .32em;
+}
+.field-reading-index .index-branches > button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: .4em;
+  height: var(--branch-step);
+  width: 100%;
+}
+.field-reading-index .index-branches > button > svg:first-child {
+  flex: 0 0 2.1em;
+  width: 2.1em;
+  height: 100%;
+  color: var(--stain);
+  overflow: visible;
+}
+.index-branches > button > svg:first-child path {
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+.field-reading-index .index-branches .index-words {
+  font-family: 'Kaiti SC', STKaiti, KaiTi, 'Songti SC', serif;
+  font-size: 1.07em;
+  font-weight: 550;
+  line-height: 1.38;
+  white-space: nowrap;
+}
+.field-reading-index .index-branches em {
+  font-style: normal;
+  color: var(--stain);
+  font-weight: 660;
+  background: linear-gradient(174deg, transparent 66%, color-mix(in srgb, currentColor 12%, transparent) 68% 89%, transparent 90%);
+}
+.field-reading-index .index-branches .directory-plate {
+  position: static;
+  display: block;
+  flex: none;
+  width: min(3.15em, var(--branch-step));
+  height: min(3em, var(--branch-step));
+  margin-left: auto;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-reading-index:not([data-low]) .index-branches > button > svg:first-child path {
+    stroke-dasharray: 1;
+    animation: directory-branch-enter .42s ease-out both;
+  }
+}
+@keyframes directory-branch-enter {
+  from { stroke-dashoffset: 1 }
+  to { stroke-dashoffset: 0 }
+}
+@media (forced-colors: active) {
+  .field-reading-index .index-branches .directory-plate { display: none; }
+}

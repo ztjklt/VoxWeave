@@ -1,0 +1,43 @@
+/* This is the end of the existing wire, underneath the paper. The dense
+   directory hides the real sheets and keeps the original boundary dot. */
+.field-wires .ledger-ink-port path {
+  stroke-width: clamp(.55px, calc((var(--read-scale, 1) - 1) * 1.15px), 4px);
+  stroke-linejoin: round;
+}
+.field-wires .ledger-ink-port circle { display: none; }
+.field-wires .ledger-ink-port path[data-ledger-brace] {
+  stroke-width: 2.2px;
+  opacity: .76;
+}
+.field-root[data-map-directory][data-index-rest] .ledger-ink-port {
+  & path { display: none; }
+  & circle { display: inline; }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* Only the guided forward stroke has a travelling nib. Its removal
+     hands the last few millimetres to the paper in the same sketch beat. */
+  .field-root[data-motion='true'][data-canvas-motion='simple']:not([data-frozen])
+  .field-layer[data-following] .field-wires [data-traced] {
+    & .ledger-ink-port [data-reach] {
+      transform-box: fill-box;
+      transform-origin: left center;
+    }
+    &[data-growing='play']:has(> .mind-wire > .mind-touch) .ledger-ink-port [data-reach] {
+      transform: scaleX(.04);
+    }
+    &:not([data-growing], [data-edge]) .ledger-ink-port [data-reach] {
+      transition: transform 158ms cubic-bezier(.35,.12,.46,1);
+    }
+    & .ledger-ink-port [data-ledger-brace] { stroke-dasharray: 1; stroke-dashoffset: 0; }
+    &[data-growing='play']:has(> .mind-wire > .mind-touch) .ledger-ink-port [data-ledger-brace] {
+      stroke-dashoffset: 1;
+    }
+    &:not([data-growing], [data-edge]) .ledger-ink-port [data-ledger-brace] {
+      transition: stroke-dashoffset 270ms cubic-bezier(.28,.15,.45,1);
+    }
+    &:not([data-growing], [data-edge]) .ledger-ink-port [data-ledger-brace='1'] {
+      transition-delay: 56ms;
+    }
+  }
+}

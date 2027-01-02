@@ -1,5 +1,7 @@
+import { namingOnly } from './namingOrigin.js'
 // The selector runs locally. Only a short, visible description ever becomes a request.
 import { chartFor } from './outlineText.js'
+import { avoidSubstitute } from './sourceMedia.js'
 import { denied } from './artSafety.js'
 export { denied }
 import { confirmedBrief } from './engine/brief.js'
@@ -106,6 +108,8 @@ function eligibleRows(s, b, anchor) {
   )
     return null
   if (rows.length && !rows.some((r) => r.text.includes(clue || anchor))) return null
+  if (rows.some(r => avoidSubstitute(r.text)) &&
+      !rows.some(r => !avoidSubstitute(r.text) && r.text.includes(anchor))) return null
   // The next turn can withdraw a statement without being added to its outline.
   const last = refs?.length ? Math.max(...refs) : records.lastIndexOf(rows.at(-1))
   if (last < 0) return rows
@@ -165,7 +169,7 @@ function branchScene(s, b, index, stage, field) {
   // Never use a speaker name or a numbered transcript placeholder as a subject.
   const heading = b.from || /^(?:片段|原文片段|记录)\s*\d*$|·\d+$/u.test(label) ? '' : clean(label)
   if (
-    Object.hasOwn(stage.photos, label) ||
+    Object.hasOwn(stage.photos, label) || avoidSubstitute(heading) ||
     (reaction && !gestureIsAction(reaction.mood)) ||
     chartFor(points, label) ||
     !safe(clean([heading, ...points].join(' ')))
@@ -176,7 +180,7 @@ function branchScene(s, b, index, stage, field) {
   let best
   for (const anchor of points) {
     const point = field?.points.get(label)?.find((p) => p.text === anchor)
-    if (field && !point) continue
+    if ((field && !point) || avoidSubstitute(anchor) || namingOnly(anchor, label)) continue
     const text = clean(anchor)
     // The heading alone can survive an edit while its evidence disappears.
     if (
@@ -280,7 +284,7 @@ export function planArtwork(s, stage, localHits, field) {
     !localHits.has('') &&
     title.length >= 3 &&
     title.length <= 20 &&
-    safe(title) &&
+    safe(title) && !avoidSubstitute(title) &&
     titleClue &&
     /^[\p{Script=Han}a-zA-Z ·-]+$/u.test(title) &&
     !s.records?.some((r) => r.speaker?.length >= 2 && title.includes(r.speaker)) &&
@@ -362,8 +366,9 @@ export function planArtwork(s, stage, localHits, field) {
 
 // A delayed illustration may refer only to the published point. Never turn
 // an unspoken outline, a private note or an exact product image into a prompt.
-export function permittedArtwork(text) {
+export function permittedArtwork(text, photo = false) {
   return !!text && safe(clean(text)) &&
+    !avoidSubstitute(text, photo) &&
     !/不知道|不清楚|不确定|哪[个里座家种]|未核实|猜想|暂缓|截图|实拍|实物照|原件|原图|实测|原始记录|证据|图表|界面|二维码|校徽|标志|商标|logo|肖像|人脸|住址|地址|网址|私人|个人信息|未公开|原型图|报告单|仿制|复刻|发票|合同|凭证|稍后|暂不|以后再|先别/iu.test(text)
 }
 export const artOptOut = text => noExternal.test(text) ||

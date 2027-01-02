@@ -153,3 +153,19 @@ test('只有成功的公开图出现在节点，照片和示意图署名分开�
   assert.match(illustration, /Gemini 示意图/)
   assert.doesNotMatch(illustration, /实景照片|摄影者/)
 })
+
+test('短实景名随原句断行，等待、采用和本机贴图的字面不变，旧的非内置素材不能冒充贴图', () => {
+  const text = '这里是壶口瀑布'
+  for (const state of ['pending', 'ready', 'fallback']) {
+    const item = { ...version(state, 'photo'), text }
+    item.artSlot.wrapAt = 3
+    if (state === 'fallback') item.image = 'private:stale'
+    const html = render(item)
+    assert.match(html, /这里是<span class="field-photo-name">壶口瀑布<\/span>/)
+    assert.doesNotMatch(html, /private:stale/)
+    for (const bad of [1.3, -2, '两字', text.length]) {
+      item.artSlot.wrapAt = bad
+      assert.ok(render(item).includes(text))
+    }
+  }
+})

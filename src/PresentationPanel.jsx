@@ -13,8 +13,9 @@ import { Rehearsal } from './PresentationRehearsal.jsx'
 import { PresentationDoc } from './PresentationDoc.jsx'
 import { Artwork } from './Media.jsx'
 import { PresentationGrant } from './PresentationGrant.jsx'
-import { applyRecommendations, recheckGrants, releaseRecommendations, reviewProposal, reviewedPlan, toggleProposal } from './presentationGrant.js'
+import { applyRecommendations, recheckGrants, releaseRecommendations, reviewProposal, reviewedPlan, toggleProposal, toggleProposedImages } from './presentationGrant.js'
 import { recommendedCards } from './recommendedCards.js'
+import { imageChecks } from './imageReview.js'
 import { recommendedTerms } from './recommendedTerms.js'
 import { MaterialInbox } from './MaterialInbox.jsx'
 import './materialInbox.css'
@@ -29,6 +30,18 @@ import {
 import { archiveMessage } from './sessions.js'
 
 export { SpeakerNotes } from './SpeakerNotes.jsx'
+
+// Align only the scrollable document, never the window or the outer dialog.
+function revealReviewRow(row) {
+  if (!row?.isConnected) return
+  const body = row.closest('.presentation-body')
+  if (!body) return
+  const bounds = body.getBoundingClientRect()
+  const rect = row.getBoundingClientRect()
+  if (rect.top < bounds.top || bounds.bottom - rect.bottom < Math.min(340, bounds.height - rect.height)) {
+    body.scrollTop += rect.top - bounds.top - 5
+  }
+}
 
 export function PosterShelf({ cards, show, locked }) {
   const shown = cards.filter((c) => !c.visibility || c.visibility === 'manual' || c.visibility === 'auto')
@@ -71,6 +84,7 @@ export function PresentationPanel({
   canSummarize,
   supplements,
   fillSummary,
+  resumeCanvas,
   resetAccess,
   onLibraryLoad,
   draft,
@@ -82,6 +96,7 @@ export function PresentationPanel({
   busy,
   wait,
   showPoster,
+  spokenStop,
   locked,
 }) {
   const doc = useMemo(() => (raw.version === 2 ? raw : preparePresentation(raw)), [raw])
@@ -102,7 +117,7 @@ export function PresentationPanel({
   )
   const plan = reviewedPlan(review, suggestions)
   function toggleOne(group, index) {
-    const updated = toggleProposal(review, group, index)
+    const updated = group === 'batch' ? toggleProposedImages(review) : toggleProposal(review, group, index)
     setSelection(updated)
     edit(updated.doc)
   }
@@ -113,6 +128,46 @@ export function PresentationPanel({
   const picker = useRef(null)
   const [details, showDetails] = useState(false)
   const [view, setView] = useState('sections')
+  const checks = useMemo(() => imageChecks(doc), [doc])
+  const checking = view === 'checks'
+  const reviewNav = useRef(null)
+  const requestedImage = useRef(null)
+  const chaptersId = grantId + '-chapters'
+  const chapterNoteId = details && view === 'sections' && doc.sections.some((s) => s.manualOnly)
+    ? chaptersId + '-note'
+    : undefined
+  // Open at the requested controls. Editing, reflow and import updates must
+  // never reclaim focus or scroll a reader back to the top of the review.
+  function focusReview() {
+    const request = requestedImage.current
+    requestedImage.current = null
+    const tab = reviewNav.current?.querySelector('button[aria-pressed="true"]')
+    if (!tab || tab.disabled) return
+    if (checking && request && request.card === doc.cards[request.index] && checks.has(request.card)) {
+      const image = reviewNav.current.parentElement.querySelector(
+        '.pd-view-original[data-card-position="' + request.index + '"]')
+      if (image) {
+        image.focus({ preventScroll: true })
+        revealReviewRow(image.closest('.pd-row'))
+        return
+      }
+    }
+    const first = checking && !request && reviewNav.current.parentElement.querySelector('.pd-view-original')
+    const target = first || tab
+    target.focus({ preventScroll: true })
+    revealReviewRow(reviewNav.current)
+  }
+  React.useLayoutEffect(() => {
+    if (details) focusReview()
+  }, [details, checking])
+  function reviewImages(index) {
+    const card = doc.cards[index]
+    if (index !== undefined && (!Number.isSafeInteger(index) || !checks.has(card))) return
+    requestedImage.current = card ? { card, index } : null
+    if (details && checking) return focusReview()
+    setView('checks')
+    showDetails(true)
+  }
   const [library, openLibrary] = useState(false)
   const [extra, showExtra] = useState(false)
   const [problem, setProblem] = useState('')
@@ -142,31 +197,34 @@ export function PresentationPanel({
     showDetails(!details)
   }
   function chooseView(event, key) {
-    const nav = event.currentTarget.parentElement
-    const body = nav.closest('.presentation-body')
+    const tab = event.currentTarget
+    const focus = tab.ownerDocument.activeElement
     setView(key)
-    // An expanded grant list can fill the entire dialog above these controls.
-    // Keep the chosen button and its first fields together, even on reselect.
     requestAnimationFrame(() => {
-      if (!body?.isConnected || !nav.isConnected) return
-      const bounds = body.getBoundingClientRect()
-      const row = nav.getBoundingClientRect()
-      if (row.top < bounds.top || bounds.bottom - row.bottom < Math.min(340, bounds.height - row.height)) {
-        body.scrollTop += row.top - bounds.top - 5
+      if (tab.isConnected && tab.ownerDocument.activeElement === focus && tab.getAttribute('aria-pressed') === 'true') {
+        revealReviewRow(tab.parentElement)
       }
     })
+  }
+  function showPermissions() {
+    const group = reviewNav.current?.ownerDocument.getElementById(chaptersId)
+    const heading = group?.querySelector('summary')
+    if (!heading) return
+    group.open = true
+    heading.focus({ preventScroll: true })
+    revealReviewRow(heading)
   }
   function edit(value) {
     setProblem('')
     note('')
     change(recheckGrants(value))
   }
-  function apply(value = doc) {
+  function apply(value = doc, promptOnly = false) {
     if (!empty && !safePresentation(value)) {
       setProblem('资料有误，请检查文字长度或图片格式。原有资料未变动。')
       return
     }
-    save(empty ? undefined : value)
+    save(empty ? undefined : value, promptOnly)
   }
   const [names, setNames] = useState([])
   const [name, rename] = useState('')
@@ -181,6 +239,8 @@ export function PresentationPanel({
     !doc.terms.some((t) => t.name.trim() && (t.selected || t.kind === '手填'))
   const importing = busy === '正在整理资料'
   const inactive = !!busy || pending || !!draft.trim()
+  // Never let the shortcut override an active document or a manual selection.
+  const offerPrompt = preparing && !prepared && !empty && !permissions && !!fillSummary
   const key = name.trim()
   useEffect(() => {
     presentationNames()
@@ -238,6 +298,7 @@ export function PresentationPanel({
   return (
     <>
       <div className="presentation-body">
+        {!details && !inactive && !empty && !locked && spokenStop}
         {showPoster && <PosterShelf cards={doc.cards} show={showPoster} locked={locked} />}
         <MaterialInbox
           key={inboxId}
@@ -248,6 +309,8 @@ export function PresentationPanel({
           busy={busy}
           details={details}
           toggle={toggle}
+          checks={checks}
+          reviewImages={reviewImages}
           onPending={setPending}
           picker={picker}
           draft={draft}
@@ -280,7 +343,7 @@ export function PresentationPanel({
         )}
         {!pending && !importing && details && (
           <div className="pd-review">
-            <div className="pd-review-nav" role="group" aria-label="整理详情">
+            <div ref={reviewNav} className="pd-review-nav" role="group" aria-label="整理详情">
               {[
                 ['sections', '章节', doc.sections.length],
                 ['terms', '重点词', doc.terms.length],
@@ -290,7 +353,8 @@ export function PresentationPanel({
                 <button
                   key={key}
                   type="button"
-                  aria-pressed={key === view}
+                  aria-pressed={key === (checking ? 'images' : view)}
+                  aria-describedby={key === 'sections' ? chapterNoteId : undefined}
                   disabled={!!busy || (key === 'try' && empty)}
                   onClick={(event) => chooseView(event, key)}
                 >
@@ -298,7 +362,21 @@ export function PresentationPanel({
                   {!!count && <small>{count}</small>}
                 </button>
               ))}
+              {view === 'sections' && !!doc.sections.length && (
+                <button
+                  type="button"
+                  className="pd-permission-link"
+                  aria-label="查看章节权限"
+                  aria-controls={chaptersId}
+                  disabled={!!busy}
+                  onClick={showPermissions}
+                >
+                  <LockKeyhole size={14} aria-hidden="true" />
+                  权限
+                </button>
+              )}
             </div>
+            {!inactive && !empty && !locked && !checking && view === 'images' && spokenStop}
             {view !== 'try' && (
               <PresentationDoc
                 value={doc}
@@ -308,7 +386,11 @@ export function PresentationPanel({
                 manualHints={manualHints}
                 canSummarize={canSummarize}
                 addImages={() => picker.current.click()}
-                view={view}
+                view={checking ? 'images' : view}
+                checks={checks}
+                showAll={checking ? () => setView('images') : undefined}
+                preparing={preparing}
+                chaptersId={chaptersId}
               />
             )}
             {view === 'try' && !empty && (
@@ -422,18 +504,28 @@ export function PresentationPanel({
       <div className="cta pd-apply pd-grant-actions">
         <p id={grantId + '-current'}>
           <LockKeyhole size={13} />
+          {resumeCanvas && !empty && '使用资料将启用实时画布。'}
           {draft.trim()
             ? '按回车添加文字，换行请按 Shift + 回车。'
             : permissions ||
               (empty
                 ? '本机整理，不上传文件。'
                 : canGrant
-                  ? '仅限本场画布，不授权发送全文。'
+                  ? '仅限本场，不授权发送全文。'
                   : '可直接提词，也可在详情中选用专名和原图。')}
+          {!empty && fillSummary && '云端补图按量计费。'}
+          {offerPrompt && '「仅作提词」关闭补图，听写和观点设置不变。'}
+          {!empty && !fillSummary && resumeCanvas && '云端补图已关闭。'}
         </p>
         {prepared && !empty && (
           <button type="button" className="pd-remove-doc" disabled={inactive} onClick={() => save(undefined)}>
             从本场移除
+          </button>
+        )}
+        {offerPrompt && (
+          <button type="button" className="pd-prompt-use" disabled={inactive}
+            aria-describedby={grantId + '-current'} onClick={() => apply(doc, true)}>
+            仅作提词
           </button>
         )}
         <button

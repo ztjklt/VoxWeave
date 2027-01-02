@@ -10,6 +10,7 @@ import { build } from 'vite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { lectureTerms, publicRevision, withLectureTerms } from './terms.mjs'
 import { frameStore } from './frame-store.mjs'
+import { transcriptEntry } from './transcript-entry.mjs'
 const [name = 'probe', start = '0', span = '40', mode = 'probe'] = process.argv.slice(2)
 const from = Number(start),
   compact = mode === 'compact',
@@ -123,7 +124,9 @@ function setup() {
     player,
     ctx,
     audioDest,
+    silence,
     stopped = false
+  const inputOpening = { frames: 0 }
   const history = [],
     changes = [],
     clock = [],
@@ -148,6 +151,7 @@ function setup() {
     overlaps = 0,
     failed = 0
   window.lecture = {
+    inputOpening,
     read: () => graph,
     subscribe(fn) {
       notify = fn
@@ -167,6 +171,7 @@ function setup() {
     },
     stats() {
       return {
+        inputOpening,
         frames,
         shown,
         moving,
@@ -330,6 +335,10 @@ function setup() {
       requestAnimationFrame(window.lecture.sample)
     },
     async play({ events, timeline, from, finish }) {
+      if (!inputOpening.receiptWallMs || !inputOpening.confirmedWallMs)
+        throw Error('未收到静音输入确认，未启动原始播放')
+      // The recorded stream owns all subsequent elapsed events.
+      inputOpening.playWallMs = wall()
       let i = 0,
         j = 0
       while (i < events.length && events[i].at < from * 1000) {
@@ -362,6 +371,7 @@ function setup() {
         }
         if (t >= finish * 1000 - 1 || player.ended) {
           player.pause()
+          silence.stop(ctx.currentTime + 0.25)
           window.finished = true
           return
         }
@@ -380,11 +390,17 @@ function setup() {
     player = new Audio('/speech.mp3')
     player.preload = 'auto'
     audioDest = ctx.createMediaStreamDestination()
+    silence = ctx.createConstantSource()
+    silence.offset.value = 0
+    silence.connect(audioDest)
     ctx.createMediaElementSource(player).connect(audioDest)
     await new Promise((r, j) => {
       player.oncanplay = r
       player.onerror = () => j(Error('audio'))
     })
+    await ctx.resume()
+    inputOpening.silenceWallMs = wall()
+    silence.start()
     return audioDest.stream
   }
   window.WebSocket = class extends EventTarget {
@@ -404,7 +420,17 @@ function setup() {
     send(data) {
       if (typeof data === 'string' && !this.opened) {
         this.opened = true
-        setTimeout(() => this.emit({ ready: true }), 10)
+        setTimeout(() => {
+          inputOpening.handshakeWallMs = wall()
+          this.emit({ ready: true })
+        }, 10)
+      } else if (!inputOpening.playWallMs && inputOpening.handshakeWallMs &&
+                 data instanceof ArrayBuffer && data.byteLength === 4800) {
+        inputOpening.firstFrameWallMs ??= wall()
+        if (++inputOpening.frames % 10 === 0) {
+          inputOpening.receiptWallMs ??= wall()
+          this.emit({ elapsed: inputOpening.frames / 10 })
+        }
       }
     }
     close() {
@@ -523,6 +549,7 @@ try {
     await tap('无限画布')
   await tap('开始收音')
   await host.getByRole('button', { name: '停止收音', exact: true }).waitFor()
+  await host.evaluate(() => { window.lecture.inputOpening.confirmedWallMs = performance.timeOrigin + performance.now() })
   await tap('演示选项')
   const [screen] = await Promise.all([context.waitForEvent('page'), tap('打开独立投影窗口')])
   await screen.setViewportSize({ width: 1440, height: 900 })
@@ -530,7 +557,8 @@ try {
   await host.locator('.voice-switch').click()
   await tap('实时转写')
   await host.locator('.transcript-window').waitFor()
-  await tap('并排显示')
+  const entryLayout = await transcriptEntry(host)
+  await host.evaluate(layout => { window.lecture.inputOpening.entryLayout = layout }, entryLayout)
   await host.mouse.move(4, 4)
   await screen.mouse.move(4, 4)
   await host.bringToFront()

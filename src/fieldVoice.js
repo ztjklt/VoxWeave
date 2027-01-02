@@ -1,7 +1,13 @@
+import { quantity, identifierFigures } from './quantityPhrase.js'
+import { captionNotice } from './captionNotice.js'
+import { captionRows } from './captionFlow.js'
+import { captionMeasurement, isCaptionAmount } from './captionMeasurement.js'
 import { hits } from './fieldWires.js'
 import { headingTerms } from './engine/publicTerms.js'
 import { liveSourceSafe, captionAfterCondition } from './motion/album.js'
 import { revisionSignal, conditionSignal } from './motion/cadence.js'
+import { deniedMotion } from './motion/utterance.js'
+import { negationSignal, suppressAccent } from './motion/visualAccent.js'
 import { captionTiming } from './captionTiming.js'
 import { permitsClippedPhrase } from './voicePhrase.js'
 
@@ -15,15 +21,19 @@ const longLine = (text) => Array.from(text).length >= 28
 export function captionChannel(send, now = Date.now) {
   const listeners = new Set()
   const timing = captionTiming()
+  const notice = captionNotice()
   const blocked = new WeakSet()
   const followingTurn = new WeakMap()
   let current,
     session,
     enabled = false,
+    checking = false,
+    joining = false,
     connected = false,
     publicScreen = false,
     remoteBlocked
   let visibleUntil = 0,
+    resumeUntil = 0,
     growth = 0,
     followingChinese = false,
     lastLevel = -Infinity,
@@ -35,16 +45,29 @@ export function captionChannel(send, now = Date.now) {
   function publish(data, span) {
     emit(data, span)
     if (connected && publicScreen && current !== remoteBlocked) send(data)
+    if (data.text && notice.getSnapshot()) notice.reset()
   }
-  function clear(reason) {
+  function erase(reason, keepToken) {
     followingChinese = false
-    if (current) blocked.add(current)
+    if (current && !keepToken) blocked.add(current)
     if (visibleUntil) publish({ clear: true }, { reason })
     visibleUntil = 0
-    current = null
+    growth = 0
+    if (!keepToken) {
+      current = null
+      resumeUntil = 0
+    }
+    if (reason === 'withheld' && enabled && !checking) notice.withhold()
+    else if (notice.getSnapshot()) notice.reset()
+  }
+  function clear(reason, token) {
+    // A provider can retract this exact, still-public draft. The blank keeps
+    // its opaque identity so permission changes and projector joins still gate it.
+    erase(reason, reason === 'emptyDraft' && enabled && !checking && token && current === token && !blocked.has(token))
   }
   return {
     timing,
+    notice,
     observeTiming: timing.observe,
     subscribe(listener) {
       listeners.add(listener)
@@ -81,25 +104,38 @@ export function captionChannel(send, now = Date.now) {
             : {}),
         })
     },
-    configure(id, allowed, project = true) {
+    configure(id, allowed, project = true, verifying = false) {
       if (id !== session || enabled !== allowed || publicScreen !== project)
         clear(id !== session ? 'session' : 'permission')
+      else if (verifying && !checking) {
+        // A joining projector must never receive the tail of this turn.
+        // Blank both screens during the read. Only a fresh packet, received
+        // after approval but before the original deadline, can continue it
+        // locally. Retain no words, queue, or right to send it to the projector.
+        const resume = joining && enabled && connected && publicScreen && current &&
+          current === remoteBlocked && !blocked.has(current) && now() < visibleUntil
+        if (resume) resumeUntil = visibleUntil
+        erase('permission', resume)
+      }
+      joining = false
+      checking = verifying
       publicScreen = project
       session = id
       enabled = allowed
     },
     connect(active) {
       connected = active
+      joining = active
       remoteBlocked = current
     },
     clear,
     // A semantic update of the preceding final can arrive during a new
     // draft. Record only object identity, never the previous words or id.
     follows(token, record) {
-      if (enabled && record?.recorded && token) followingTurn.set(record, token)
+      if (enabled && !checking && record?.recorded && token) followingTurn.set(record, token)
     },
     retirePrevious(record) {
-      if (!enabled || !current || blocked.has(current) || followingTurn.get(record) !== current)
+      if (!enabled || checking || !current || blocked.has(current) || followingTurn.get(record) !== current)
         return clear('revoked')
       // The old carry must disappear on both screens. Keep the current
       // token addressable so a subsequent permission change can still
@@ -119,11 +155,13 @@ export function captionChannel(send, now = Date.now) {
     },
     text(text, final, token, previous, span) {
       if (!text?.trim()) return clear()
-      if (!enabled || blocked.has(token)) {
+      if (!enabled || checking || blocked.has(token) || (resumeUntil && token === current && now() >= resumeUntil)) {
         blocked.add(token)
         return
       }
       if (current !== token) {
+        if (current && current === remoteBlocked) blocked.add(current)
+        resumeUntil = 0
         current = token
         growth = 0
         serial++
@@ -137,6 +175,7 @@ export function captionChannel(send, now = Date.now) {
       if (final) followingChinese = /\p{Script=Han}/u.test(text)
       const display = final ? text : captionDraft(text)
       if (!display.trim()) return
+      resumeUntil = 0
       const tail = captionTail(display)
       if (!final && previous && text.length > previous.length) growth = Math.min(2, growth + 1)
       const keep = growth >= 2 && longLine(tail)
@@ -252,23 +291,38 @@ export function captionFocus(prior, camera, event, now) {
   }
 }
 const emphatic = (word) => revisionSignal.test(word) || conditionSignal.test(word) ||
-  /[二三四五六七八九十百千万两〇\d]|(?:周|星期)[日天]/u.test(word)
-// Keep the sign and qualifier inside the same accent as the amount.
-// A line break between "不是" or a minus sign and the number reverses
-// its meaning for a viewer catching only the last row.
-const quantity =
-  /(?:(?:并非|不是|不超过|不到|至少|至多|超过|大约|约)\s*)?(?:(?<!\d)[+＋−－负-]\s*|零下)?[¥￥$]?(?:\d+(?:[.,:]\d+)*|[零一二三四五六七八九十百千万亿两〇]+(?:点[零一二三四五六七八九〇]+)?)(?:\s*[%％万亿])?(?:\s*(?:多?(?:公顷|亩|条|棵|块钱?|美元|欧元|港元|元)|摄氏度|度|个人|人次|分钟|小时|公里|天|人|个|座|场|点|年|月|日|米|秒|页|次|家|岁))?/u
+  /[二三四五六七八九十百千万两〇\d０-９]|(?:周|星期)[日天]|零点[零一二三四五六七八九]/u.test(word)
 const fixedPhrase =
   /[甲乙丙丁戊己庚辛壬癸]馆|(?:并未|没有|不再|尚未|不能|不要|不会|未能|不是|并非|暂不|还没|不应|已经|已|未|没|不)?(?:取消|开放|举办|确定|开始|通过|结束|签约|公布|完成|改期|延期|推平|填平|填埋|补种|保留|砍掉|拆迁)|(?:周|星期)[日天一二三四五六]/u
-const protectedWord = new RegExp(
-  [fixedPhrase, quantity, revisionSignal, conditionSignal].map((p) => p.source).join('|'), 'gu',
-)
+const protectedWords = (measurements) => new RegExp([
+  fixedPhrase.source,
+  ...(measurements ? ['(' + captionMeasurement.source + ')'] : []),
+  quantity.source, revisionSignal.source, conditionSignal.source,
+].join('|'), 'gu')
+const protectedWord = protectedWords(false)
+const measuredWord = protectedWords(true)
 const pause = /^[，、。！？：；,.!?…）”」]/u
+// A grapheme may include combining marks and joiners. They are carried
+// in the original offset and glyph, but do not take another full column.
+const zeroAdvance = /[\p{Mn}\u200c\u200d]/u
 const sizeOf = (word) =>
   Array.from(word).reduce(
-    (n, c) => n + (/[MW@%]/.test(c) ? 1 : /[A-Z]/.test(c) ? 0.78 : /[\x20-\x7e]/.test(c) ? 0.61 : 1),
+    (n, c) => n + (zeroAdvance.test(c) ? 0 : /[MW@%]/.test(c) ? 1 : /[A-Z]/.test(c) ? 0.78 : /[\x20-\x7e]/.test(c) ? 0.61 : 1),
     0,
   )
+
+// Calibrate individual spans once with a public alphabet only. No caption
+// strings, glyph caches from speech or layout reads enter the measurement.
+export function projectedMeasure(advance) {
+  const widths = Array.from({ length: 95 }, (_, i) => {
+    const glyph = String.fromCharCode(32 + i)
+    const width = advance?.(glyph)
+    return Math.max(sizeOf(glyph), Number.isFinite(width) && width > 0
+      ? width + 0.02 : /[a-z0-9]/.test(glyph) && !/[mw]/.test(glyph) ? 0.68 : 1)
+  })
+  return word => Array.from(word).reduce((n, c) =>
+    n + (widths[c.codePointAt(0) - 32] ?? (zeroAdvance.test(c) ? 0 : 1)), 0)
+}
 
 const captionGlyphs = (text) => Array.from(text.replace(/\s+/gu, ' '))
 const graphemes = typeof Intl.Segmenter === 'function' && new Intl.Segmenter('zh', { granularity: 'grapheme' })
@@ -334,21 +388,38 @@ export function voiceMotionChange(prior, next) {
 // Use the recognizer's packet as one short beat. Keep digits, units and
 // corrections together. Never delay a new packet behind the preceding one.
 export function voiceBeats({ visible, tail, accent }, change, final) {
+  // Inline grouping is a paint decision. In the presence of model IDs,
+  // the original lexical token is still the only candidate for stress.
+  // A unit can share its beat only when all of its words remain on screen.
+  if (accent?.captionSpan) {
+    const { start, end } = accent.captionSpan
+    const line = visible.find(row => row.includes(accent))
+    const parts = line?.slice(start, end)
+    if (parts?.includes(accent)) {
+      const joined = { offset: parts[0].offset, word: parts.map(p => p.word).join('') }
+      if (parts.includes(tail)) tail = joined
+      accent = joined
+      visible = visible.map(row => row === line ? [...row.slice(0, start), joined, ...row.slice(end)] : row)
+    } else accent = undefined
+  }
   let beat = 0
   const lines = visible.map((line) => line.flatMap((part) => {
     const glyphs = glyphsOf(part.word)
     const stressed = part === accent
     const revision = revisionSignal.test(part.word)
-    const amount = /\d|[零一二两三四五六七八九十百千万亿]+(?:多块|块|元|个|人|天|次|小时|分钟|度|米|岁|年)/u.test(part.word)
+    const amount = isCaptionAmount(part.word)
     const emphasis = !stressed ? null : revision ? 'revision' : amount ? 'amount' : 'word'
     const atomic = amount || revision
+    // Never flash only the newly appended positive half of a negation.
+    const arrival = revision && negationSignal.test(part.word) &&
+      part.offset < (change.append ? change.from : change.addedAt) ? null : emphasis
     let offset = part.offset, arrivals = 0
     const output = glyphs.map((glyph, index) => {
       const start = offset
       offset += Array.from(glyph).length
       const fresh = start >= change.from && start < change.until && !change.still?.has(start)
       const append = !final && (change.append || start >= change.addedAt)
-      const motion = fresh ? (!append ? 'correct' : emphasis || 'reveal') : undefined
+      const motion = fresh ? (!append ? 'correct' : arrival || 'reveal') : undefined
       const delay = append && fresh ? beat + (atomic ? 0 : arrivals * 13) : 0
       if (fresh && append) arrivals++
       return {
@@ -371,12 +442,12 @@ export function voiceBeats({ visible, tail, accent }, change, final) {
   return lines
 }
 
-// Greedy from the start, so appending a syllable never rebalances prior
-// lines. Preserve numbers with their units and negations with the verb.
-export function voiceLines(text, columns, limit = 2, change) {
+// Keep speech tokens intact for emphasis. Line breaks use the measured
+// public words and do not change the tokenizer or its offset convention.
+function wrapped(clean, columns, limit, change, measure, pattern, ranges) {
   const words = []
   const push = (word) => {
-    if (sizeOf(word) > columns - 1) words.push(...glyphsOf(word))
+    if (measure(word) > columns + 1e-7) words.push(...glyphsOf(word))
     else words.push(word)
   }
   function phrase(s) {
@@ -384,10 +455,13 @@ export function voiceLines(text, columns, limit = 2, change) {
     if (!segmenter) return Array.from(s).forEach(push)
     for (const word of segmenter.segment(s)) push(word.segment)
   }
-  const clean = text.replace(/\s+/gu, ' ')
   let index = 0
-  for (const match of clean.matchAll(protectedWord)) {
+  for (const match of clean.matchAll(pattern)) {
     phrase(clean.slice(index, match.index))
+    if (ranges && match[1]) {
+      const from = Array.from(clean.slice(0, match.index)).length
+      ranges.push({ from, until: from + Array.from(match[0]).length })
+    }
     push(match[0])
     index = match.index + match[0].length
   }
@@ -410,47 +484,80 @@ export function voiceLines(text, columns, limit = 2, change) {
       syllables(0, split)
     }
   }
-  const lines = [[]]
-  let used = 0,
-    offset = 0
-  for (const word of words) {
-    const width = sizeOf(word)
-    const afterPause = pause.test(lines.at(-1).at(-1)?.word || '')
-    if (
-      (afterPause && used >= columns * 0.6 && !pause.test(word)) ||
-      (used && used + width > columns - (pause.test(word) ? 0 : 1))
-    ) {
-      lines.push([])
-      used = 0
-    }
-    if (used || word.trim()) {
-      lines.at(-1).push({ word, offset })
-      used += width
-    }
-    offset += Array.from(word).length
+  return captionRows(words, columns, limit, measure, segmenter).slice(-limit)
+}
+
+export function voiceLines(text, columns, limit = 2, change, measure = sizeOf) {
+  const clean = text.replace(/\s+/gu, ' ')
+  const identifier = identifierFigures(clean)
+  const ranges = []
+  let visible = wrapped(clean, columns, limit, change, measure, measuredWord, ranges)
+  // Grouping can move an entire unit to the next row. Keep the original
+  // wrap when the new boundary would hide more of the visible sentence.
+  if (ranges.length && (identifier || visible[0]?.[0]?.offset)) {
+    const prior = wrapped(clean, columns, limit, change, measure, protectedWord)
+    if (identifier || prior[0]?.[0]?.offset < visible[0][0].offset) visible = prior
   }
-  const visible = lines.slice(-limit)
   const spans = visible.flat().filter(({ word }) => /[\p{L}\p{N}]/u.test(word))
   const tail = spans.at(-1)
+  // Carry only a veto through wrapping. Never let a louder final word
+  // replace an uncertain or quoted subject that just scrolled offscreen.
+  const start = visible[0]?.[0]?.offset
+  const chars = start && Array.from(clean)
+  const omitted = start && chars.slice(0, start).join('').split(/[。！？!?]/u).at(-1)
+  // A prohibition can straddle the cut. A completed previous sentence
+  // must not suppress an independent new statement.
+  const scope = start ? omitted + chars.slice(start).join('') : clean
+  if (suppressAccent(text, tail?.word) || (omitted && (revisionSignal.test(omitted) || deniedMotion(omitted))) ||
+      (deniedMotion(scope) && !spans.some(p => negationSignal.test(p.word))))
+    return { visible, tail, accent: undefined, noAccent: true }
+  // Inspect the unwrapped packet: the identifier prefix may have just
+  // scrolled offscreen. Keep tail and visible token identities unchanged.
+  let eligible = spans
+  if (identifier) {
+    let index = start ? chars.slice(0, start).join('').length : 0
+    eligible = visible.flat().filter(({ word }) => {
+      const keep = /[\p{L}\p{N}]/u.test(word) && !identifier(index, word)
+      index += word.length
+      return keep
+    })
+  }
   const accent =
-    spans.findLast(({ word }) => emphatic(word)) ||
-    spans.findLast(
+    eligible.findLast(({ word }) => emphatic(word)) ||
+    eligible.findLast(
       ({ word }) =>
         word.length >= 2 && !/^(我们|他们|你们|一下|这个|那个|已经|因为|所以|如果|这里|就是)$/u.test(word),
     )
+  if (accent) {
+    const range = ranges.find(r => r.from <= accent.offset && accent.offset < r.until)
+    if (range && (range.from !== accent.offset || Array.from(accent.word).length !== range.until - range.from)) {
+      const line = visible.find(row => row.includes(accent))
+      const start = line.findIndex(p => p.offset === range.from)
+      const end = line.findLastIndex(p => p.offset < range.until) + 1
+      const word = start < 0 ? '' : line.slice(start, end).map(p => p.word).join('')
+      const at = Array.from(clean).slice(0, range.from).join('').length
+      if (!word || range.from + Array.from(word).length !== range.until || identifier?.(at, word))
+        return { visible, tail, accent: undefined, noAccent: true }
+      accent.captionSpan = { start, end }
+    }
+  }
   return { visible, tail, accent }
 }
 
 // Pack backwards so that a final correction never gets split into a single
 // orphan syllable by a line break inherited from the previous paragraph.
-export function previousLine(text, columns) {
-  const parts = voiceLines(text, columns, Infinity).visible.flat()
+export function previousLine(text, columns, measure = sizeOf) {
+  // A spare line never receives a beat. Keep its established packing so
+  // a longer protected unit cannot displace an earlier correction.
+  const parts = wrapped(text.replace(/\s+/gu, ' '), columns, Infinity, undefined, measure, protectedWord).flat()
   let line = ''
   for (const { word } of parts.reverse()) {
-    if (sizeOf(word + line) > columns - 1 || (pause.test(word) && sizeOf(line) >= columns / 2)) break
+    if (measure(word + line) > columns - 1 || (pause.test(word) && measure(line) >= columns / 2)) break
     line = word + line
   }
-  return line.trim()
+  // A previous correction is optional. A punctuation mark on its own
+  // must not claim the spare row or suggest a complete prior statement.
+  return /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(line) ? line.trim() : ''
 }
 
 // A short final can be the first time a negation or corrected number is
@@ -479,10 +586,29 @@ export function voiceOverlap({ world, view, width, height, scale, scene, caption
     w: box.w / scale,
     h: box.h / scale,
   }
+  // Check the unlabelled paths too, including when a moving camera
+  // sweeps a connector under an already placed caption.
+  const rect = captionHeight >= 38 && box.y - box.h / 2 <= height && {
+    l: area.x - area.w / 2, r: area.x + area.w / 2,
+    t: area.y - area.h / 2, b: area.y + area.h / 2,
+  }
   return (
     world.nodes.some((n) => collides(area, n, 1)) ||
-    world.wires.some((e) => e.caption && collides(area, e.caption, 1))
+    world.wires.some(e => (e.caption && collides(area, e.caption, 1)) ||
+      (rect && e.points?.some((p, i) => i > 0 && hits(e.points[i - 1], p, rect))))
   )
+}
+
+// A line that was beside the outgoing reading can outlive the camera
+// move. Keep its exact footprint only if it clears the new map by the
+// same margin used for a freshly placed caption.
+export function clearReadingExit(info, box, extras = []) {
+  if (!box?.side || box.docked || box.opening || box.slot || box.outlet ||
+      !info.settled || info.mode || info.scene || info.covered || info.world.previewFocus ||
+      !(info.captionHeight >= 62)) return false
+  const pad = Math.round(box.font * .36)
+  return !extras.some(rect => collides(box, rect, pad)) &&
+    !voiceOverlap(info, { ...box, w: box.w + 2 * pad, h: box.h + 2 * pad })
 }
 
 // A speech line belongs to the projected object. Reserve the two-line
@@ -507,18 +633,6 @@ function besidePoint(info, extras, font, edge, space) {
   const top = anchor.y - anchor.h / 2
   const limit = height + captionHeight - 3
   const h = font * 3.6
-  // A connector can cross empty paper even where no label is present.
-  function crossesLine(b) {
-    if (scene?.reading || b.y - h / 2 > height) return false
-    const x = view.x + (b.x - width / 2) / scale
-    const y = view.y + (b.y - height / 2) / scale
-    const dx = (b.w / 2 + padding) / scale
-    const dy = (h / 2 + padding) / scale
-    const rect = { l: x - dx, r: x + dx, t: y - dy, b: y + dy }
-    return world.wires.some(({ points }) =>
-      points?.some((p, i) => i > 0 && hits(points[i - 1], p, rect)),
-    )
-  }
   // Stay on the same side when switching from a title to a numbered list.
   // Prefer below, then a side with free space, and only then above.
   for (const side of ['below', 'right', 'left', 'above']) {
@@ -537,9 +651,68 @@ function besidePoint(info, extras, font, edge, space) {
       const b = { x, y, w, h, columns, font, lines: 2, side }
       if (extras.some(o => collides(b, o, padding))) continue
       const padded = { ...b, w: w + 2 * padding, h: h + 2 * padding }
-      if (voiceOverlap(info, padded) || crossesLine(b)) continue
+      if (voiceOverlap(info, padded)) continue
       return point?.opening ? { ...b, opening: true } : b
     }
+  }
+}
+
+// Use CSS pixels of this display, including its reserved strip exactly once.
+// The map zoom and the current utterance never enter this calculation.
+function projectionType(width, fullHeight) {
+  return Math.max(16, Math.round(Math.min(width / 52, fullHeight / 30, Math.max(32, width / 60))))
+}
+
+// The page has its own measured outlet after its controls and QR inset.
+// Centre the whole measure, leaving its first glyph in a fixed column.
+export function voiceOutlet(page, width, height) {
+  const preferred = projectionType(page.width, page.height)
+  const font = Math.min(preferred, Math.floor(height / 3.7), Math.floor(width / 8.8))
+  if (font < 16) return null
+  const columns = Math.min(28, Math.floor(width / font - 2.8))
+  if (columns < 6) return null
+  return { x: width / 2, y: height / 2, w: (columns + 2.5) * font, h: 3.6 * font,
+    font, columns, lines: 2, docked: true }
+}
+
+// Two fixed lines first. A floating panel can leave a gap that is neither
+// centred nor flush with an edge. Use the widest useful measure in that gap.
+function reservedLine(width, height, lane, preferred, edge, extras) {
+  const normal = Math.min(preferred, lane >= 62 ? Math.floor((lane - 4) / 3.6) : Math.floor((lane - 8) / 1.85))
+  const sizes = new Set([normal, Math.max(16, Math.floor(normal * 0.85))])
+  if (lane >= 62) {
+    for (const font of sizes) {
+      const box = fit(font, 2, height + lane / 2)
+      if (box) return box
+    }
+  }
+  for (const font of sizes) {
+    const inset = 4 + 1.85 * font / 2
+    const box = fit(font, 1, height + inset) || fit(font, 1, height + lane - inset)
+    if (box) return box
+  }
+
+  function fit(font, lines, y) {
+    const h = (lines === 2 ? 3.6 : 1.85) * font
+    const pad = Math.max(4, Math.ceil(font * 0.15))
+    const blocked = extras.filter(o => 2 * Math.abs(y - o.y) < h + o.h + 8)
+      .map(o => [o.x - o.w / 2 - pad, o.x + o.w / 2 + pad])
+      .sort((a, b) => a[0] - b[0])
+    let best, start = edge
+    for (const [left, right] of [...blocked, [width - edge, width]]) {
+      const end = Math.min(width - edge, left)
+      const columns = Math.min(28, Math.floor((end - start) / font - 2.5))
+      if (columns >= 6) {
+        const w = (columns + 2.5) * font
+        const x = clamp(width / 2, start + w / 2, end - w / 2)
+        if (!best || columns > best.columns ||
+            (columns === best.columns && Math.abs(x - width / 2) < Math.abs(best.x - width / 2)))
+          best = { x, y, w, h, font, columns, lines, docked: true }
+      }
+      start = Math.max(start, right)
+      if (start >= width - edge) break
+    }
+    return best
   }
 }
 
@@ -547,27 +720,34 @@ function besidePoint(info, extras, font, edge, space) {
 // caption text or audio. A fixed footprint avoids jumping as words arrive.
 export function voicePosition(info, extras = []) {
   const { world, view, mode, width, height, scale, scene, captionHeight = 0 } = info
-  const preferred = Math.round(clamp(Math.min(width / 64, (height + captionHeight) / 33), 16, 32))
+  // 38px holds one 16px line (1.85em) plus two 4px clearances.
+  const reserved = captionHeight >= 38
+  const preferred = reserved
+    ? projectionType(width, height + captionHeight)
+    : Math.round(clamp(Math.min(width / 64, (height + captionHeight) / 33), 16, 32))
   const edge = Math.max(8, preferred * 0.65)
   const space = width - 2 * edge
   if (space < 7 * preferred || height < 3 * preferred) return null
-  if (captionHeight >= 62) {
-    const near = besidePoint(info, extras, preferred, edge, space)
-    if (near) return near
-    // The dock is sized when captions are enabled. It never depends on
-    // recognized text or the pan/zoom transform. Avoid transcript and QR
-    // panels even when they cover a corner of the reserved strip.
-    const font = Math.min(preferred, Math.floor((captionHeight - 4) / 3.6))
-    const h = 3.6 * font
-    const y = height + captionHeight / 2
-    for (const limit of [28, 22, 16, 10]) {
-      const columns = Math.min(limit, Math.floor(space / font - 2.5))
-      const w = (columns + 2.5) * font
-      for (const x of [width / 2, edge + w / 2, width - edge - w / 2]) {
-        const box = { x, y, w, h, font, columns, lines: 2, docked: true }
-        if (!extras.some((o) => collides(o, box, 4))) return box
+  if (reserved) {
+    // When the title is the only mark, speech is the main content. Give it
+    // the larger size only if the whole, centred two-line footprint still
+    // clears the map and presenter tools. Never shrink the word budget.
+    if (captionHeight >= 62 && world?.narration && world.simpleMotion && !world.bridge &&
+        world.nodes?.length === 1 && world.nodes[0].opening && !mode && !world.previewFocus &&
+        !scene?.reading) {
+      const titleSize = Math.min(48, Math.floor(width / 25), Math.round(preferred * 1.5))
+      if (titleSize > preferred) {
+        const inset = Math.max(edge, titleSize * 0.65)
+        const start = besidePoint(info, extras, titleSize, inset, width - inset * 2)
+        if (start?.opening && start.side === 'below' && start.columns === 20) return start
       }
     }
+    const near = captionHeight >= 62 && besidePoint(info, extras, preferred, edge, space)
+    if (near) return near
+    const dock = reservedLine(width, height, captionHeight, preferred, edge, extras)
+    if (dock) return dock
+    // A covered or moving surface does not have reliable world-space gaps.
+    if (info.covered || info.settled === false || (mode && !mode.focusId)) return null
   }
   const focusId = info.focusId || mode?.focusId || mode?.anchor?.primaryId || world.activeId
   const center = { x: width / 2, y: height * 0.46, w: 0, h: 0 }
@@ -623,6 +803,7 @@ export function voicePosition(info, extras = []) {
         dy = b.y - anchor.y
       const score = Math.hypot(dx, dy) + (dy < 0 ? font * 0.85 : 0) + dx * 0.25
       if (score >= cost || obstacles.some((o) => collides(b, o, pad))) return
+      if (reserved && voiceOverlap(info, { ...b, w: w + 2 * pad, h: h + 2 * pad })) return
       best = b
       cost = score
     }

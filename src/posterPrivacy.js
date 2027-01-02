@@ -1,3 +1,5 @@
+export const maskRGB = 0x172e2a
+
 // A fresh bitmap prevents a viewer from revealing concealed pixels by
 // unsetting a style or by downloading the original backing asset.
 export function pixelBox(box, w, h, cover = false) {
@@ -25,7 +27,7 @@ export function privateCopy(image, boxes, cover = false, make = () => document.c
   if (!ctx) return
   if (cover) {
     ctx.drawImage(image, 0, 0)
-    ctx.fillStyle = '#172e2a'
+    ctx.fillStyle = '#' + maskRGB.toString(16)
     for (const rect of rects) ctx.fillRect(...rect)
   } else {
     ctx.imageSmoothingEnabled = false

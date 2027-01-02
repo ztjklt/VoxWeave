@@ -1,7 +1,8 @@
 import { isCloud, prefKey, routes, usable } from './ai.js'
-import { termBudget, privateTerm } from './terms.js'
+import { termBudget, privateHint } from './terms.js'
 import { pastedSource } from './launch.js'
 import { reportText } from './reportPolicy.js'
+import { photoChoice } from './artProvider.js'
 
 // Saved defaults may refer to a key which is no longer available. A fallback
 // is just a proposal. It must not redirect a user's next recording by itself.
@@ -41,8 +42,11 @@ export function termPreview(hints, exceeded = []) {
     hotwords,
     textOnly: terms.filter(t => !instant.has(t)),
     excluded: [
-      ...excluded.filter(item => !terms.includes(item.term)),
-      ...exceeded.map(term => ({ term: privateTerm(term) ? '已隐藏' : term, reason: '超出 600 字输入范围' })),
+      ...excluded.filter(item => !item.textOnly),
+      ...exceeded.map(entry => ({
+        term: privateHint(entry) ? '已隐藏' : entry.split(/[=＝]/u, 1)[0].trim() || '未命名项',
+        reason: '超出 600 字输入范围',
+      })),
     ],
   }
 }
@@ -64,7 +68,7 @@ export function openingFields(art, { speech, writer, explore, mode = 'voice', ti
     chapters: (doc?.sections || []).flatMap((s, i) => s.share && !s.private && s.text?.trim() ? [i + 1] : []),
     images: (doc?.cards || []).flatMap((c, i) =>
       !c.visibility || c.visibility === 'auto' ? [{ number: i + 1, region: !!c.region }] : []),
-    photos: !!art.options.startFill?.photos,
+    ...photoChoice(art.options.startFill),
     drawing: art.options.startFill?.grant?.provider,
   }
   if (mode === 'text' && isCloud(writer)) {
@@ -81,8 +85,8 @@ export function openingFields(art, { speech, writer, explore, mode = 'voice', ti
 
 // Project only words still explicitly selected. A name removed during a
 // recording must not reappear in the UI, the archive or a subsequent session.
-export function liveTermState(hints, run) {
-  const budget = termPreview(hints)
+export function liveTermState(hints, run, exceeded = []) {
+  const budget = termPreview(hints, exceeded)
   const wanted = new Set(budget.terms)
   const current = new Set(run?.connected === true && Array.isArray(run.hotwords) ? run.hotwords : [])
   const context = new Set(Array.isArray(run?.sentTerms) ? run.sentTerms : run?.terms || [])

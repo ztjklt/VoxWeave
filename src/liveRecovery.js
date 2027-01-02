@@ -108,27 +108,81 @@ export function timedOutline(request, body, live, trial = false) {
     request('outline', { ...body, liveDraft: true, singleAttempt: true }, signal))
 }
 
+// Carry a small, closed set of outcomes across the desktop boundary. An
+// arbitrary vendor message is never a command to stop or restart the lane.
+export function draftObstacle(error) {
+  if (error?.authError || [401, 403].includes(error?.status)) return 'access'
+  if (error?.quotaError || error?.balanceError || error?.status === 402) return 'funds'
+  if (error?.unspecifiedLimit) return 'unknown-limit'
+  if (error?.rateLimited || error?.status === 429) return 'rate'
+  if (error?.name === 'TimeoutError' || [408, 504].includes(error?.status)) return 'timeout'
+  if (error?.transient || (error?.status >= 500 && error.status < 600) ||
+      (error instanceof TypeError && (error.cause || /fetch/i.test(error.message)))) return 'outage'
+}
+
+export function checkDraftDelivery(response) {
+  if (response.draftTimeout === true) throw new DOMException('实时整理超时', 'TimeoutError')
+  if (response.writerFallback !== true) return
+  const error = Error(response.warning || '整理服务暂时不可用')
+  error.obstacle = response.draftObstacle
+  if (error.obstacle === 'rate') error.retryAfterMs = response.retryAfterMs
+  throw error
+}
+
 export function draftRecovery(now = () => performance.now()) {
-  let owner, strikes = 0, until = 0
+  let owner, strikes = 0, until = 0, limitedUntil = 0
   function reset() {
     owner = undefined
-    strikes = until = 0
+    strikes = until = limitedUntil = 0
   }
   function active(id) {
     return !!id && owner === id && now() < until
   }
+  // Keep sub-millisecond precision for the gate. Subtracting two
+  // fractional timestamps can turn an exact 32 s delay into 32.000…01.
+  function secondsLeft(end, at) {
+    if (end <= at) return 0
+    const whole = Math.floor((end - at) / 1000)
+    return whole + Number(at + whole * 1000 < end)
+  }
+  function retryDelay(id) {
+    return !!id && owner === id ? secondsLeft(limitedUntil, now()) : 0
+  }
+  function fail(id, error, canPause = false) {
+    if (!id) return
+    const cause = error?.obstacle || draftObstacle(error)
+    if (owner !== id) reset()
+    const rate = cause === 'rate'
+    const requested = rate && Number.isFinite(error.retryAfterMs) ? Math.ceil(error.retryAfterMs) : 0
+    const needsCheck = ['access', 'funds', 'unknown-limit'].includes(cause) || (rate && requested > 120000)
+    if (!needsCheck && !rate && cause !== 'timeout' && cause !== 'outage') return
+    owner = id
+    const at = now()
+    if (rate && requested > 0) limitedUntil = Math.max(limitedUntil, at + requested)
+    if (needsCheck && canPause) {
+      strikes = until = 0
+      return { pause: true }
+    }
+    strikes++
+    if (rate) strikes = Math.max(strikes, 2)
+    if (!needsCheck && strikes < 2) return
+    const wait = Math.min(60000, 12000 * 2 ** Math.min(3, Math.max(0, strikes - 2)))
+    until = Math.max(until, at + Math.max(wait, requested, needsCheck ? 60000 : 0))
+    return { seconds: secondsLeft(until, at) }
+  }
   return {
-    reset,
-    active,
+    reset, active, fail, retryDelay,
     timeout(id) {
-      if (!id) return false
-      if (owner !== id) reset()
-      owner = id
-      if (++strikes >= 2) until = now() + 12000
+      fail(id, { name: 'TimeoutError' })
       return active(id)
     },
   }
 }
 
-export const localDraftNotice =
-  '实时整理连续超时。接下来 12 秒改用本机摘录，之后只发送新发言。先前请求仍可能计费。'
+export function recoveryNotice(failure, action, retained) {
+  const local = retained ? '已显示本机摘录。' : ''
+  if (!action) return failure + local
+  const reason = failure.split('。', 1)[0]
+  if (action.pause) return reason + '。已暂停实时提炼，听写继续。核对后可手动恢复。'
+  return reason + '。接下来 ' + action.seconds + ' 秒改用本机摘录，之后只发送新发言。已发请求仍可能计费。'
+}

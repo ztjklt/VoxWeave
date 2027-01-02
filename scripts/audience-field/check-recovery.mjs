@@ -60,11 +60,14 @@ try {
   await page.routeWebSocket(/\/api\/forma\/listen\?/, async (ws) => {
     feed = ws
     let ready = false
+    let received = 0
     ws.onMessage((data) => {
       if (!ready) {
         ready = true
         ws.send(JSON.stringify({ ready: true }))
       } else if (data === 'stop') ws.send(JSON.stringify({ end: true }))
+      else if (Buffer.isBuffer(data) && data.byteLength === 4800 && ++received % 10 === 0)
+        ws.send(JSON.stringify({ elapsed: received / 10 }))
     })
   })
   await page.route('**/api/forma/status', (route) =>

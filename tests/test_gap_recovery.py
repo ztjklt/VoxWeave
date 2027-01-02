@@ -69,3 +69,23 @@ class GapRecoveryTest(unittest.TestCase):
         self.assertEqual(self.decode(self.full, silence=.9), ('', None))
         self.engine.transcribe.side_effect = RuntimeError('local')
         self.assertEqual(self.decode(self.full), ('', None))
+
+
+class ScreenSpeechScopeTest(unittest.TestCase):
+    def test_independent_decode_cannot_drop_or_move_a_request_not_to_play_it(self):
+        from server.local_asr import _projection_scope, same_recovery_marks
+        for command in ['上一句先不要放出来。', '下面这句别放出来。', '先别把下面这句话放出来。',
+                        '先别播出去，地点在西侧门。', '这段，别把它放出来。']:
+            self.assertIsNotNone(_projection_scope(command), command)
+            self.assertFalse(same_recovery_marks(command, '请正常放映。'), command)
+        self.assertFalse(same_recovery_marks('上句先别放出来', '下句先别放出来'))
+
+    def test_protect_the_order_and_target_when_speech_is_read_again(self):
+        from server.local_asr import _projection_scope, same_recovery_marks
+        for order in ['下一句不要在白板上显示。', '下面这句先不要给观众看。', '请别把我接下来讲的这句话投出来。',
+                      '下一句保密。', '我下面讲的这句，不要上屏。', '下一句先别发到大屏上。']:
+            self.assertTrue(_projection_scope(order), order)
+            self.assertFalse(same_recovery_marks(order, '周日车站开放。'), order)
+        self.assertFalse(same_recovery_marks('下句先别播出', '上句先别播出'))
+        for ordinary in ['下句不要投票。', '票据投入打印机。', '普通说明显示在屏幕上。']:
+            self.assertIsNone(_projection_scope(ordinary), ordinary)

@@ -1,6 +1,8 @@
 // Links live on versioned evidence, not on today's region names or slots.
 // Only the last projection step turns them into audience-visible identifiers.
 import { hiddenSpeech } from '../speechRelations.js'
+import { disavowedTurn } from './transcript.js'
+import { introducedScope } from './documentWords.js'
 import { linkProofs, proofRecord } from './relationProofs.js'
 const compares =
   /共同点|共同之处|共同特征|有共性|相同点|相似|类似|相像|异曲同工|都一样|相比|相较|对比|对照|不同点|不同之处|区别在|截然不同|恰好相反/u
@@ -225,6 +227,7 @@ export function evidenceLinks({
     byTopic = new Map(),
     list = new Map(),
     order = new Map([...evidence.keys()].map((k, i) => [k, i]))
+  const statements = [...evidence.values()]
   const byGroup = new Map(entries.map((e) => [e.branch.id, e]))
   for (const hub of areas)
     for (const g of hub.groups) {
@@ -235,6 +238,10 @@ export function evidenceLinks({
         if (n?.refs?.length !== 1 || p.formula || p.variable || p.mark) continue
         const row = evidence.get(n.refs[0].sourceId)
         if (!row || row.revision !== n.refs[0].revision) continue
+        // Replaying a saved or late proof must honour the same speaker
+        // boundaries and withdrawals as parsing the live statement.
+        const pos = order.get(row.sourceId)
+        if (n.role === 'reported' || introducedScope(statements, pos) || disavowedTurn(statements, pos)) continue
         const key = signature(n),
           item = {
             key,
@@ -244,7 +251,7 @@ export function evidenceLinks({
             hub,
             topic: entry.id,
             role: entry.route?.kind,
-            pos: order.get(row.sourceId),
+            pos,
             route: entry.route,
           }
         index.set(key, item)

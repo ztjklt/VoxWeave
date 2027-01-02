@@ -1,26 +1,5 @@
-// Only user-selected spellings qualify. These are the first characters of
-// adjacent, tone-independent pinyin buckets (ICU Han-Latin, U+4E00–9FFF,
-// sorted with Intl zh-u-co-pinyin). No recordings or per-project vocabulary.
-import { glossary, termBudget } from './terms.js'
-
-const boundaries =
-  '吖哎安肮凹丷挀扳邦勹卑奔伻屄边灬憋汃冫癶峬嚓偲参仓撡冊嵾曽叉芆辿伥抄车抻阷吃充抽出歘揣巛刅吹旾逴呲匆凑粗汆崔邨搓咑呆丹当刀嘚扥灯氐嗲敁刁爹丁丟东吺厾耑垖吨多妸诶奀鞥儿发帆匚飞分丰覅仏紑夫旮侅甘冈皋戈给根刯工勾估瓜乖关光归丨呙哈咍佄夯茠诃黒拫亨噷叿齁乎花怀欢巟灰昏吙丌加戋江艽阶巾坕冂丩凥姢噘军咔开刊忼尻匼剋肎劥空抠扝夸蒯宽匡亏坤扩垃来兰啷捞仂勒崚哩俩奁良撩毟拎伶溜囖龙瞜噜娈掠抡啰呣妈埋嫚牤猫嚒呅椚擝咪宀喵乜民名谬摸哞毪拏腉囡囔孬疒娞恁能嗯妮拈娘鸟捏囜宁妞农羺奴奻疟黁郍喔讴妑拍眅乓抛呸喷匉丕囨剽氕姘乒钋剖仆七掐千呛悄苆亲靑卭丘区奍炔夋呥穣娆惹人扔日戎厹邚挼堧婑瞤捼仨毢三桒掻閪森僧杀筛山伤弰奢谁申升尸収书刷衰闩双脽吮说厶忪凁苏狻夊孙唆他囼坍汤夲忑熥剔天旫帖厅囲偷凸湍推吞乇屲歪弯尢危昷翁挝乌夕呷仙乡灱些心星凶休吁吅削坃丫恹央幺倻一囙应哟佣优込囦曰晕帀災兂匨傮则贼怎増扎夈枬张佋蜇贞凧之中州朱抓跩专妆隹宒拙乲宗邹租钻厜尊嘬'
-const compare = new Intl.Collator('zh-u-co-pinyin').compare
-const order = [...boundaries].sort(compare)
-const readings = new Map()
-function sound(char) {
-  if (readings.has(char)) return readings.get(char)
-  if (!/^[\u4e00-\u9fff]$/u.test(char)) return char
-  let lo = 0,
-    hi = order.length
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (compare(char, order[mid]) < 0) hi = mid
-    else lo = mid + 1
-  }
-  readings.set(char, lo)
-  return lo
-}
+import { glossary, insideIdentifier, termBudget } from './terms.js'
+import { boundaries, order, sound } from './nameReading.js'
 
 // Tone-free ICU Han-Latin readings in the same order as boundaries above.
 // These forms are only decoder hints. They never replace a person's name.
@@ -34,6 +13,13 @@ function nearSyllable(a, b) {
   if (x[0] !== y[0] || x.at(-1) !== y.at(-1) || Math.abs(x.length - y.length) !== 1) return false
   const [short, long] = x.length < y.length ? [x,y] : [y,x]
   return [...long].some((c,i) => i > 0 && /[iu]/u.test(c) && long.slice(0,i) + long.slice(i+1) === short)
+}
+// A single edit alone is weak evidence. This comparison can narrow a
+// subsequent draft prompt, never certify a transcript or alter a final.
+export function similarSound(a, b) {
+  const left = soundNames.get(order[sound(a) - 1])
+  const right = soundNames.get(order[sound(b) - 1])
+  return !!left && !!right && nearSyllable(left, right)
 }
 export function venueHint(terms, line) {
   const complete = /^([一-龥]{2,5})(区|县|市|镇)(图书馆|博物馆|科技馆|文化馆|体育馆|美术馆|档案馆|少年宫)(?:[跟根和与]|[。！？,.!?])?$/u.exec(line.trim())
@@ -183,6 +169,7 @@ export function sessionSpellings(hints) {
       return name
     }
     const words = text.replace(/[A-Za-z][A-Za-z0-9]*(?: +[A-Za-z0-9]+)*/gu, (heard, i) => {
+      if (insideIdentifier(text, i, heard)) return heard
       const key = tidy(heard)
       const left = text.slice(0, i).trimEnd()
       const right = text.slice(i + heard.length).trimStart()
@@ -244,4 +231,10 @@ export function sessionSpellings(hints) {
     previous = result
     return { text: result, changes }
   }
+}
+
+// A comparison for the private proofreader. Matching readings do not
+// establish that either spelling is correct or that two names agree.
+export function similarReading(a, b) {
+  return a !== b && /^[\u4e00-\u9fff]$/u.test(a) && /^[\u4e00-\u9fff]$/u.test(b) && sound(a) === sound(b)
 }

@@ -24,6 +24,22 @@ const bristles = [
   [8, -99, 16, 0.63, 2.2],
 ]
 
+// Small live stickers get four broader passes. Start outside the image
+// even with round caps, and let each wet edge overlap the preceding one.
+const stickerSweeps = [
+  ['M-240 235 Q494 29 1240 64', 0, 116],
+  ['M1240 260 Q495 351 -240 525', 74, 124],
+  ['M-240 793 C270 687 802 515 1240 521', 153, 124],
+  ['M1240 857 Q582 850 -240 1090', 224, 113],
+]
+const stickerBristles = [
+  [354, 0, 17, 0.42, 0],
+  [309, 0, 33, 1, 0],
+  [16, 174, 3, 0.69, -0.8],
+  [7, 190, 0, 0.5, -0.5],
+  [10, -160, 8, 0.6, 1.1],
+]
+
 function add(parent, name, attributes) {
   const shape = document.createElementNS('http://www.w3.org/2000/svg', name)
   for (const [key, value] of Object.entries(attributes)) shape.setAttribute(key, value)
@@ -43,8 +59,9 @@ export function paintArtwork(img, surface = 'field', speed = 1) {
     stroke: 'white',
     'stroke-linecap': 'round',
   })
-  for (const [d, start, duration] of sweeps) {
-    for (const [width, dy, delay, opacity, tilt] of bristles) {
+  const compact = surface === 'field' && img.dataset.sketch != null
+  for (const [d, start, duration] of compact ? stickerSweeps : sweeps) {
+    for (const [width, dy, delay, opacity, tilt] of compact ? stickerBristles : bristles) {
       const path = add(group, 'path', {
         d,
         pathLength: 1,
@@ -58,8 +75,8 @@ export function paintArtwork(img, surface = 'field', speed = 1) {
   }
   // A little pigment settles into any remaining dry gaps at the end.
   const dry = add(mask, 'rect', { width: 1, height: 1, fill: 'white' })
-  dry.style.animationDuration = 218 / speed + 'ms'
-  dry.style.animationDelay = 1550 / speed + 'ms'
+  dry.style.animationDuration = (compact ? 108 : 218) / speed + 'ms'
+  dry.style.animationDelay = (compact ? 273 : 1550) / speed + 'ms'
   document.body.append(guide)
   img.style.setProperty('--brush', 'url("#' + id + '")')
   img.dataset.brushing = surface
@@ -76,7 +93,7 @@ export function paintArtwork(img, surface = 'field', speed = 1) {
 export function brushArrival(img) {
   if (
     !img.closest('.app:not(.motion-off) .viewport') ||
-    img.closest('.motion-off, .forma-print, .blurred, .dialog')
+    img.closest('.motion-off, .forma-print, .blurred, .dialog, [data-page-return]')
   )
     return
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')

@@ -1,6 +1,52 @@
 // The phone and the local publisher share this file. It is served verbatim,
 // without access to application state, credentials or any editor actions.
 export const mapLeaseMs = 6500
+
+// A one-use nonce, unrelated to the room link, account or map contents.
+export const mapCoverId = value => typeof value === 'string' &&
+  /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(value)
+
+// The room counts exactly the connections present at the cutoff. A new
+// socket cannot stand in for a departed one, even with the same room link.
+export function mapCoverGroup(report, now = Date.now) {
+  const exposed = new Set()
+  let current, unknown = false
+  function finish(complete) {
+    if (!current) return
+    const { group, waiting, version, cover } = current
+    current = null
+    report({ clearance: {
+      version, cover, total: group.size, confirmed: group.size - waiting.size, complete,
+    } })
+  }
+  return {
+    expose(peer) { exposed.add(peer) },
+    leave(peer) {
+      if (exposed.delete(peer)) unknown = true
+      if (current?.group.has(peer)) finish(false)
+    },
+    cancel() { finish(false) },
+    close() { current = null; exposed.clear() },
+    begin(peers, version, cover, lease) {
+      finish(false)
+      const group = new Set(peers)
+      current = { group, waiting: new Set(group), version, cover, start: now(), lease }
+      if (unknown || [...group].some(p => p.readyState !== 1)) finish(false)
+      else if (!group.size) finish(true)
+    },
+    accept(peer, msg) {
+      if (!current || !current.waiting.has(peer) || msg?.type !== 'cleared' ||
+          Object.keys(msg).length !== 3 ||
+          current.version !== msg.version || current.cover !== msg.cover) return
+      const elapsed = now() - current.start
+      if (peer.readyState !== 1 || elapsed < 0 || elapsed >= current.lease) return finish(false)
+      exposed.delete(peer)
+      current.waiting.delete(peer)
+      if (!current.waiting.size) finish([...current.group].every(p => p.readyState === 1))
+    },
+  }
+}
+
 export const nodeKey = (node) => node.id
 export const linkKey = (link) => JSON.stringify([link.from, link.to, link.kind || ''])
 
@@ -61,6 +107,8 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
     retry,
     watchdog,
     expiration,
+    expiresAt = Infinity,
+    clearFrame,
     stopped = false
   let highest = -1,
     lastAck = -Infinity,
@@ -73,7 +121,12 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
     status = next
     onStatus(next)
   }
+  function forgetClear() {
+    if (clearFrame !== undefined) page.cancelAnimationFrame?.(clearFrame)
+    clearFrame = undefined
+  }
   function detach() {
+    forgetClear()
     clearTimeout(watchdog)
     clearTimeout(retry)
     const old = socket
@@ -91,6 +144,7 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
     page.removeEventListener('pageshow', resume)
     page.document?.removeEventListener('freeze', pause)
     page.document?.removeEventListener('resume', resume)
+    page.document?.removeEventListener('visibilitychange', visibility)
     code = ''
     report('ended')
   }
@@ -99,7 +153,11 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
     report('offline')
   }
   function resume() {
-    if (status === 'offline' && !socket) open()
+    if (status === 'offline' && !socket && !page.document?.hidden) open()
+  }
+  function visibility() {
+    if (page.document?.hidden) pause()
+    else resume()
   }
   function reconnect(reason = 'offline') {
     detach()
@@ -109,12 +167,14 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
   }
   function open() {
     if (stopped || socket) return
+    if (Date.now() >= expiresAt) return stop()
+    if (page.document?.hidden) return pause()
     clearTimeout(retry)
     if (!/^[A-Za-z0-9_-]{32}$/.test(token)) return stop()
     report('connecting')
     const peer = new page.WebSocket(url)
     socket = peer
-    let deadline
+    let deadline, missingCover
     function renew() {
       deadline = Date.now() + mapLeaseMs
       clearTimeout(watchdog)
@@ -128,10 +188,31 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
       if (peer !== socket) return
       // While asleep some mobile browsers defer timers and queue WebSocket
       // callbacks. An expired connection cannot refresh its own lease.
+      if (Date.now() >= expiresAt) return stop()
+      if (page.document?.hidden) return pause()
       if (Date.now() >= deadline) return reconnect()
       let frame, next
       try {
         frame = JSON.parse(event.data)
+        // If dispatch deferred a withdrawal, a newer heartbeat invalidates
+        // the screen now. Keep the same peer briefly, with no lease renewal.
+        // Only the actual challenge can enter the ordinary two-paint path.
+        if (missingCover !== undefined) {
+          if (frame?.type !== 'snapshot' || frame.version !== missingCover ||
+              frame.map !== null || !mapCoverId(frame.cover)) return reconnect()
+          missingCover = undefined
+        } else if (state?.map && frame?.type === 'pulse' &&
+            Number.isSafeInteger(frame.version) && frame.version === state.version + 1) {
+          forgetClear()
+          missingCover = highest = frame.version
+          state = { version: state.version, map: null }
+          deadline = Math.min(deadline, Date.now() + 500)
+          clearTimeout(watchdog)
+          watchdog = setTimeout(() => reconnect(), Math.max(0, deadline - Date.now()))
+          onMap(null, state.version)
+          report('blackout')
+          return
+        }
         next = readMapFrame(state, frame)
       } catch {
         return reconnect()
@@ -141,10 +222,12 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
         if (next.version < highest || (next.version === highest && black && next.map)) return reconnect()
         if (!Number.isFinite(frame.remainingMs) || frame.remainingMs <= 0) return stop()
         clearTimeout(expiration)
-        expiration = setTimeout(stop, frame.remainingMs)
+        expiresAt = Math.min(expiresAt, Date.now() + frame.remainingMs)
+        expiration = setTimeout(stop, expiresAt - Date.now())
       }
       renew()
       if (next === state) return
+      forgetClear()
       delay = 500
       state = next
       highest = state.version
@@ -158,7 +241,26 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
         lastAck = now
         peer.send(JSON.stringify({ type: 'paint', version: next.version }))
       }
-      onMap(state.map, highest, black ? undefined : acknowledge)
+      // Only the viewer invokes this after removing the world, open card
+      // and old title. Visibility, page identity and lease must survive
+      // both callbacks. A normal paint or elapsed time is never a receipt.
+      function cleared() {
+        const eligible = () => peer === socket && state === next && !next.map &&
+          peer.readyState === 1 && page.document?.visibilityState === 'visible' &&
+          !page.document.hidden && Date.now() < deadline && Date.now() < expiresAt
+        if (acknowledged || !eligible() || !page.requestAnimationFrame) return
+        acknowledged = true
+        clearFrame = page.requestAnimationFrame(() => {
+          if (!eligible()) return
+          clearFrame = page.requestAnimationFrame(() => {
+            if (!eligible()) return
+            clearFrame = undefined
+            peer.send(JSON.stringify({ type: 'cleared', version: next.version, cover: frame.cover }))
+          })
+        })
+      }
+      onMap(state.map, highest, black ? undefined : acknowledge,
+        black && frame.type === 'snapshot' && mapCoverId(frame.cover) ? cleared : undefined)
       report(black ? 'blackout' : 'live')
     }
     peer.onclose = (event) => {
@@ -182,6 +284,7 @@ export function connectMap({ onMap, onStatus, onCode }, page = window) {
   page.addEventListener('pageshow', resume)
   page.document?.addEventListener('freeze', pause)
   page.document?.addEventListener('resume', resume)
+  page.document?.addEventListener('visibilitychange', visibility)
   open()
   return stop
 }

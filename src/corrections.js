@@ -1,10 +1,16 @@
+import { correctRecording, splitRecording, heldPostersAfterEdit } from './recordingSpan.js'
+import { protectScreenRows } from './nextScreen.js'
+import { typedNameChange } from './namingOrigin.js'
 import { collect } from './live.js'
 import { pastedExcerpts, sourceRows } from './launch.js'
 import { interviewRows } from './interview.js'
 import { literalTurn } from './topicFlow.js'
-import { explicitRemoval } from './withdrawal.js'
+import { explicitRemoval, withholdScreen } from './withdrawal.js'
+import { withdrawLastPoster } from './posterVeto.js'
+import { reportPending } from './reportPolicy.js'
 import { outlineCorrection, correctedOutline } from './outlineCorrection.js'
 import { unframedAdvice } from './engine/evidence.js'
+import { previousSentences, rememberSentences, revisedSentences, savedSentenceSource, sentenceVersion } from './directorySegments.js'
 
 // Convert explicit pasted speaker prefixes once. Don't reinterpret a hand-written
 // heading as a person's name, or strip whitespace from a previous split.
@@ -96,7 +102,7 @@ export function appendExcerpt(outline, sources, record, index, records) {
   return { outline: next, sources: { ...sources, [last.label]: [...ids, index] } }
 }
 
-function excerpts(session, records, changedText) {
+function excerpts(session, records, changedText, previousPoints) {
   if (session.speech === 'local') {
     // Adding names to a structured paste must not turn its headings into dialogue.
     if (!changedText)
@@ -106,10 +112,13 @@ function excerpts(session, records, changedText) {
   }
   let result = { outline: [], sources: {} }
   records.forEach((record, i) => {
-    const next = literalTurn({ ...result, records, writer: 'excerpt' }, record, i)
+    const source = savedSentenceSource(record) || previousPoints.get(record)
+    const next = literalTurn({ ...result, records, writer: 'excerpt' }, record, i, source)
+    const previous = result.sources
     result = next
       ? { outline: next.outline, sources: next.sources }
       : appendExcerpt(result.outline, result.sources, record, i, records)
+    rememberSentences(previous, result.sources, record, i)
   })
   return result
 }
@@ -128,28 +137,62 @@ function framingChanged(session, records, draft) {
   return false
 }
 
+// The complete spoken veto is itself screened from every output. Giving
+// it an additional private-row flag would also invalidate its one local
+// effect and discard the recording edge on save. Preserve only an intact
+// veto from the same confirmed recording, never an edited-in instruction.
+function samePosterVeto(row, speaker, text) {
+  if (!row.recorded || row.imported || row.replayed || row.verifiedShort || reportPending(row) ||
+      (row.speaker ?? '') !== speaker ||
+      !withdrawLastPoster(row.text) || !withdrawLastPoster(text)) return false
+  return row.text.replace(/[。！!]$/u, '') === text.replace(/[。！!]$/u, '')
+}
+
+const screenedTurn = text => withholdScreen(text) || withdrawLastPoster(text)
+
 export function correctionPatch(session, draft) {
   const { index, text, second, all } = draft
-  const records = transcriptRows(session.records)
+  let records = protectScreenRows(transcriptRows(session.records))
   const original = records[index]
   if (!original) throw Error('原文已变化，请重新选择这段发言')
   const speaker = draft.speaker.trim()
   const split = typeof second === 'string'
   const nextSpeaker = draft.nextSpeaker?.trim()
   if (!text.trim() || (split && !second.trim())) throw Error('发言内容不能为空')
+  // Older recordings may have stored only the spoken restriction. A
+  // spelling change or split cannot grant the unmarked half permission.
+  const withheld = screenedTurn(original.text) || screenedTurn(original.heard) ||
+    screenedTurn(text) || (split && (screenedTurn(second) || screenedTurn(text + second)))
   if (split && (!speaker || !nextSpeaker || speaker === nextSpeaker)) throw Error('请填写两位不同的发言人')
   if (all && (!original.speaker || !speaker)) throw Error('整场改名需要原名和新名字')
   if (all) {
     records.forEach((r, i) => {
-      if (r.speaker === original.speaker) records[i] = { ...r, speaker }
+      if (r.speaker === original.speaker && i !== index) records[i] = correctRecording(r, speaker)
     })
   }
   // The two turns share the recording's original time span. Never invent a
   // second timestamp from character counts or change unrelated record fields.
-  records[index] = { ...original, speaker, text }
-  if (split) records.splice(index + 1, 0, { ...original, speaker: nextSpeaker, text: second })
+  records[index] = !split
+    ? correctRecording(original, speaker, text)
+    : { ...original, speaker, text }
+  if (split) {
+    records.splice(index + 1, 0, { ...original, speaker: nextSpeaker, text: second })
+    splitRecording(original, records[index], records[index + 1])
+    delete records[index].nameEdited
+    delete records[index + 1].nameEdited
+  } else if (typedNameChange(original, text)) {
+    records[index].nameEdited = true
+  }
+  const intact = withheld && samePosterVeto(original, speaker, text)
+  if (withheld) {
+    if (!intact) records[index].private = true
+    if (split) records[index + 1].private = true
+  }
+  records = protectScreenRows(records)
+  const posterHolds = !intact && heldPostersAfterEdit(session, index, all)
   const patch = {
     records,
+    ...(posterHolds && { posterHolds }),
     aiReport: undefined,
     ...(split || original.text !== text
       ? { semanticEvents: undefined, acceptedEvents: undefined, dismissedEvents: undefined }
@@ -158,18 +201,51 @@ export function correctionPatch(session, draft) {
   }
   const plan = outlineCorrection(session, draft)
   const linked = correctedOutline(session, draft, plan)
+  const previousPoints = previousSentences(session)
+  const expanded = sentenceVersion(session.sources, index) || previousPoints.has(original)
+  // A replacement is new evidence, not permission to illustrate a
+  // different sentence with the earlier point's photograph.
+  function lostAnchor(label, photo, outline) {
+    if (!expanded || !photo || !session.sources[label]?.includes(index)) return false
+    if (!photo.anchor) return original.text !== text || split
+    const b = session.outline.find(branch => branch.label === label)
+    if (b?.pointSources?.[b.points.indexOf(photo.anchor)] !== index) return false
+    const at = text.indexOf(photo.anchor)
+    return split || at < 0 || at !== text.lastIndexOf(photo.anchor) ||
+      !outline.some(topic => topic.points.some((p, k) => p === photo.anchor && topic.pointSources?.[k] === index))
+  }
   if (linked && !framingChanged(session, records, draft)) {
+    if (expanded) {
+      linked.sources = revisedSentences(session.sources, linked.sources, index)
+      for (const [label, photo] of Object.entries(session.photos || {})) {
+        if (!lostAnchor(label, photo, linked.outline)) continue
+        linked.photos ??= { ...session.photos }
+        delete linked.photos[label]
+      }
+    }
     // Record, summary and provenance advance in one version. An earlier,
     // unrelated review must not be approved by this edit.
     return { ...patch, ...linked, needsReview: !!session.needsReview }
   }
   if (session.writer === 'excerpt' && !session.corrected) {
-    const next = excerpts(session, records, split || original.text !== text)
+    const next = excerpts(session, records, split || original.text !== text, previousPoints)
     // A serial number can move after splitting a recording. Follow the source
     // row for explicitly placed pictures, including an explicit removal.
     if (session.speech !== 'local' && session.photos) {
       const photos = {}
       for (const [label, photo] of Object.entries(session.photos)) {
+        if (lostAnchor(label, photo, next.outline)) continue
+        if (photo?.anchor && previousPoints.size) {
+          const old = session.outline.find(b => b.label === label)
+          const ref = old?.pointSources?.[old.points.indexOf(photo.anchor)]
+          if (previousPoints.has(session.records[ref])) {
+            const row = split && ref > index ? ref + 1 : ref
+            const exact = next.outline.filter(b =>
+              b.points.some((p, k) => p === photo.anchor && b.pointSources?.[k] === row))
+            if (exact.length === 1) photos[exact[0].label] = photo
+            continue
+          }
+        }
         const row = session.sources?.[label]?.[0]
         const target =
           row == null
@@ -264,4 +340,32 @@ export function reviewMatches(rows, { query = '', speaker = null, pending = fals
     if (query.trim() && !ranges.length) return []
     return [{ index, ranges }]
   })
+}
+
+// Use row identity, as two people may correct exactly the same words. A local
+// choice is useful evidence for the presenter, but needs no further action.
+export function recoveryQueue(rows, notes) {
+  const waiting = new Set()
+  const chosen = new Set()
+  let choices = 0
+  let prompt
+  let review = false
+  if (notes?.size) rows.forEach((row, index) => {
+    if (!notes.has(row)) return
+    const note = notes.get(row)
+    // A verified equivalent is informational only. It neither needs
+    // approval nor represents a missing or chargeable outline task.
+    if (note?.verifiedConversion) return
+    if (note?.localChoice) {
+      chosen.add(index)
+      return
+    }
+    waiting.add(index)
+    if (note?.choices?.length) {
+      choices++
+      prompt = note
+    }
+    if (note?.reviewOnly) review = true
+  })
+  return { waiting, chosen, choices, review, prompt }
 }

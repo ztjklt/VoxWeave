@@ -85,8 +85,11 @@ try {
   await context.routeWebSocket('**/*', (ws) => {
     assert.ok(ws.url().startsWith('ws://127.0.0.1:8792/api/forma/listen?provider=whisper&'))
     send = (item) => ws.send(JSON.stringify(item))
+    let received = 0
     ws.onMessage((data) => {
       if (data === ' ') send({ ready: true })
+      if (Buffer.isBuffer(data) && data.byteLength === 4800 && ++received % 10 === 0)
+        ws.send(JSON.stringify({ elapsed: received / 10 }))
       if (data === 'stop') send({ end: true })
     })
   })

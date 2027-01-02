@@ -7,21 +7,33 @@ const edgeBudget = 16
 const chapter = (label) => label && !/^(?:片段|原文片段|记录)\s*\d+$/u.test(label)
 const address = (id) => /^(?:t\d{1,9}|p:r\d{1,10}:\d{1,6}|(?:number|metric):r\d{1,10})$/u.test(id)
 
-function subjects(branch) {
-  const items = []
-  for (const g of branch.groups) {
-    if (g.label) items.push(g)
-    items.push(...g.items)
+// Keep the public order of all ids. Only the root of an unsplit topic
+// and its actual points can anchor a section, never a group heading.
+function sectionEntry(branch, ordinal, order, whole) {
+  const ids = [branch.id], anchors = whole ? [branch.id] : []
+  let start = whole ? order.get(branch.id) ?? Infinity : Infinity
+  let cost = 1
+  for (const group of branch.groups) {
+    if (group.label) {
+      ids.push(group.id)
+      cost += group.formula ? 6 : 1
+    }
+    for (const item of group.items) {
+      ids.push(item.id)
+      cost += item.formula ? 6 : 1
+      if (!item.items) {
+        anchors.push(item.id)
+        start = Math.min(start, order.get(item.id) ?? Infinity)
+      }
+    }
   }
-  return items
+  return { branch, ids, anchors, start, cost, ordinal }
 }
-const weight = (items) => 1 + items.reduce((n, item) => n + (item.formula ? 6 : 1), 0)
 
 // Collections and approved lists normally fit intact. A single long list
 // still needs a bounded view. Keep its actual heading in each continuation;
 // no substitute title, duplicated claim or artificial relationship.
-function pieces(branch, size) {
-  if (size <= pageSize) return [branch]
+function pieces(branch) {
   const parts = []
   let groups, cost, target
   function start() {
@@ -48,12 +60,12 @@ function pieces(branch, size) {
   return parts
 }
 
-function finish(page) {
+function finish(page, proof) {
   const labels = []
-  const preview = []
+  const preview = proof ? null : []
   let title = '', lead = '', count = 0
   for (const { branch } of page.entries) {
-    if (!title && chapter(branch.label)) title = branch.label
+    if (!proof && !title && chapter(branch.label)) title = branch.label
     labels.push(branch.label)
     let amount = 0
     for (const group of branch.groups) {
@@ -66,8 +78,9 @@ function finish(page) {
       }
     }
     count += amount
-    preview.push(amount)
+    preview?.push(amount)
   }
+  if (proof) return { anchor: page.anchor, count, text: labels.join('\n') }
   return { index: page.index, anchor: page.anchor, title: title || lead || labels[0],
     count, preview, text: labels.join('\n'), related: [...page.related].sort((a, b) => a - b) }
 }
@@ -95,38 +108,51 @@ export function sectionSelection(selection, id, scope) {
 // Expose addresses only to the local view/bookmark. The publishing path
 // receives the numbered graph from sectionGraph, never this index.
 export function sectionIndex(graph, projection, rows) {
+  return indexSections(graph, projection, rows, false)
+}
+
+// Rebuild the same pages, addresses, counts and text for every proof.
+// Only navigation needs the reverse carry map, cross-page links and the
+// partition string. The row positions belong to this synchronous read.
+export function sectionProofIndex(graph, projection, rows) {
+  return indexSections(graph, projection, rows, true)
+}
+
+function indexSections(graph, projection, rows, reading) {
   if (!needsSections(graph) || !projection?.publicIds || projection.failed) return
 
-  const inverse = new Map()
-  for (const [id, key] of projection.publicIds) if (address(id)) inverse.set(key, id)
-  const ordinal = new Map(rows?.map((r, i) => [r.sourceId, i]))
-  const order = new Map()
+  // A navigation anchor may be structurally usable even when it cannot
+  // prove ownership. Count competing addresses of every type for proofs.
+  const inverse = new Map(), owners = reading ? new Map() : null
+  for (const [id, key] of projection.publicIds) {
+    if (address(id)) inverse.set(key, id)
+    if (owners) owners.set(key, owners.has(key) ? null : id)
+  }
+  const ordinal = new Map()
+  if (rows) for (let i = 0; i < rows.length; i++) ordinal.set(rows[i].sourceId, i)
+  const order = new Map(), byPublicId = reading ? new Map() : null
   for (const node of projection.knowledge?.nodes || []) {
+    const id = projection.publicIds.get(node.id)
+    if (owners && id && owners.get(id) === node.id)
+      byPublicId.set(id, byPublicId.has(id) ? null : node)
     let first = Infinity
     for (const ref of node.refs || []) first = Math.min(first, ordinal.get(ref.sourceId) ?? Infinity)
-    if (first < Infinity) order.set(projection.publicIds.get(node.id), first)
+    if (first < Infinity) order.set(id, first)
   }
 
   const entries = []
   for (const b of graph.branches) {
-    const parts = pieces(b, weight(subjects(b)))
-    for (const branch of parts) {
-      const members = subjects(branch)
-      const ids = [branch.id, ...members.map((m) => m.id)]
-      // One heading may occur in multiple continuations. Its first public
-      // occurrence owns the heading. Each other part has its own point.
-      // A group inside a collection has no independent field placement.
-      // Prefer the root, then one of its actual points for a saved address.
-      const anchors = members.filter((m) => !m.items).map((m) => m.id)
-      if (parts.length === 1) anchors.unshift(branch.id)
-      const start = anchors.reduce((n, id) => Math.min(n, order.get(id) ?? Infinity), Infinity)
-      entries.push({ branch, ids, anchors, start, cost: weight(members), ordinal: entries.length })
+    const entry = sectionEntry(b, entries.length, order, true)
+    if (entry.cost <= pageSize) entries.push(entry)
+    else {
+      const parts = pieces(b)
+      for (const part of parts) entries.push(sectionEntry(part, entries.length, order, parts.length === 1))
     }
   }
   // Display rank changes while a subject is being discussed. The original
   // order determines its chapter. A later correction stays at its source.
   entries.sort((a, b) => a.start - b.start)
-  const pages = [], byAnchor = new Map(), byId = new Map(), owner = new Map()
+  const pages = [], byAnchor = new Map(), byId = new Map(), owner = reading ? null : new Map()
   for (const entry of entries) {
     let page = pages.at(-1)
     if (!page || page.entries.length >= pageTopics || page.cost + entry.cost > pageSize ||
@@ -146,10 +172,14 @@ export function sectionIndex(graph, projection, rows) {
     for (const id of entry.ids) {
       if (byId.has(id)) continue
       byId.set(id, page.index)
-      owner.set(id, entry)
+      owner?.set(id, entry)
     }
   }
   if (pages.length < 2) return
+
+  // A spoken return or correction can make an older chapter current.
+  const latest = byId.get(graph.activeId) ?? pages.length - 1
+  if (reading) return { pages, byId, latest, ordinal, owners, byPublicId, overview: pages.map(p => finish(p, true)) }
 
   for (const link of [...(graph.links || []), ...(graph.connections || []).filter((e) => e.verified)]) {
     const a = byId.get(link.from), b = byId.get(link.to)
@@ -157,13 +187,11 @@ export function sectionIndex(graph, projection, rows) {
     pages[a].related.add(b)
     pages[b].related.add(a)
   }
-  // A spoken return or correction can make an older chapter current.
-  const latest = byId.get(graph.activeId) ?? pages.length - 1
   // An ordinal names one original piece before the source-order sort.
   // Together with the approved graph, this sequence describes every page,
   // including adjacent and cross-page references, without a lossy hash.
   const partition = pages.map(p => p.entries.map(e => e.ordinal).join('.')).join('/')
-  return { pages, owner, byId, byAnchor, latest, overview: pages.map(finish),
+  return { pages, owner, byId, byAnchor, latest, overview: pages.map(p => finish(p, false)),
     sourceBranches: graph.branches, partition }
 }
 

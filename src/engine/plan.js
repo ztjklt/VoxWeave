@@ -5,6 +5,7 @@ import { ranked } from '../visualDecision.js'
 import { excerptNumber } from '../publicMap.js'
 import { fieldArtView } from './fieldArt.js'
 import { metricForPoint } from './metrics.js'
+import { receiptStill } from '../motion/score.js'
 
 // The public relation already carries its direction and evidence verdict.
 // Only add an explanation of the endpoint's role, never a new inference.
@@ -212,6 +213,23 @@ const freezeReason = (s) =>
         ? '保留讲者指定的取景'
         : '讲者正在操作，暂停自动跟随'
 
+// A matching public id can survive a revision or a skipped frame. Hold
+// only an inspection the audience was already following, never seek one.
+function sameInspection(graph, previous, current) {
+  const owner = receiptStill(graph)
+  if (!owner || current?.id !== owner || previous?.targetId !== owner || previous.locked || previous.pending ||
+      (previous.input?.activeId !== owner && receiptStill(previous.input) !== owner)) return false
+  const shot = current.performance
+  if (shot?.kind !== 'receipt' || shot.action !== 'inspect' || shot.lookup) return false
+  for (const branch of previous.graph.branches) for (const group of branch.groups) {
+    const prior = group.items.find(p => p.id === owner)?.performance
+    if (prior) return prior.kind === 'receipt' && prior.action === 'inspect' && !prior.lookup &&
+      prior.owner === owner && prior.id === shot.id && prior.source === shot.source &&
+      prior.phrase === shot.phrase && prior.main === shot.main && prior.items?.length === 0
+  }
+  return false
+}
+
 function choices(current, request, viewport) {
   const hold = ranked(
     'hold',
@@ -257,6 +275,10 @@ export function planField(graph, previous = null, viewport = null, interaction =
   }
   const waiting = resolve(graph, nodes, previous?.pending?.id)
   const acknowledgement = isBackchannel(words(incoming))
+  const locked = !!frozen(interaction)
+  const still = sessionId && !locked && !interaction.preview && !interaction.audience &&
+    (!viewport?.focusId || viewport.focusId === current?.id) && sameInspection(graph, previous, current)
+  if (still) incoming = current
   const requested =
     acknowledgement && waiting && words(waiting) === previous.pending.text
       ? waiting
@@ -268,7 +290,6 @@ export function planField(graph, previous = null, viewport = null, interaction =
     action = 'hold',
     reason = ratings[0].reason,
     pending = null
-  const locked = !!frozen(interaction)
   const changed = !!current && previous.text !== words(current)
   // Start the reading clock at the first settled view. Later resize events
   // and image decodes must not postpone the next focus indefinitely.
@@ -358,7 +379,7 @@ export function planField(graph, previous = null, viewport = null, interaction =
     ? previous.graph
     : { ...graph, branches, activeId: targetId, livePointId: graph.activeId, companions }
   if (!unchanged && !pair && output.bridge) delete output.bridge
-  const art = pending ? null : fieldArtView(output, viewport, interaction)
+  const art = pending || still ? null : fieldArtView(output, viewport, interaction)
   return {
     input: graph,
     graph: output,

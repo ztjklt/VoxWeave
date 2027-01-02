@@ -127,6 +127,8 @@ export function publicationRights(live, projection, rows, hidden, fieldGraph) {
     // A local upload keeps its withdrawal right even when placed for us.
     if (!src || (photo?.automatic && !library?.has(src))) return
     posters.set(id, src)
+    // A screened caption can be withdrawn independently of the pixels.
+    if (id !== 'legacy-cover' && photo?.caption) resources.set('caption:' + id, photo.caption)
     if (photo?.source || photo?.anchor) resources.set('origin:' + id, JSON.stringify([
       photo.source, photo.title, photo.author, photo.license, photo.anchor,
     ]))

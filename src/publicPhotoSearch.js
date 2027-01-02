@@ -1,19 +1,20 @@
 import { commonsAccess } from './photoAvailability.js'
 // Only a public keyword crosses this boundary. Commons HTML is never rendered.
-const plain = (v) =>
+const plain = (v, max = 250) =>
   typeof v === 'string'
     ? v
         .replace(/<[^>]*>/gu, ' ')
         .replace(/&\w+;/gu, ' ')
         .replace(/\s+/gu, ' ')
         .trim()
-        .slice(0, 250)
+        .slice(0, max)
     : ''
 const fold = v => v.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 // P275 CC0 or P6216 public domain. This reduces the proportion of results
 // we must discard, but does not replace the license on the actual file.
 const openPhotos = 'haswbstatement:P275=Q6938433|P6216=Q19652'
-export function candidates(data, intent, limit = 8, depicts = false) {
+const proofLimit = 4096
+export function candidates(data, intent, limit = 8, depicts = false, automatic = false) {
   const words = intent && fold(depicts && intent.gallery || intent.query)
     .split(/[ '-]+/u)
     .filter(
@@ -30,7 +31,9 @@ export function candidates(data, intent, limit = 8, depicts = false) {
         source = info?.descriptionurl
       const license = plain(meta?.LicenseShortName?.value),
         author = plain(meta?.Artist?.value)
-      const description = plain(meta?.ImageDescription?.value)
+      // The old prefix can support a match. The whole caption can veto it.
+      const description = plain(meta?.ImageDescription?.value, automatic ? proofLimit + 1 : 250)
+      if (automatic && description.length > proofLimit) return []
       const preview = info?.thumburl
       if (
         !/^https:\/\/(upload|thumb)\.wikimedia\.org\//u.test(preview) ||
@@ -45,13 +48,14 @@ export function candidates(data, intent, limit = 8, depicts = false) {
             (Number.isFinite(info.thumbheight) && (info.thumbheight < 320 || info.thumbheight > 1920)))
           return []
         const label = fold((title + ' ' + description).replace(/_/gu, ' '))
+        const match = description.length <= 250 ? label : fold((title + ' ' + description.slice(0, 250)).replace(/_/gu, ' '))
         if (
           !author ||
           !title ||
           !/^image\/(jpeg|png|webp)$/u.test(info.mime) ||
           !(info.width >= 540 && info.height >= 320) ||
           !words.length ||
-          !words.every((w) => label.includes(w)) ||
+          !words.every((w) => match.includes(w)) ||
           intent.exclude.some((x) => label.includes(fold(x))) ||
           /\b(?:map|logo|drawing|illustration|statue of|diagram|rendering|nude|graphic|screenshot)\b/iu.test(
             label,
@@ -157,6 +161,7 @@ export async function searchPublicImages(term, fetcher = fetch, intent, review) 
       busySearch = { error: { code: data.error.code } }
       return busySearch
     }
+    if (review?.automatic && (!data || data.error || data.errors)) throw Error('图片信息不完整')
     return data
   }
   const gallery = intent?.gallery || term.trim()
@@ -164,7 +169,7 @@ export async function searchPublicImages(term, fetcher = fetch, intent, review) 
   async function approved(data, album = false, depicts = false) {
     if (!review) return candidates(data, intent)
     if (identity?.ambiguous) return []
-    const photos = candidates(data, intent, 50, depicts)
+    const photos = candidates(data, intent, 50, depicts, review.automatic)
     const local = review.withPixels && identity?.localTitle
     // Only a resolved subject page with an independent full spoken name
     // can separate an approved gallery name from a translated description.
@@ -174,13 +179,13 @@ export async function searchPublicImages(term, fetcher = fetch, intent, review) 
       review.confirmsName?.(identity.labels))
     if (exactName) {
       const seen = new Set(photos.map(p => p.source))
-      for (const item of candidates(data, { ...intent, query: gallery }, 50)) {
+      for (const item of candidates(data, { ...intent, query: gallery }, 50, false, review.automatic)) {
         if (!seen.has(item.source)) photos.push(item)
       }
     }
     if (local) {
       const seen = new Set(photos.map(p => p.source))
-      for (const item of candidates(data, { ...intent, query: local }, 50)) {
+      for (const item of candidates(data, { ...intent, query: local }, 50, false, review.automatic)) {
         if (!seen.has(item.source)) photos.push(item)
       }
     }
@@ -211,7 +216,7 @@ export async function searchPublicImages(term, fetcher = fetch, intent, review) 
       throw error
     }
   }
-  if (review?.withPixels && intent) {
+  if ((review?.withPixels || review?.primaryOnly) && intent) {
     identity = await albumIdentity(gallery, query)
     if (identity.ambiguous) return []
     if (identity.id) {
@@ -220,6 +225,7 @@ export async function searchPublicImages(term, fetcher = fetch, intent, review) 
       structured.set('gsrsearch', 'haswbstatement:P180=' + identity.id + ' ' + openPhotos)
       if (collect(await approved(await query(structured), false, true))) return result()
     }
+    if (review.primaryOnly) return result()
     // Title index searches still go through exactly the same author and
     // CC0/public domain checks as the other results, before any download.
     const named = new URLSearchParams(params)

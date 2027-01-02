@@ -1,0 +1,179 @@
+.field-root.field-v2[data-simple-motion][data-narration] .field-layer .field-node[data-framed] .field-piece {
+  position: relative;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  overflow: visible;
+}
+.field-root .field-node .mind-frame {
+  position: absolute;
+  inset: 0;
+  color: #537664;
+  opacity: .7;
+  pointer-events: none;
+  display: block;
+}
+.field-root .field-node .mind-frame[data-open] { opacity: .59; }
+.field-root .field-node.is-near .mind-frame { color: #315849; opacity: .94; }
+.field-root .field-node.is-near .mind-frame[data-open] { opacity: .73; }
+.field-root .field-node .mind-frame[data-map-rim] {
+  color: #476e5f;
+  opacity: .47;
+}
+.field-root .field-node.is-near .mind-frame[data-map-rim] { opacity: .86; color: #265241; }
+.field-root[data-orientation] .field-node .mind-frame[data-map-rim] { opacity: .28; }
+.mind-frame-tip { display: none; }
+@keyframes mind-rim-tip {
+  from { stroke-dashoffset: var(--ink-point); stroke-width: 3px; opacity: 0; }
+  9% { opacity: .9; }
+  44% { stroke-width: 6.5px; }
+  87% { opacity: .72; }
+  to { stroke-dashoffset: -1; stroke-width: 2px; opacity: 0; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .field-root[data-canvas-motion='simple'][data-simple-motion][data-motion='true']
+  .field-layer .field-node[data-border-ink='draw'] .mind-frame[data-map-rim] .mind-frame-segment .mind-frame-tip {
+    display: inline;
+    stroke: color-mix(in srgb, currentColor 75%, var(--f-ink));
+    stroke-dasharray: var(--ink-point) 2;
+    animation: mind-rim-tip var(--ink-span) var(--ink-at) cubic-bezier(.28,.12,.53,.94) both;
+  }
+}
+/* Let the pressure ribbon carry the near-view stroke. At half scale and
+   below, use the existing overview width. Keep the tracing class intact. */
+.field-root .field-wires .mind-wire > .ms-link.sketch-stroke {
+  stroke-width: clamp(1.02px, calc((var(--read-scale, 1) - 1) * 4.5px), var(--stem)) !important;
+}
+/* One phase drives the whole ink aperture and the short contact mark.
+   The latter lifts off while the former stays fully open. */
+@keyframes mind-travel {
+  from { stroke-dashoffset: var(--trace-start); opacity: 0; }
+  9%, 82% { opacity: 1; }
+  to { stroke-dashoffset: var(--trace-end, 0); opacity: var(--trace-rest, 1); }
+}
+@keyframes mind-frame-ink {
+  from { stroke-dashoffset: var(--ink-from, 1.02); }
+  to { stroke-dashoffset: 0; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-wires {
+    & .talk-stroke.mind-sweep,
+    & [data-growing='play'] .mind-wire > .mind-touch {
+      animation: mind-travel var(--trace-duration) cubic-bezier(.28,.15,.68,.98) both !important;
+    }
+    & [data-growing='play'] .mind-wire > .mind-touch {
+      display: inline;
+      --trace-rest: 0;
+    }
+  }
+  .field-root[data-simple-motion][data-motion='true'] .field-layer [data-border-ink='hold'] .mind-frame {
+    visibility: hidden;
+  }
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-border-ink='draw'] .mind-frame {
+    & .mind-frame-segment path {
+      stroke-dasharray: 1 2;
+      animation: var(--ink-motion, mind-frame-ink) var(--ink-span) var(--ink-at) cubic-bezier(.28,.12,.53,.94) both !important;
+    }
+  }
+}
+
+/* The ink mark follows the line. The actual wording never waits for a
+   brush. A pause, focus change, export or reduced motion leaves it complete. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-border-ink='hold'] .ms-underline { visibility:hidden; }
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-border-ink='draw'] .ms-underline .ms-stroke {
+    stroke-dasharray:1 2;
+    animation: mind-frame-ink 310ms 135ms cubic-bezier(.35,.02,.23,1) both !important;
+  }
+}
+
+/* The voice already has a live caption, the scene a skyline. Reserve
+   this margin for the contact point of the arriving pencil. */
+.field-root.field-v2[data-narration] .field-layer .field-node[data-framed] {
+  & .ms-score[data-brief] .ms-phrase { text-align: center; }
+  & .ms-score[data-typeset] .ms-copy::before { content: none; }
+  & .ms-score[data-typeset]:not([data-contrast]) .ms-etch { display: none; }
+}
+
+/* The aperture and the contact share the *same* distance clock. The contact
+   grows a trailing flat as the hand accelerates, then contracts back to a
+   point. The mask always keeps its full unit dash. Both ends have the same
+   speed at the halfway mark, so there is no hitch when the hand lifts. */
+@keyframes mind-pull {
+  from {
+    stroke-dashoffset: var(--trace-start);
+    stroke-dasharray: calc(var(--mind-contact, 1) * 1px) 2px;
+    animation-timing-function: cubic-bezier(.28,.045,.65,.48);
+  }
+  53% {
+    stroke-dashoffset: calc(((var(--trace-start) + var(--trace-end, 0)) / 2 + var(--mind-back, 0)) * 1px);
+    stroke-dasharray: calc((var(--mind-contact, 1) + var(--mind-tail, 0)) * 1px) 2px;
+    animation-timing-function: cubic-bezier(.34,.45,.64,.92);
+  }
+  to {
+    stroke-dashoffset: var(--trace-end, 0);
+    stroke-dasharray: calc(var(--mind-contact, 1) * 1px) 2px;
+  }
+}
+@keyframes mind-press {
+  from { stroke-width: 1px; opacity: 0; }
+  10% { opacity: .95; }
+  19% { stroke-width: var(--mind-width); }
+  54% { stroke-width: calc(.59 * var(--mind-width)); }
+  75% { stroke-width: calc(.76 * var(--mind-width)); opacity: .92; }
+  96%, to { stroke-width: 1px; opacity: 0; }
+}
+@keyframes mind-contact-paper {
+  from { opacity: 0; }
+  7%, to { opacity: 1; }
+}
+
+/* Start at the joint closest to the incoming stroke. Draw one leg,
+   lift, then take the other half from the same point. The two dashes never
+   meet across a gap. All three graphite filaments keep their own paths. */
+@keyframes mind-hook {
+  from { stroke-dasharray: 0 2; stroke-dashoffset: calc(-1px * var(--ink-joint)); }
+  21%, 30% { stroke-dasharray: var(--ink-joint) 2; stroke-dashoffset: 0; }
+  to { stroke-dasharray: 1 2; stroke-dashoffset: 0; }
+}
+@keyframes mind-bracket {
+  from { stroke-dasharray: 0 2; stroke-dashoffset: calc(-1px * var(--ink-joint)); }
+  45%, 55% { stroke-dasharray: var(--ink-joint) 2; stroke-dashoffset: 0; }
+  to { stroke-dasharray: 1 2; stroke-dashoffset: 0; }
+}
+@keyframes mind-roof {
+  from { stroke-dasharray: 0 2; stroke-dashoffset: calc(-1px * var(--ink-joint)); }
+  65%, 74% { stroke-dasharray: var(--ink-joint) 2; stroke-dashoffset: 0; }
+  to { stroke-dasharray: 1 2; stroke-dashoffset: 0; }
+}
+@keyframes mind-receive {
+  from { stroke-width: 4.2px; }
+  38% { stroke-width: 2.6px; }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* Only the live, guided branch has these two temporary paths. Leave
+     'lines', economy, rapid changes and distant views on their own clocks. */
+  .field-root[data-canvas-motion='simple'][data-simple-motion][data-motion='true'] .field-layer {
+    & .field-wires .talk-stroke.mind-sweep {
+      animation: mind-pull var(--trace-duration) both,
+        mind-contact-paper var(--trace-duration) linear both !important;
+    }
+    & .field-wires [data-growing='play'] .mind-wire > .mind-touch {
+      /* traceEdge places the two ends at halfDash and halfDash - 1.
+         On a reverse reveal only the length grows. On a forward reveal
+         move the tail back by exactly that much to pin the leading edge. */
+      --mind-contact: calc(1 + var(--trace-start) + var(--trace-end));
+      --mind-tail: min(.13, calc(var(--mind-pull) * var(--read-scale, 1)));
+      --mind-back: calc(max(0, var(--trace-start) - var(--trace-end)) * var(--mind-tail));
+      --mind-width: clamp(7px, calc(8px * var(--read-scale, 1)), 16px);
+      stroke: color-mix(in srgb, currentColor 72%, var(--f-ink));
+      animation: mind-pull var(--trace-duration) both,
+        mind-press var(--trace-duration) linear both !important;
+    }
+    & .field-node[data-border-ink='draw'] .mind-frame .mind-frame-segment:first-child path:last-child {
+      animation: var(--ink-motion, mind-frame-ink) var(--ink-span) cubic-bezier(.28,.12,.53,.94) both,
+        mind-receive min(86ms, var(--ink-span)) ease-out both !important;
+    }
+  }
+}

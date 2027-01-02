@@ -1,0 +1,82 @@
+.field-root.field-v2[data-narration] .ms-score.ms-ledger {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  display: grid;
+  align-items: stretch;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  color: #19382f;
+  font-family: var(--ms-hand);
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+}
+.ms-entry {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  align-items: center;
+  padding: 22px 19px 37px;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  font-size: var(--label-size);
+  line-height: 1.27;
+}
+.ms-entry-lead {
+  min-height: 1.27em;
+}
+.ms-entry-value {
+  color: #1d5446;
+  font: 650 var(--amount-size)/1.1 'Avenir Next', 'PingFang SC', sans-serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -.035em;
+  white-space: nowrap;
+}
+.ms-entry + .ms-entry .ms-entry-value {
+  color: #a53e24;
+}
+.ms-score.ms-ledger[data-labels] .ms-entry-value {
+  color: #294b42;
+  font-family: var(--ms-hand);
+  letter-spacing: 0;
+}
+.ms-score.ms-ledger[data-labels] .ms-entry-value > span {
+  font-size: min(30px, .6em);
+}
+.ms-score.ms-ledger[data-labels] .ms-rule { stroke: #667e6e; }
+.ms-entry-value > span {
+  margin-inline-start: .18em;
+  letter-spacing: 0;
+  font: 600 min(32px, .53em)/1.1 var(--ms-hand);
+}
+.ms-entry-value > .ms-counter {
+  margin-left: 0;
+  color: #42584f;
+  margin-right: .19em;
+  font-size: min(27px, .42em);
+}
+.ms-entry-rest {
+  min-height: 1.27em;
+}
+.ms-ledger > .ms-letter-strokes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+@keyframes ms-write-rule {
+  from {stroke-dashoffset: 1.01;}
+  to {stroke-dashoffset: 0;}
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-drawing='play'] .ms-letter-strokes .ms-rule {
+    stroke-dasharray: 1 2;
+    animation: ms-write-rule .24s ease-out both !important;
+  }
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-drawing='play'] .ms-letter-strokes .ms-rule + .ms-rule {
+    animation-delay: .15s !important;
+  }
+}

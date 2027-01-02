@@ -194,17 +194,17 @@
   outline: 2px solid #345bcb;
   outline-offset: -2px;
 }
-.studio .record-scroll:has(.review-nav) ~ .studio-form:has(textarea:placeholder-shown):not(:focus-within) {
+.studio .record-scroll:has(.review-nav, .revision-options) ~ .studio-form:has(textarea:placeholder-shown):not(:focus-within) {
   padding-block: 8px;
 }
-.studio .record-scroll:has(.review-nav) ~ .studio-form:not(:focus-within) textarea:placeholder-shown {
+.studio .record-scroll:has(.review-nav, .revision-options) ~ .studio-form:not(:focus-within) textarea:placeholder-shown {
   min-height: 35px;
   height: 35px;
   line-height: 20px;
   padding-block: 6px;
   resize: none;
 }
-.studio .record-scroll:has(.review-nav) ~ .studio-form:not(:focus-within) textarea:placeholder-shown + .cta {
+.studio .record-scroll:has(.review-nav, .revision-options) ~ .studio-form:not(:focus-within) textarea:placeholder-shown + .cta {
   display: none;
 }
 
@@ -247,6 +247,23 @@
   color: var(--muted, #53617b);
   line-height: 1.55;
   font-size: 12px;
+}
+.studio .correction-point .correction-heading-choice {
+  margin-top: 6px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent, #345bcb);
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.studio .correction-point .correction-heading-choice:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
 }
 .studio .correction-point input {
   width: 100%;
@@ -320,4 +337,103 @@
   bottom: 0;
   background: var(--panel-wash, #f2f6ff);
   padding-block: 6px;
+}
+
+/* Leave room for both targets without removing the speaker's draft. */
+.studio .outline-recovery .recovery-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.studio .recovery-toggle span {
+  display: inline-block;
+  border-inline-start: 1px solid currentColor;
+  padding-inline-start: 8px;
+}
+.studio .revision-options {
+  scroll-margin-bottom: 6px;
+  margin: 3px 0 8px;
+  align-items: stretch;
+  gap: 6px;
+}
+.studio .revision-options button {
+  min-width: 0;
+  min-height: 34px;
+  flex: 1 1 9em;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.studio .outline-recovery button:focus-visible {
+  outline: 2px solid var(--accent, #345bcb);
+  outline-offset: -2px;
+}
+.studio .revision-options button:enabled:hover {
+  background: var(--panel-wash, #eef3ff);
+  border-color: currentColor;
+}
+.studio .review-tools .recovery-result {
+  margin: 0;
+  color: var(--accent, #345bcb);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.studio .review-tools:has(.recovery-result) + .record-item {
+  scroll-margin-top: 42px;
+}
+
+.studio .outline-recovery.verified-conversion {
+  gap: 4px 10px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #12634c;
+}
+.studio .verified-conversion > span {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio .verified-conversion > button {
+  font-variant-numeric: tabular-nums;
+  min-height: 32px;
+}
+
+.transcript-correction .spelling-clue {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin: 5px 0 7px;
+  padding: 8px 10px;
+  border-left: 2px solid #487361;
+  background: #e7efe6;
+  color: #193e34;
+  font-size: 14px;
+}
+.transcript-correction .spelling-clue > span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 5px;
+}
+.transcript-correction .spelling-clue small {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #465d52;
+}
+.transcript-correction .spelling-clue button {
+  padding: 6px 10px;
+  min-height: 34px;
+  border-radius: 8px;
+  border: 1px solid #88a499;
+  background: #fafcf7;
+  color: #174537;
+  white-space: nowrap;
+}
+.transcript-correction .spelling-clue button:enabled:hover {
+  background: #d4e4d9;
 }

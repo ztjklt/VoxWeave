@@ -276,3 +276,41 @@ test('重排保持焦点，远距离跟随只在两端显影，延迟帧和打�
     api.destroy()
   }
 })
+
+test('飞行中系统开启减少动态效果，立即落位，再开启时只有新目标会移动', (t) => {
+  let api
+  t.after(() => api?.destroy())
+  const media = Object.assign(new EventTarget(), { matches: false })
+  const frames = new Set()
+  const mocks = {
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame(fn) { frames.add(fn); return fn },
+    cancelAnimationFrame(fn) { frames.delete(fn) },
+    matchMedia: () => media,
+  }
+  for (const [key, value] of Object.entries(mocks)) {
+    const old = globalThis[key]
+    globalThis[key] = value
+    t.after(() => old === undefined ? delete globalThis[key] : (globalThis[key] = old))
+  }
+  const root = { clientWidth: 1280, clientHeight: 720, style: {}, removeEventListener() {} }
+  const layer = { style: { setProperty() {} }, dataset: {}, querySelectorAll: () => [] }
+  const painted = []
+  api = fieldController(root, layer, {}, { interactive: false, onCamera: frame => painted.push(frame) })
+  const world = exhibition(), next = { ...world, activeId: '乙馆0' }
+  api.update(world, null, true)
+  api.update(next, null, true)
+  assert.ok(!painted.at(-1).settled && frames.size > 0)
+  media.matches = true
+  media.dispatchEvent(new Event('change'))
+  assert.ok(painted.at(-1).settled)
+  assert.equal(frames.size, 0)
+  assert.equal(layer.dataset.transfer, undefined)
+  assert.equal(painted.at(-1).world, next)
+  assert.ok(insideFrame(next.byId.get(next.activeId), painted.at(-1).view, root.clientWidth, root.clientHeight))
+  media.matches = false
+  media.dispatchEvent(new Event('change'))
+  assert.equal(frames.size, 0)
+  api.update(world, null, true)
+  assert.ok(!painted.at(-1).settled && frames.size > 0)
+})

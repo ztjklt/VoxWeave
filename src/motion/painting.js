@@ -3,6 +3,7 @@ import { withBrush } from './brush.js'
 import { drawFace } from './face.js'
 import { drawWorkbench } from './workbench.js'
 import { drawArrival } from './kinetics.js'
+import { searchesBill } from './billSearch.js'
 import { drawReceipt } from './receipt.js'
 import { drawPrint } from './print.js'
 import { isSubject, receiptDisclosure } from './partScore.js'
@@ -394,11 +395,14 @@ export function paintPerformance(g, shot, frame = {}) {
     g.restore()
     return
   }
-  if (frame.landscape) wash(g, action === 'introduce' ? age : 8, level)
+  const sheet = receipt && !items.length && main != null && main !== ''
+  if (frame.landscape || sheet) {
+    if (!sheet) wash(g, action === 'introduce' ? age : 8, level)
+  }
   else if (frame.dark) halo(g, time, level)
   else paper(g)
   const pose = { age, time, level, still: frame.still || (!time && age >= 5) }
-  if (isSubject(shot) && frame.landscape) {
+  if (isSubject(shot) && (frame.landscape || sheet || (receipt && items.length))) {
     drawSubjectBoard(g, shot, frame, { colors, magnifier, link })
     if (shot.feeling) reaction(g, shot.feeling, pose, false, colors)
     g.restore()
@@ -426,6 +430,7 @@ export function paintPerformance(g, shot, frame = {}) {
     if (receipt)
       drawReceipt(g, {
         label: disclosure.label,
+        search: searchesBill(shot),
         open: enter,
         main,
         unit,

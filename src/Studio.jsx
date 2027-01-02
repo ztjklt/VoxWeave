@@ -1,3 +1,4 @@
+import { inkPlacement } from './pen/placement.js'
 import { ModalLayer } from './ModalLayer'
 import React, { useEffect, useRef, useState, useMemo } from 'react'
 import {
@@ -30,14 +31,18 @@ import { threadRequest, reviewSchedule } from './engine/threads.js'
 import { relationSchedule } from './engine/relationWindows.js'
 import { api as call, localReview, routeDefaults, routes, usable, isCloud, vendors, serviceName, serverAvailable, isDesktop } from './ai'
 import { fieldWriter, group2, liveOptions } from './modelGroup.js'
-import { AiSettings, SessionModels, ModelReviews } from './AiPanel'
+import { AiSettings, SessionModels, ModelReviews, useModelReviews } from './AiPanel'
 import { microphone } from './studioMicrophone.js'
+import { appendCaptured, closeScreenOrder, screenNotice } from './nextScreen.js'
+import { inputAction, inputNotice } from './inputStartup.js'
+import { captureReview, gapNotice, retainReview } from './captureReview.js'
+import { gapFills } from './gapFills.js'
 import { delayedOutline, delayedAudio, delayedDraft, outlineFailure,
-  draftRecovery, timedOutline, localDraftNotice } from './liveRecovery.js'
+  draftRecovery, timedOutline, checkDraftDelivery, recoveryNotice } from './liveRecovery.js'
 import { microphoneBatch, canResumeMicrophone, privateWithdrawal, trialExcerpt, trialReviewSession } from './trialDraft.js'
-import { recordingGroups, appendRecording, termBudget } from './terms.js'
+import { recordingGroups, appendRecording, spokenTerms } from './terms.js'
 import { missingTerms, reviewText } from './termReview.js'
-import { TermTools } from './TermTools.jsx'
+import { TermField } from './TermTools.jsx'
 import { LiveText, TranscriptHeading, MinutesButton } from './LiveText'
 import { clockLabel, drafts, speakerHold, speakerCheckFrom, sameSpeakerCheck, speakerNotes, speakerSession } from './listen'
 import { lakeAsset, soundtrack } from './model'
@@ -53,8 +58,8 @@ import { hasQuickGrant, releaseRecommendations } from './presentationGrant.js'
 import { accountScope, accountChanged } from './accountScope.js'
 import { accountHandoff } from './accountHandoff.js'
 import { reopenMaterials, writingScope, scopeIsCurrent } from './presentationScope.js'
-import { presentationHints } from './presentationMaterials.js'
-import { activePresentation, initialArtLimit } from './presentation.js'
+import { presentationHintList, presentationHints } from './presentationMaterials.js'
+import { offerOriginalPicker, activePresentation, initialArtLimit, retainedPosterHolds } from './presentation.js'
 import { useVisualGuide } from './VisualGuide.jsx'
 import { analysisInput, attachEvents, isPrivate, forecast } from './meetingGraph.js'
 import { stageView } from './editorial'
@@ -77,10 +82,13 @@ import { useResearchPanel } from './engine/ResearchPanel.jsx'
 import { useOriginal } from './engine/useOriginal.js'
 import { fieldArtStage } from './engine/fieldArt.js'
 import { projectStage, engineMode, bindProposals, screenSources } from './engine/project.js'
+import { captureVeto, keepWithdrawnPosters, posterFragments, posterStopOffer } from './engine/captureVeto.js'
+import { usePosterStop } from './PosterStop.jsx'
+import { sameCameraRank } from './engine/graph.js'
 import { legacyProjection, modelSource, presenterSourceNotes } from './legacyPublication.js'
 import { pendingProjection, reportText } from './reportPolicy.js'
 import { snapshotFor, unpackProposals } from './engine/storage.js'
-import { packFieldBookmark, readFieldBookmark } from './fieldBookmark.js'
+import { checkedOverviewFocus, readFieldBookmark } from './fieldBookmark.js'
 import { readArrangement } from './engine/arrangementStorage.js'
 import { transcribeFile } from './recording'
 import {
@@ -95,12 +103,18 @@ import {
   removeSession,
 } from './sessions'
 import { SaveDialog } from './CanvasLibrary.jsx'
+import { archiveStep, scheduleArchive, workingBookmark } from './archiveWrite.js'
 import { parseNotes, editNotes, asNotes, startsTurn, fieldTextLimits } from './live'
 import { TranscriptReview } from './Corrections.jsx'
-import { correctionPatch, correctionUndo, rehearsalRows, transcriptRows, retainPointSources } from './corrections.js'
-import { recordedExcerpt } from './engine/recordedExcerpt.js'
+import { spellingClue, applySpellingClue } from './spellingClue.js'
+import { nameReviews, currentNameReview, dockName, reviewTargets, currentReview, reviewDraft } from './nameReview.js'
+import { correctionUndo, rehearsalRows, transcriptRows, retainPointSources } from './corrections.js'
+import { literalCorrections } from './engine/spokenCommands.js'
+import { restoreValueSources, screenValuePhotos, valueArchiveFields, valueCorrectionPatch } from './engine/valueRestore.js'
+import { privateCorrectionNotice, recordedExcerpt } from './engine/recordedExcerpt.js'
 import { correctionTarget } from './outlineCorrection.js'
 import { AnimationOverlay } from './AnimationOverlay.jsx'
+import { createHintScope } from './engine/hintScope.js'
 import { allowedBeat, contextPayload } from './asrSession.js'
 import { resolveSpokenChoice, spokenRevision } from './engine/spokenEdits.js'
 import { evidenceScope, introducedScope } from './engine/evidence.js'
@@ -112,8 +126,6 @@ export function StudioSetup({ close, enter, visuals }) {
   const [keys, setKeys] = useState({})
   const [exploreChoice, startExploring] = useState(() =>
     new URLSearchParams(location.search).has('engine') ? engineMode(location.search) === 'on' : null)
-  const [reviewStructure, setReviewStructure] = useState(true)
-  const [reviewRelations, setReviewRelations] = useState(true)
   const [animationChoice, toggleAnimation] = useState(null)
   const animationOn = animationChoice ?? keys?.animation === true
   const [cleanTurns, setCleanTurns] = useState(false)
@@ -177,6 +189,8 @@ export function StudioSetup({ close, enter, visuals }) {
   const writer = Object.hasOwn(writers, overrides.writer) && usable(keys, overrides.writer)
     ? overrides.writer
     : art.prepared && speech === 'local' ? 'excerpt' : defaults.writer
+  const reviews = useModelReviews(writer)
+  const { structure: reviewStructure, relations: reviewRelations } = reviews
   const changes = launchChanges(keys, 'voice', { speech, writer }, overrides)
   const cloudAnimation = animationOn && keys.animationAI
   const cloud = [writer, speech].some(isCloud) || cloudAnimation || keys.asrAI || !!art.options.startFill
@@ -318,16 +332,12 @@ export function StudioSetup({ close, enter, visuals }) {
             </button>
             {speech !== 'local' && (
               <>
-                <label>
-                  专有名词
-                  <input
-                    maxLength={600}
-                    placeholder="人名、公司名、英文缩写，或一键载入场景词表（选填）"
-                    value={hints}
-                    onChange={(e) => setHints(e.target.value)}
-                  />
-                </label>
-                <TermTools value={hints} onChange={setHints} />
+                <TermField
+                  label="专有名词"
+                  placeholder="人名、公司名、英文缩写，或一键载入场景词表（选填）"
+                  value={hints}
+                  onChange={setHints}
+                />
               </>
             )}
             {art.buttons}
@@ -342,7 +352,9 @@ export function StudioSetup({ close, enter, visuals }) {
               启用实时画布（配图按上方设置，分享和知识检索另行开启）
             </label>
             {explore && fieldWriter(writer) && (reviewStructure || reviewRelations) && (
-              <small className="setup-reviews">已启用云端复核，另计费。可在模型设置中调整。</small>
+              <small className="setup-reviews">
+                {writer === 'deepseek' ? '已启用 DeepSeek V4 Pro 复核，另计费。' : '已启用云端复核，另计费。'}可在模型设置中调整。
+              </small>
             )}
             <label className="save-toggle">
               <input type="checkbox" checked={animationOn} onChange={(e) => toggleAnimation(e.target.checked)} />
@@ -448,11 +460,10 @@ export function StudioSetup({ close, enter, visuals }) {
                 })
               }
               onWriter={(id) => select({ ...overrides, writer: id })}
-              changed={Object.keys(overrides).length > 0 || !reviewStructure || !reviewRelations}
+              changed={Object.keys(overrides).length > 0 || reviews.changed}
               reset={() => {
                 select({})
-                setReviewStructure(true)
-                setReviewRelations(true)
+                reviews.reset()
               }}
             >
               {explore && fieldWriter(writer) && (
@@ -461,8 +472,8 @@ export function StudioSetup({ close, enter, visuals }) {
                   writer={writer}
                   structure={reviewStructure}
                   relations={reviewRelations}
-                  setStructure={setReviewStructure}
-                  setRelations={setReviewRelations}
+                  setStructure={reviews.setStructure}
+                  setRelations={reviews.setRelations}
                 />
               )}
               <div className="ai-note">{modelNote}</div>
@@ -478,7 +489,9 @@ export function useStudio({
   say,
   dismissNotice,
   captionInput,
+  pauseProjection,
   narrating,
+  presenting,
   openPanel,
   panelOpen,
   openMinutes,
@@ -491,6 +504,7 @@ export function useStudio({
   infinite,
   fieldArt,
   canvasView,
+  overviewFocus,
   fieldPosition,
   resetField,
   artBlocked,
@@ -504,7 +518,18 @@ export function useStudio({
   const activeMaterials = useRef(presentation)
   activeMaterials.current = presentation
   const [archive, showArchive] = useState(false)
+  const microphoneNotes = useRef(null)
+  const [tail, setTail] = useState(null)
+  const stoppingMic = useRef(null)
+  // This capture's private additions never enter session, canvas() or a source.
+  const localFills = useRef(null)
+  const fillVisit = useRef(null)
+  const [inputChange, changeInput] = useState(0)
+  const [gapVisit, visitGap] = useState(null)
+  const gapWarning = useRef('')
   const archiveCursor = useRef(null)
+  const correctionWrite = useRef(null)
+  const correctionTicket = correctionWrite.current
   const [saveError, setSaveError] = useState(false)
   const [session, set] = useState(null),
     [draft, type] = useState(''),
@@ -541,6 +566,16 @@ export function useStudio({
     [picture, pick] = useState(false)
   const [correction, correct] = useState(null),
     [prior, setPrior] = useState(null)
+  const [reviewRequest, setReviewRequest] = useState(null)
+  const reviewNotice = useRef(null)
+  function forgetReview() {
+    if (reviewRequest?.phase === 'open') correct(null)
+    setReviewRequest(null)
+  }
+  const undoButton = useRef(null)
+  React.useLayoutEffect(() => {
+    if (prior?.restorePending) undoButton.current?.scrollIntoView({ block: 'nearest' })
+  }, [prior?.restorePending])
   const [revisedTurn, showRevision] = useState(null)
   const [animationEvent, setAnimationEvent] = useState(null)
   const animationBlocked = useRef(false)
@@ -614,6 +649,7 @@ export function useStudio({
   liveCanvas.current = infinite
   const [mode, setMode] = useState('legacy')
   const previousProjection = useRef(null)
+  const projectedInputs = useRef()
   const architecture = useRef(null)
   const relationLane = useRef(null)
   const [quick, setQuick] = useState(null)
@@ -623,10 +659,22 @@ export function useStudio({
   // state only. It is neither included in sessions nor sent to viewers.
   const [unpublished, setUnpublished] = useState(new Map())
   const [termNotes, setTermNotes] = useState(new Map())
+  const termOmissions = useMemo(() => {
+    if (!presentation || typeof session?.manualHints !== 'string') return {}
+    const list = presentationHintList(presentation, session.manualHints)
+    return list.hints === session.hints ? { withheld: list.withheld, exceeded: list.exceeded } : {}
+  }, [presentation, session?.manualHints, session?.hints])
   const repairs = useRef(null)
   if (!repairs.current) repairs.current = repairPool()
   const shortGate = useRef(null)
   function clearProofs() {
+    posterStop.reset()
+    microphoneNotes.current = null
+    localFills.current?.clear()
+    localFills.current = null
+    gapWarning.current = ''
+    visitGap(null)
+    forgetReview()
     repairs.current = repairPool()
     showRevision(null)
     setUnpublished(new Map())
@@ -642,7 +690,8 @@ export function useStudio({
     if (value === 'on' || value === 'preview' || next.guardSources || next.engineV2) trial.current = true
     if (!shadow.current && (value !== 'legacy' || trial.current)) {
       shadow.current = createShadow(next.id)
-      shadow.current.sync(
+      if (literalCorrections(next)) restoreValueSources(next, shadow.current)
+      else shadow.current.sync(
         next.records,
         next.outline.map((b) => ({ id: b.topicId, label: b.label })),
         { restoring: true, snapshot: next.engineV2 },
@@ -673,6 +722,7 @@ export function useStudio({
   }
   const turn = useRef([]),
     micStart = useRef(Infinity),
+    posterStart = useRef(0),
     boundary = useRef(0),
     nextBatch = useRef(),
     followNew = useRef(followPage),
@@ -680,7 +730,19 @@ export function useStudio({
     showingOverview = useRef(false),
     failed = useRef(false)
   followNew.current = followPage
+  // Keep withdrawals in force across microphone restarts in this room.
+  // Only a change of approved hints may reinstate a removed spelling.
+  const hintGuard = useRef(null)
+  function hintsFor(owner) {
+    if (!hintGuard.current || hintGuard.current.id !== owner?.id)
+      hintGuard.current = { id: owner?.id, scope: createHintScope(owner?.hints) }
+    return hintGuard.current.scope
+  }
+  function guardedContext(owner, hints, theme) {
+    return hintsFor(owner).filter(contextPayload(owner, hints, theme))
+  }
   function update(patch) {
+    if (patch.hints != null) hintsFor(current.current).update(patch.hints)
     if (patch.records && animationSegments.current.length) {
       // An edit, split, withdrawal or corrected number invalidates not only
       // the frame but subsequent beats that can carry it as context.
@@ -707,6 +769,17 @@ export function useStudio({
     current.current = { ...current.current, showcase: false, ...patch }
     set(current.current)
   }
+  // A manual edit can reach React before IndexedDB requests its write
+  // curtain. Mark this edit before changing the graph. An older successful
+  // write, local review copy or failed save cannot release a newer edit.
+  function updateCorrectedRecords(patch) {
+    if (current.current?.saving && archiveCursor.current) correctionWrite.current = Symbol()
+    update(patch)
+  }
+  function committedCorrection() {
+    if (correctionTicket === correctionWrite.current) correctionWrite.current = null
+    mark(saveRevision)
+  }
   useEffect(
     () => () => {
       clearTimeout(nextBatch.current)
@@ -718,18 +791,10 @@ export function useStudio({
     if (jumpTo.current != null || recordNodes.current?.filtered) return
     bottom.current?.scrollIntoView({ block: 'nearest' })
   }, [session?.records.length, partial])
-  // A new note must invalidate "saved" on its very first render, even
-  // before the effect starts the new IndexedDB transaction.
   const fieldResume = useRef(null)
-  const [savedView, archiveView] = useState(null)
-  useEffect(() => {
-    // A long drag should cause at most one extra local write after landing.
-    if (!session?.saving || !infinite || mode !== 'on' || !fieldPosition) return
-    const timer = setTimeout(() => archiveView(canvasView), 300)
-    return () => clearTimeout(timer)
-  }, [session?.saving, session?.id, infinite, mode, canvasView, fieldPosition])
-  const saveRevision = useMemo(() => Symbol(), [session, desk, draft, edit, positions, visuals.theme, savedView])
-  const saved = !!session?.saving && committed === saveRevision
+  const pendingArchive = useRef(null)
+  const leaving = useRef(false)
+  const exitScope = useRef(null)
   // Use exactly the same payload for a named version and the working copy.
   // Restore interrupted requests as manual retries, never as automatic calls.
   function canvas() {
@@ -741,14 +806,15 @@ export function useStudio({
     delete data.relationReview
     delete data.reviewRelations
     if (trial.current) data.guardSources = true
-    if (mode === 'on' && shadow.current)
+    if (mode === 'on' && shadow.current) {
+      // Newly attaching guardSources to the save copy must not validate
+      // a pre-existing amount from a legacy document.
+      Object.assign(data, valueArchiveFields(session, shadow.current.rows))
       data.engineV2 = snapshotFor(data, shadow.current, session.judgments, session.suggestions, projection)
-    else if (trial.current && mode === 'legacy') delete data.engineV2
+    } else if (trial.current && mode === 'legacy') delete data.engineV2
     if (mode === 'on' && data.engineV2) {
-      const camera = fieldPosition?.current
-      const book = camera?.projection === projection
-        ? packFieldBookmark(data, camera)
-        : readFieldBookmark(data, fieldResume.current)
+      const book = workingBookmark(data, projection, fieldPosition?.current,
+        fieldResume.current || archiveCursor.current?.bookmark)
       if (book) data.fieldBookmark = book
     }
     return data
@@ -757,15 +823,21 @@ export function useStudio({
     const cursor = archiveCursor.current
     const info = await saveVersion(canvas(), name, cursor)
     if (current.current?.id !== session.id || cursor !== archiveCursor.current) return
+    if (info.reviewOnly) {
+      mark(saveRevision)
+      setSaveError(false)
+      say('已在原画布的存档历史保留本机核对稿。请打开最新画布继续编辑。')
+      return
+    }
     if (info.canvas !== session.id && info.canvas !== current.current.localArchiveId) {
       update({ saving: true, localArchiveId: info.canvas })
-      say('原画布已变更，本窗口已另存为副本「' + info.name + '」')
+      say('原画布已保留，本窗口已另存为副本「' + info.name + '」')
       return
     }
     if (!session.saving) update({ saving: true })
     else if (current.current === session) {
       setSaveError(false)
-      mark(saveRevision)
+      committedCorrection()
     }
     say('已存档「' + info.name + '」')
   }
@@ -789,31 +861,6 @@ export function useStudio({
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   }, [!!session, correction, say])
-  useEffect(() => {
-    let valid = true
-    setSaveError(false)
-    if (session?.saving) {
-      const cursor = archiveCursor.current
-      saveSession(canvas(), cursor)
-        .then((receipt) => {
-          if (cursor !== archiveCursor.current || !current.current) return
-          if (receipt.fork && receipt.id !== current.current.localArchiveId) {
-            update({ localArchiveId: receipt.id })
-            say('画布已在另一窗口更改，本窗口的工作已另存为副本。')
-          } else if (valid) mark(saveRevision)
-        })
-        .catch((e) => {
-          if (valid) {
-            mark(null)
-            setSaveError(true)
-            say('自动保存失败。' + archiveMessage(e))
-          }
-        })
-    }
-    return () => {
-      valid = false
-    }
-  }, [saveRevision, say])
   const hasDesk = !!(
     desk.presentation ||
     desk.notes ||
@@ -828,15 +875,6 @@ export function useStudio({
     !hasDesk &&
     (draft === asNotes(session.outline) || (session.topicStep != null && !draft)) &&
     !Object.keys(positions).length
-  useEffect(() => {
-    if ((!session && !hasDesk) || untouched || (saved && !state && !thinking)) return
-    const guard = (e) => {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', guard)
-    return () => window.removeEventListener('beforeunload', guard)
-  }, [!!session, saved, !!state, thinking, untouched, hasDesk])
   function enter({ sample, audioFile, confirmedUpload, recordNow, startExploring, startArtLimit, startFill, startLiveLimit, desk: restored, ...data }) {
     accountScope.confirm()
     setVocabulary(null)
@@ -871,11 +909,14 @@ export function useStudio({
     setDesk(privateDesk)
     const next = { id: crypto.randomUUID(), page: 0, photos: {}, ...data,
       artLimit: initialArtLimit(data, privateDesk, startArtLimit) }
+    hintGuard.current = { id: next.id,
+      scope: createHintScope(next.hints, privateDesk?.presentation?.terms) }
     delete next.accountPause
     delete next.localArchiveId
     fieldResume.current = readFieldBookmark(next, next.fieldBookmark)
+    correctionWrite.current = null
+    archiveCursor.current = startArchive(next, !!(data.id && data.saving), privateDesk)
     delete next.fieldBookmark
-    archiveCursor.current = startArchive(next, !!(data.id && data.saving))
     delete next.canvasFill
     if (next.writer === 'deepseek' && next.speech !== 'local' && !next.showcase)
       next.writingBudget = data.id ? reopenedBudget(data.writingBudget) : liveBudget(startLiveLimit)
@@ -914,7 +955,10 @@ export function useStudio({
     if (warning) dismissNotice?.(warning)
     resetWriterNotices()
     draftHealth.current.reset()
-    const releaseNotice = opened.released ? '一键授权已暂停，手选项保留。如需恢复，请打开备用文档重新确认。' : ''
+    const releaseNotice = [
+      opened.released && '一键授权已暂停，手选项保留。如需恢复，请打开备用文档重新确认。',
+      archiveCursor.current.preserve && '原档部分数据无法读取。原件保留，编辑时另存兼容副本。',
+    ].filter(Boolean).join('')
     warn(releaseNotice)
     if (releaseNotice) say(releaseNotice)
     set(next)
@@ -948,11 +992,11 @@ export function useStudio({
     update({ outline, page, ...(!followNew.current ? { overview: showingOverview.current } : {}), ...more })
     if (current.current.page !== old.page && !showingOverview.current) resetCamera()
   }
-  function applyTurn({ outline, sources, grouped, spokenEdits, active = outline.length - 1 }, records) {
+  function applyTurn({ outline, sources, grouped, spokenEdits, active = outline.length - 1 }, recordPatch) {
     const s = current.current
     const follow = followNew.current && !browsing.current && active >= 0
     const page = follow ? Math.floor(active / 4) : s.page
-    apply(outline, { sources, page, ...(records ? { records } : {}), ...(spokenEdits && { spokenEdits }) })
+    apply(outline, { sources, page, ...recordPatch, ...(spokenEdits && { spokenEdits }) })
     if (grouped) {
       const change = topicStructure(current.current, [], false).groups.at(-1)
       if (change && change.ref === current.current.records.length - 1)
@@ -976,7 +1020,7 @@ export function useStudio({
       (owner.writer !== 'deepseek' || !liveAvailability(now.writingBudget).blocked)
   }
   function reserveWriting(owner, lane) {
-    if (!canWrite(owner)) return false
+    if (!canWrite(owner) || (owner.writer === 'deepseek' && draftHealth.current.active(owner.id))) return false
     const now = current.current
     if (owner.writer !== 'deepseek' || !now.writingBudget) return true
     const next = reserveLive(now.writingBudget, lane)
@@ -987,12 +1031,19 @@ export function useStudio({
     if (!remaining) say('已用完本场实时提炼次数，后续由本机摘录，听写继续')
     return true
   }
+  function waitingForService(owner) {
+    const seconds = draftHealth.current.retryDelay(owner?.id)
+    if (!seconds) return false
+    say('整理服务要求稍后重试，还需等待 ' + seconds + ' 秒。未再次发送。')
+    return true
+  }
   function pauseWriting(paused, limit) {
     const owner = current.current
     const budget = owner?.writingBudget
     if (!budget || budget.invalid || (limit !== undefined && !budget.needsLimit)) return
     const restored = !paused && startRestoredBudget(budget, limit)
     if (budget.needsLimit ? !restored : !liveAvailability(budget).remaining) return
+    if (!paused && waitingForService(owner)) return
     if (!paused && current.current.accountPause?.writer && !confirmAccounts()) return
     const notice = restored
       ? '旧档未记录以往用量。只对之后的发言启用 DeepSeek 实时提炼？本次最多 ' + limit +
@@ -1003,14 +1054,16 @@ export function useStudio({
         (!paused && current.current.accountPause?.writer)) return
     materialEpoch.current++
     update({ writingBudget: restored || { ...budget, paused } })
-    draftHealth.current.reset()
+    if (!paused) draftHealth.current.reset()
+    clearWarning(writerWarning.current)
+    writerWarning.current = ''
     say(paused ? '已暂停实时提炼，保留原话并继续本机摘录。已发请求仍可能计费。' : '已恢复后续实时提炼')
   }
   function revisionNote(record, revision) {
     if (revision.reason) {
       const note = revision.choices?.length
         ? { reason: revision.reason, choices: revision.choices }
-        : revision.reason
+        : revision.reviewOnly ? { reason: revision.reason, reviewOnly: true } : revision.reason
       setUnpublished((prior) => new Map(prior).set(record, note))
       say(revision.reason)
     } else {
@@ -1034,9 +1087,14 @@ export function useStudio({
       if (!row || row.private || row.withdrawn || row.draft || row.partial ||
           row.speakerReview || row.final === false || isPrivate(row.text) || forecast(row)) continue
       if (blocked.has(ref)) {
-        if (adapter && choices?.get(ref) === 'pending') {
-          const pending = spokenRevision(s, [ref], adapter.rows)
-          if (pending?.choices?.length) revisionNote(row, pending)
+        const status = choices?.get(ref)
+        if (adapter && (status === 'pending' || status === 'review')) {
+          const revision = spokenRevision(s, [ref], adapter.rows)
+          if (revision?.outline && !revision.reason) {
+            applyTurn(revision)
+            kept.push(ref)
+          }
+          if (revision) revisionNote(row, revision)
         }
         continue
       }
@@ -1246,13 +1304,13 @@ export function useStudio({
             continue
           }
           shadow.current?.mark('request', ticket)
-          if (trialSpeech) requested = { owner: s, refs, scope, ticket, adapter: shadow.current }
+          if (liveDraft) requested = { owner: s, refs, scope, ticket, adapter: shadow.current }
           const fieldRequest =
             activeEngine.current === 'on' && liveCanvas.current && context?.turns.length === refs.length
           const reference = fieldRequest && s.writer === 'deepseek' && !s.needsReview && !s.summaryReview
             ? speakerGuide(activeMaterials.current, text) : undefined
           const spokenNames = fieldRequest && s.writer === 'deepseek' && !s.needsReview && !s.summaryReview
-            ? termBudget(s.hints).terms.filter((name) => text.includes(name)) : []
+            ? spokenTerms(s.hints, text) : []
           if (fieldRequest && refs.every((i) => s.records[i].recorded && !s.records[i].imported)) {
             waiting = setTimeout(() => {
               const live = current.current
@@ -1304,12 +1362,12 @@ export function useStudio({
             warn(old => old === previousWarning ? '' : old)
           else clearWarning(previousWarning)
           writerWarning.current = ''
-          if (liveDraft && response.draftTimeout === true) {
-            throw new DOMException('实时整理超时', 'TimeoutError')
-          }
-          if (trialSpeech && response.writerFallback === true)
+          if (liveDraft) {
+            checkDraftDelivery(response)
+            draftHealth.current.reset()
+          } else if (trialSpeech && response.writerFallback === true) {
             throw Error(warning || '整理服务暂时不可用')
-          if (liveDraft) draftHealth.current.reset()
+          }
           const writerFallback = response.writerFallback === true && !!warning
           if (writerFallback) {
             writerWarning.current = warning
@@ -1321,8 +1379,8 @@ export function useStudio({
           if (checkSpoken) {
             if (activeEngine.current !== 'on') continue
             // A later final may withdraw an earlier one without mutating its record.
-            const live = trialSpeech ? current.current : s
-            const review = trialSpeech && refs.length === 1
+            const live = liveDraft ? current.current : s
+            const review = liveDraft && refs.length === 1
               ? trialReviewSession(live, refs[0], excerptCards.current) : live
             const turn = judgeTurn({ live: review, refs, context, previous,
               result: response, shadow: shadow.current, ticket, writerModel: response.writerModel })
@@ -1370,8 +1428,9 @@ export function useStudio({
             if (!scopeIsCurrent(scope, current.current, activeMaterials.current, materialEpoch.current) ||
                 !indices.every(i => current.current.records[i] === s.records[i])) continue
             const refs = requested?.refs || indices
-            const cooling = liveDraft && e.name === 'TimeoutError' && draftHealth.current.timeout(s.id)
-            const failure = outlineFailure(e.message, trialSpeech)
+            const budget = current.current.writingBudget
+            const action = liveDraft ? draftHealth.current.fail(s.id, e, !!budget) : undefined
+            const failure = outlineFailure(e.message, trialSpeech || liveDraft)
             let retained = false
             if (requested && requested.adapter === shadow.current) {
               // An optional local rendering failure must never stop the queue.
@@ -1379,11 +1438,18 @@ export function useStudio({
             }
             setUnpublished((prior) => {
               const next = new Map(prior)
-              for (const i of refs) next.set(s.records[i], trialSpeech ? failure :
+              for (const i of refs) next.set(s.records[i], trialSpeech || liveDraft ? failure :
                 '整理失败，原文已保留，可单独重试')
               return next
             })
-            const notice = cooling ? localDraftNotice : failure + (retained ? '已显示本机摘录。' : '')
+            // Gate all four paid lanes on the same budget. Keep the exact
+            // attempt counts, invalidate outstanding reviews and never
+            // enqueue the failed words for automatic replay.
+            if (action?.pause && budget) {
+              materialEpoch.current++
+              update({ writingBudget: { ...budget, paused: true } })
+            }
+            const notice = recoveryNotice(failure, action, retained)
             writerWarning.current = notice
             failedWriterNotice.current = notice
             warn(notice)
@@ -1408,7 +1474,7 @@ export function useStudio({
       wait(false)
       if (current.current) update({ pendingBatches: [...queue.current] })
       try {
-        capture.current?.updateContext?.(contextPayload(current.current, current.current?.hints, visuals.theme))
+        capture.current?.updateContext?.(guardedContext(current.current, current.current?.hints, visuals.theme))
       } catch {
         say('本次听写提示未更新，后续发言仍会继续整理。')
       }
@@ -1436,8 +1502,9 @@ export function useStudio({
     heard,
     wholeFile = false,
     original,
-    { repair, private: withheld, withdrawn, spellings } = {},
+    packet = {},
   ) {
+    const { repair, private: withheld, withdrawn, spellings } = packet
     const s = current.current
     const record = {
       ...(auto ? { recorded: true } : {}),
@@ -1460,7 +1527,7 @@ export function useStudio({
             ? clockLabel(at)
             : new Date().toLocaleTimeString('zh-CN', { hour12: false }),
     }
-    const records = [...s.records, record]
+    const records = appendCaptured(s.records, record, auto && micStart.current === s.records.length)
     if (trialWriter && auto && !file && s.writer === 'deepseek' && privateWithdrawal(record)) {
       const previous = s.records.at(-1)
       if (previous?.recorded && !previous.imported && previous.speaker === speaker)
@@ -1476,12 +1543,22 @@ export function useStudio({
         end: to,
       },
     )
+    const live = auto && !file && !wholeFile && activeEngine.current === 'on' && liveCanvas.current
+    const args = [s, records, shadow.current, previousProjection.current, activeMaterials.current?.cards, packet,
+      Math.max(micStart.current, posterStart.current)]
     if (record.private || withdrawn || (repair && s.cleanTurns)) {
+      const held = privateCorrectionNotice(record)
+      if (held) revisionNote(record, held)
       // Keep the transcript for review, without sending withheld speech
       // or a discarded turn to an outline generator.
-      update({ records })
+      const posterHolds = live && (captureVeto(...args) || keepWithdrawnPosters(...args))
+      if (!posterHolds && live && isDesktop && !original)
+        posterStop.offer(posterStopOffer(...args, fieldPosition?.current))
+      update({ records, ...(posterHolds && { posterHolds }) })
       return
     }
+    const posterHolds = live && keepWithdrawnPosters(...args)
+    const recordPatch = { records, ...(posterHolds && { posterHolds }) }
     if (s.writer === 'excerpt') {
       const indices = [records.length - 1]
       const ticket = shadow.current?.batch(indices)
@@ -1489,15 +1566,15 @@ export function useStudio({
       shadow.current?.mark('local', ticket)
       if (next.reason || next.notice || next.spokenEdits) revisionNote(record, next)
       if (next.reason || next.revisit) {
-        update({ records })
+        update(recordPatch)
         return
       }
-      applyTurn(next, records)
+      applyTurn(next, recordPatch)
       observeCommit(ticket, indices)
       return
     }
     setPrior(null)
-    update({ records })
+    update(recordPatch)
     if (wholeFile) {
       // Hold until the last phrase. One coherent summary instead of sending
       // a cloud request every few seconds of a prerecorded debate.
@@ -1574,6 +1651,7 @@ export function useStudio({
     openPanel(true)
   }
   function toggle(file = null, source = session, trial = false, confirmedUpload = false) {
+    posterStop.reset()
     if (!capture.current && source?.accountPause?.speech && !confirmAccounts()) return
     setAnimationEvent(null)
     updateReplay(null)
@@ -1585,21 +1663,37 @@ export function useStudio({
       hadSession.current = true
     }
     if (state && source === session) {
+      if (capture.current && state.startsWith('正在收音')) stoppingMic.current = capture.current
       status('收尾中')
       capture.current?.stop()
       return
     }
     if (capture.current || !source || (source === session && (correction || doing.current || failed.current)))
       return
+    forgetReview()
     if (warning) dismissNotice?.(warning)
     warn('')
     setVocabulary(null)
     const wholeFile = !!file && !trial && isCloud(source.writer)
     micStart.current = file ? Infinity : source.records.length
+    posterStart.current = 0
     const baseline = source.elapsed || 0
+    const notes = captureReview(source, !file)
+    stoppingMic.current = null
+    setTail(null)
+    const fragments = isDesktop && !file && !trial && posterFragments()
+    microphoneNotes.current = notes
+    localFills.current?.clear()
+    const fills = !file && source.review && ['whisper','whisper-speakers'].includes(source.speech)
+      ? gapFills(notes) : null
+    localFills.current = fills
+    gapWarning.current = ''
+    visitGap(null)
+    const currentCapture = () => microphoneNotes.current === notes && !notes.ended && current.current?.id === source.id
     let elapsed = baseline
     const captions = file ? null : captionInput
-    const pendingTerm = !file && source.speech === 'aliyun' ? missingTerms() : null
+    const pendingTerm = !file && (source.speech === 'aliyun' ||
+      (!trial && ['whisper', 'whisper-speakers'].includes(source.speech))) ? missingTerms() : null
     const merge = drafts(captions, () => current.current?.id === source.id ? current.current : null)
     let activeDraft = ''
     const speakers = speakerSession(source.records, source.speakerHighWater)
@@ -1607,8 +1701,41 @@ export function useStudio({
     const animationRows = new Map()
     let prepared
     status(file ? '读取中' : '连接中')
+    function onInput(value) {
+      if (!currentCapture()) return
+      const unseparated = current.current.sessionMeta?.speakerMode === 'not-separated'
+      status(value === '正在收音' && unseparated ? value + ' · 未区分发言人' : value)
+    }
     const run = (item) => {
-      if (current.current?.id !== source.id) return
+      if (!currentCapture()) return
+      if (item.reviewRemaining && Object.keys(item).length === 1) {
+        if (!file && !trial && stoppingMic.current && stoppingMic.current === capture.current &&
+            ['whisper','whisper-speakers'].includes(source.speech)) {
+          const left = item.reviewRemaining
+          setTail(previous => previous?.note === notes
+            ? (left < previous.left ? { ...previous, left } : previous)
+            : { note: notes, id: source.id, ticket:{}, left })
+        }
+        return
+      }
+      if (item.restart || item.reconnecting || item.stopping || item.error || item.vocabularyBoundary ||
+          item.checkProjection || item.emptyFinal || item.gapReview) pendingTerm?.clear()
+      const resetPoster = item.stopping || item.restart || item.reconnecting || item.error ||
+        item.vocabularyBoundary || item.changingVocabulary || item.changedVocabulary || item.meta
+      if (fragments && (resetPoster || 'partial' in item || 'final' in item ||
+          item.checkProjection || item.review || item.warning)) {
+        if (resetPoster) posterStop.reset()
+        else posterStop.forget()
+        fragments(item, previousProjection.current, posterStop.permit(item))
+      }
+      fills?.observe(item, current.current.records.length, materialEpoch.current)
+      if (item.checkProjection === true) {
+        if (!file && !trial && (source.speech === 'whisper' || source.speech === 'whisper-speakers'))
+          pauseProjection?.()
+        notes.observe(item, materialEpoch.current)
+        return
+      }
+      if (notes.observe(item, materialEpoch.current)) changeInput(n => n + 1)
       if (item.animation) {
         const index = animationRows.get(item.id)
         if (animationBlocked.current || !allowedBeat(item, current.current, index)) return
@@ -1655,8 +1782,10 @@ export function useStudio({
         return
       }
       if (item.restart || item.reconnecting) setVocabulary(null)
-      if (item.restart || item.reconnecting || item.vocabularyBoundary || item.stopping || item.error) pendingTerm?.clear()
       if (item.vocabularyBoundary) {
+        // A new recognizer continues the recording but has no evidence
+        // linking a deictic veto to the speaker on the old connection.
+        posterStart.current = current.current.records.length
         // Clear just the old hypotheses after the last authoritative result.
         // The microphone, active session and speaker history stay intact.
         merge({ restart: true })
@@ -1692,9 +1821,9 @@ export function useStudio({
       if (item.hintsSent && source.speech === 'aliyun') {
         setVocabulary(old => old?.session === source.id ? { ...old, sentTerms: item.hintsSent } : old)
       }
-      if (item.ready)
+      if (file && item.ready)
         status(
-          (trial ? '试跑中' : file ? '导入 0%' : '正在收音') +
+          (trial ? '试跑中' : '导入 0%') +
             (current.current.sessionMeta?.speakerMode === 'not-separated' ? ' · 未区分发言人' : ''),
         )
       if (item.percent !== undefined && !trial) status('导入 ' + item.percent + '%')
@@ -1704,10 +1833,22 @@ export function useStudio({
       }
       if (item.clearCaptureNotice) clearWarning(item.clearCaptureNotice)
       if (item.warning) {
-        warn(item.warning)
-        if (item.captureNotice || item.reconnecting || item.restart || item.limit) say(item.warning)
+        const stamp = (seconds) => {
+          const tenths = Math.round((baseline + seconds) * 10)
+          return clockLabel(tenths / 10) + '.' + (tenths % 10)
+        }
+        const missing = notes.gapRange(item)
+        const copy = missing ? gapNotice(missing) : item.warning
+        const notice = (missing || item.emptyFinal) && Number.isFinite(item.at) && Number.isFinite(item.to)
+          ? stamp(item.at) + '–' + stamp(item.to) + '　' + copy
+          : item.warning
+        warn(notice)
+        // Keep a gap available for deliberate, local inspection. Do not
+        // interrupt the speaker with a popup or open the notes on stage.
+        if (missing) gapWarning.current = notice
+        else if (item.emptyFinal || item.captureNotice || item.reconnecting || item.restart || item.limit) say(notice)
       }
-      if (item.review) {
+      if (retainReview(item)) {
         const segment = {
           text: item.review,
           ...(item.captionCheck ? { captionCheck: true } : {}),
@@ -1715,10 +1856,11 @@ export function useStudio({
           at: clockLabel(baseline + item.at),
           to: clockLabel(baseline + item.to),
         }
+        notes.bind(item, segment)
         update({ reviews: [...(current.current.reviews || []), segment], elapsed })
       }
       const possibleTerm = ('final' in item || 'partial' in item)
-        ? pendingTerm?.observe(item, current.current, materialEpoch.current) : undefined
+        ? pendingTerm?.observe(item, current.current, materialEpoch.current, activeMaterials.current) : undefined
       const voice = item.final && speakers.identify(item.speaker, item.speakerReview)
       if ('partial' in item || 'final' in item) {
         if ('final' in item) setQuick((old) => (old?.id === item.id ? null : old))
@@ -1729,8 +1871,16 @@ export function useStudio({
             item.to != null ? baseline + item.to : undefined,
           )
         setChecking(!!item.checking)
-        activeDraft = merge(item, voice?.review)
+        activeDraft = merge(item, voice?.review, () => { item = { ...item, private: true } })
         preview(activeDraft)
+        if (!file && !voice?.review && !item.warning && !leaving.current && capture.current) {
+          const feedback = screenNotice(item)
+          if (feedback) say(feedback)
+        }
+        if (item.final === '' && item.private && item.screenNext === false) {
+          const records = closeScreenOrder(current.current.records)
+          if (records !== current.current.records) update({ records })
+        }
       }
       if (item.final) {
         const { speaker, review, highWater } = voice
@@ -1748,12 +1898,14 @@ export function useStudio({
           file ? { file, start: item.at, end: item.to } : null,
           item,
         )
+        notes.bindRecord(item, current.current.records.at(-1), materialEpoch.current)
         if (possibleTerm && !review) {
           const owner = current.current
           const row = owner.records.at(-1)
-          if (reviewText(possibleTerm, row, owner, materialEpoch.current)) {
+          if (reviewText(possibleTerm, row, owner, materialEpoch.current, activeMaterials.current)) {
             setTermNotes(before => new Map([...before, [row, possibleTerm]].slice(-24)))
-            say('句末可能漏了专名。打开「转写」核对，确认前不会补写。')
+            say(possibleTerm.conflict ? '句末专名用字有分歧。打开「转写」核对，确认前保留原文。'
+              : '句末可能漏了专名。打开「转写」核对，确认前不会补写。')
           }
         }
         if (source.animation && !item.replayed) animationRows.set(item.id, current.current.records.length - 1)
@@ -1765,7 +1917,11 @@ export function useStudio({
       }
     }
     const done = (msg) => {
-      if (current.current?.id !== source.id) return
+      if (!currentCapture()) return
+      stoppingMic.current = null
+      setTail(null)
+      posterStop.reset()
+      notes.finish(msg, current.current, materialEpoch.current)
       captions?.clear()
       setQuick(null)
       // After speech ends the mind map may still be generating for a while:
@@ -1801,6 +1957,7 @@ export function useStudio({
         const refs = [...queue.current.splice(0).flat(), ...turn.current.splice(0)]
         if (refs.length) localAfterLimit(refs, shadow.current?.batch(refs))
       } else flushTurn()
+      fills?.finish(current.current, materialEpoch.current, msg)
       micStart.current = Infinity
       preview('')
       setChecking(false)
@@ -1829,7 +1986,7 @@ export function useStudio({
       ? transcribeFile(file, ...args, {
           trial,
           confirmedUpload,
-          contextPayload: () => contextPayload(current.current, current.current?.hints ?? source.hints, visuals.theme),
+          contextPayload: () => guardedContext(current.current, current.current?.hints ?? source.hints, visuals.theme),
           review: source.speech !== 'aliyun' && source.review,
           animation: !!source.animation,
           ...meta,
@@ -1839,9 +1996,9 @@ export function useStudio({
           meter,
           source.speech !== 'aliyun' && source.review,
           captions,
-          () => contextPayload(current.current, current.current?.hints ?? source.hints, visuals.theme),
+          () => guardedContext(current.current, current.current?.hints ?? source.hints, visuals.theme),
           !!source.animation,
-          meta,
+          { ...meta, onInput },
         )
   }
   // Once speech (including its animation queue) ends and the mind map settles,
@@ -1914,6 +2071,8 @@ export function useStudio({
     : null
 
   const previewBlocked = !!(correction || edit || draft)
+  const finalReview = state === '收尾中' && tail?.id === session?.id && tail?.note === microphoneNotes.current &&
+    !!capture.current && capture.current === stoppingMic.current ? tail : null
   const blocked = !!state || thinking
   const retryWhileListening = trialWriter && state.startsWith('正在收音') && !thinking &&
     !correction && !edit && !!capture.current && !session?.accountPause?.writer && session?.writer === 'deepseek'
@@ -1925,10 +2084,12 @@ export function useStudio({
     if (capture.current && (!retryWhileListening || !speechOnly)) return
     if (speechOnly && !canWrite(live))
       return say('实时提炼已暂停或达到本场上限，待整理原文已保留，未再次发送')
+    if (speechOnly && waitingForService(live)) return
     if (speechOnly) draftHealth.current.reset()
     process()
   }
   const recordDisabled = state === '收尾中' || edit || (!state && (thinking || !!correction || !!error))
+  const opening = inputNotice(state)
   function selectRevision(index, token) {
     const s = current.current
     if (!s || s !== session || blocked || doing.current || correction || capture.current ||
@@ -1940,7 +2101,7 @@ export function useStudio({
     const revision = resolveSpokenChoice(s, index, shadow.current.rows, token)
     if (!revision) {
       const reason = '原话或目标已经变化，请重新核对'
-      setUnpublished(before => new Map(before).set(record, reason))
+      setUnpublished(before => new Map(before).set(record, { reason, reviewOnly: true }))
       return say(reason)
     }
     const ticket = shadow.current.batch([index])
@@ -1953,7 +2114,6 @@ export function useStudio({
       next.delete(record)
       return next
     })
-    say('已更正，可点「撤销」重新选择')
   }
   function retryRecord(index) {
     const s = current.current
@@ -1962,17 +2122,19 @@ export function useStudio({
         !fieldWriter(s.writer) || s.needsReview || !shadow.current) return
     if (!canWrite(s)) return say('实时提炼已暂停或达到本场上限，未再次发送')
     const record = s.records[index]
-    if (!unpublished.has(record) || !record.recorded || record.imported || turn.current.includes(index) ||
-        (trialWriter && (s.summaryReview || !modelSource(s, shadow.current.rows).available(index))) ||
+    const note = unpublished.get(record)
+    if (!note || note.reviewOnly || note.choices || !record.recorded || record.imported || turn.current.includes(index) ||
+        (s.writer === 'deepseek' && (s.summaryReview || !modelSource(s, shadow.current.rows).available(index))) ||
         !analysisInput(s, [index]).turns.length || screenSources(stageView(s), shadow.current.rows).blocked.has(index))
       return say('这段原文已变化或不允许公开，未发送')
+    if (waitingForService(s)) return
     draftHealth.current.reset()
     queue.current.push([index])
     shadow.current.mark('queued', shadow.current.batch([index]))
     process()
   }
-  function exit() {
-    if (archive) return false
+  async function exit() {
+    if (archive || leaving.current) return false
     if (correction) {
       showRecords()
       say('请先保存或取消校对')
@@ -1982,13 +2144,28 @@ export function useStudio({
       say('请先停止收音并等待处理完成')
       return false
     }
-    if (
-      !saved &&
-      !untouched &&
-      !window.confirm(
-        hasDesk ? '画布和工作台记录尚未保存。确定结束并返回首页？' : '这份画布尚未保存。确定结束并返回首页？',
-      )
-    )
+    let complete = saved
+    const pending = pendingArchive.current
+    if (!saved && !untouched && !saveError && pending?.revision === saveRevision) {
+      // Flush a just-landed crop immediately. A new edit, recording or
+      // dialog during the commit cancels this exit, never the microphone.
+      leaving.current = true
+      let timer
+      try {
+        complete = await Promise.race([
+          pending.flush(),
+          new Promise(resolve => { timer = setTimeout(() => resolve(false), 2000) }),
+        ])
+        if (exitScope.current !== saveRevision || pendingArchive.current !== pending ||
+            current.current !== session || capture.current || doing.current) return false
+      } finally {
+        clearTimeout(timer)
+        leaving.current = false
+      }
+    }
+    if (!complete && !untouched && !window.confirm(session?.saving
+      ? '最后一次保存还未确认。取消后可以点「存档」重试。现在返回首页可能丢失未保存的修改，确定返回？'
+      : hasDesk ? '画布和工作台记录尚未保存。确定结束并返回首页？' : '这份画布尚未保存。确定结束并返回首页？'))
       return false
     clearTimeout(nextBatch.current)
     queue.current = []
@@ -2002,6 +2179,7 @@ export function useStudio({
     set(null)
     current.current = null
     archiveCursor.current = null
+    correctionWrite.current = null
     accountScope.confirm()
     fieldResume.current = null
     shadow.current = null
@@ -2011,7 +2189,6 @@ export function useStudio({
     architecture.current = relationLane.current = null
     materialEpoch.current++
     setPrior(null)
-    archiveView(null)
     setVocabulary(null)
     setChecking(false)
     preview('')
@@ -2109,13 +2286,14 @@ export function useStudio({
       ),
     [session, visuals.emphasis, desk.topicRules, desk.sceneMode, desk.hideNames, visuals.reactions, visuals.theme],
   )
+  const protectedPublicIds = canvasView?.anchor?.ids || [canvasView?.focusId].filter(Boolean)
   function projectCanvas(source, previous) {
     if (!source) return null
     try {
       if (!shadow.current || !trial.current || mode === 'legacy' || mode === 'shadow')
         return legacyProjection(source, shadow.current?.rows)
       return projectStage(
-        source,
+        screenValuePhotos(source),
         shadow.current,
         {
           editorProjection: legacyProjection,
@@ -2126,7 +2304,7 @@ export function useStudio({
           proposals: session.suggestions,
           formulaReviews,
           playable: sound.has,
-          protectedPublicIds: canvasView?.anchor?.ids || [canvasView?.focusId].filter(Boolean),
+          protectedPublicIds,
         },
         previous,
       )
@@ -2146,8 +2324,17 @@ export function useStudio({
       }
     }
   }
-  const projection = useMemo(() => projectCanvas(stage, previousProjection.current),
-    [stage, mode, desk.hideNames, presentation, visuals.theme, canvasView?.anchor, canvasView?.focusId, formulaReviews])
+  // Give each input revision an opaque token. Never retain a second stage or
+  // skip a grant, correction, new utterance or draft to save a camera pass.
+  const projectionInputs = useMemo(() => Symbol(),
+    [stage, mode, desk.hideNames, presentation, visuals.theme, formulaReviews])
+  const projection = useMemo(() => {
+    const before = previousProjection.current
+    if (mode === 'on' && !slowDraft && stage?.id && before?.sessionId === stage.id &&
+        projectedInputs.current === projectionInputs && sameCameraRank(before, protectedPublicIds))
+      return before
+    return projectCanvas(stage, before)
+  }, [projectionInputs, canvasView?.anchor, canvasView?.focusId])
   // The preview belongs only to the visible canvas. Keep the real outline,
   // journal, model context, review jobs and saved snapshots on the last commit.
   const previewProjection = useMemo(() => {
@@ -2209,11 +2396,14 @@ export function useStudio({
     }
   }, [quickFocus, quick])
   React.useLayoutEffect(() => {
-    if (projection?.graph) previousProjection.current = projection
-  }, [projection])
+    if (projection?.graph) {
+      previousProjection.current = projection
+      projectedInputs.current = projectionInputs
+    }
+  }, [projection, projectionInputs])
   useEffect(()=>{
     if(!capture.current||!infinite||mode!=='on'||!session?.reviewStructure||!fieldWriter(session.writer)||session.needsReview||session.summaryReview||edit||correction||archive||!projection?.architecture)return
-    if (!canWrite(session)) return
+    if (!canWrite(session) || draftHealth.current.active(session.id)) return
     const schedule=architecture.current
     const row=session.records.at(-1)
     if(!row?.recorded||row.imported||row.private||row.withdrawn||row.speakerReview||row.partial)return
@@ -2234,7 +2424,7 @@ export function useStudio({
     if (!capture.current || !infinite || mode !== 'on' || !session?.reviewRelations ||
         !fieldWriter(session.writer) || session.needsReview || session.summaryReview ||
         edit || correction || archive || !projection?.relationPoints?.length) return
-    if (!canWrite(session)) return
+    if (!canWrite(session) || draftHealth.current.active(session.id)) return
     const schedule = relationLane.current
     const adapter = shadow.current
     const row = session.records.at(-1)
@@ -2266,6 +2456,7 @@ export function useStudio({
     hidden: desk.hideNames,
   })
   React.useLayoutEffect(() => accountScope.listen(changed => {
+    forgetReview()
     if (changed.includes('deepseek')) research.revoke()
     const handoff = accountHandoff(current.current, desk, changed)
     if (!handoff) return
@@ -2284,7 +2475,7 @@ export function useStudio({
     const stopped = speech && !!capture.current
     if (stopped) capture.current.cancel(accountChanged)
     else if (patch.hints != null)
-      capture.current?.updateContext?.(contextPayload(current.current, patch.hints, visuals.theme))
+      capture.current?.updateContext?.(guardedContext(current.current, patch.hints, visuals.theme))
     if (stopped) return
     const message = accountChanged
     warn(message)
@@ -2338,21 +2529,77 @@ export function useStudio({
   // approved recording. Bound only the part rendered on each screen.
   const onScreen = previewProjection || projection
   const sessionGraph = previewProjection?.graph || closing.graph
+  const splitFocus = useMemo(() => {
+    if (overviewFocus && !previewProjection && !fieldResume.current && !closing.active && !artBlocked)
+      return checkedOverviewFocus(overviewFocus, fieldPosition?.current, onScreen, sessionGraph)
+  }, [overviewFocus, previewProjection, closing.active, artBlocked, onScreen, sessionGraph])
   const { graph: fieldGraph, section } = useSessionSections({
     graph: sessionGraph, projection: onScreen, shadow, bookmark: fieldResume.current,
     enabled: !!(infinite && mode === 'on' && !session?.showcase),
-    pinned: canvasView?.focusId || canvasView?.anchor?.primaryId ||
+    pinned: canvasView?.focusId || canvasView?.anchor?.primaryId || splitFocus ||
       (session?.id && fieldPosition?.current?.projection?.sessionId === session.id && fieldPosition.current?.primary),
     paused: !!(artBlocked || canvasView || picture || archive || edit || correction || sound.playing || closing.active),
   })
   if (section?.manual) shortGate.current = false
   const savedSection = section?.manual ? section.anchor : undefined
-  const previousSection = useRef()
+  // Invalidate "saved" on the first render, including a changed viewport
+  // whose write is waiting for the speaker's drag to finish.
+  const content = useMemo(() => Symbol(), [session, desk, draft, edit, positions, visuals.theme])
+  const view = infinite && mode === 'on' && fieldPosition ? canvasView : null
+  const saveRevision = useMemo(() => ({ content, view, section: savedSection }), [content, view, savedSection])
+  const saved = !!session?.saving && committed === saveRevision
   React.useLayoutEffect(() => {
-    if (previousSection.current !== savedSection && session?.saving && fieldPosition)
-      archiveView({ view: canvasView, section: savedSection })
-    previousSection.current = savedSection
-  }, [savedSection, canvasView, session?.saving, fieldPosition])
+    exitScope.current = blocked || archive || correction ? null : saveRevision
+    return () => { exitScope.current = null }
+  }, [saveRevision, blocked, archive, correction])
+  useEffect(() => {
+    setSaveError(false)
+    const cursor = archiveCursor.current
+    if (!session?.saving || !cursor || current.current !== session) return
+    const camera = fieldPosition?.current
+    const step = archiveStep(cursor, saveRevision,
+      camera?.projection?.sessionId === session.id ? camera.view : null, session)
+    if (step === 'opened') {
+      mark(saveRevision)
+      return
+    }
+    let valid = true
+    const task = scheduleArchive(step, async () => {
+      if (!valid || current.current !== session || archiveCursor.current !== cursor) return false
+      try {
+        const receipt = await saveSession(canvas(), cursor)
+        if (cursor !== archiveCursor.current || !current.current) return false
+        if (receipt.fork && receipt.id !== current.current.localArchiveId) {
+          update({ localArchiveId: receipt.id })
+          say(receipt.preserve ? '原件已保留，修改已另存为兼容副本。'
+            : '画布已在另一窗口更改，本窗口的工作已另存为副本。')
+        } else if (valid) committedCorrection()
+        return true
+      } catch (e) {
+        if (valid) {
+          mark(null)
+          setSaveError(true)
+          say((correctionWrite.current ? '校对未保存，已暂停向观众发送画布。' : '自动保存失败。') + archiveMessage(e))
+        }
+        return false
+      }
+    })
+    pendingArchive.current = { revision: saveRevision, flush: task.flush }
+    return () => {
+      valid = false
+      task.cancel()
+      pendingArchive.current = null
+    }
+  }, [saveRevision, say])
+  useEffect(() => {
+    if ((!session && !hasDesk) || untouched || (saved && !state && !thinking)) return
+    const guard = (e) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', guard)
+    return () => window.removeEventListener('beforeunload', guard)
+  }, [!!session, saved, !!state, thinking, untouched, hasDesk])
   const researchPanel = useResearchPanel({
     research,
     stage,
@@ -2383,6 +2630,14 @@ export function useStudio({
   const sourceNotes = useMemo(() => presenterSourceNotes(
     session?.records, editorProjection?.pendingClaims, infinite && mode === 'on' ? unpublished : null,
   ), [session?.records, editorProjection?.pendingClaims, infinite, mode, unpublished])
+  const lastRecord = session?.records.at(-1)
+  const previousRecord = session?.records.at(-2)
+  const mayChooseOriginal = useMemo(() =>
+    listening && offerOriginalPicker(presentation, lastRecord, previousRecord),
+  [listening, presentation, lastRecord, previousRecord])
+  const hearing = useMemo(() => nameReviews(session,
+    infinite && mode === 'on' && !error ? projection?.graph : null, sourceNotes),
+    [session, infinite, mode, error, projection, sourceNotes])
   const guide = useVisualGuide({
     live: infinite ? null : editorProjection?.fallback || stage,
     current,
@@ -2435,6 +2690,74 @@ export function useStudio({
     resetCamera()
   }
   const recordNodes = useRef(null)
+  // One local bookmark, never part of a session, editor payload or public view.
+  // Use the committed projection only. A provisional caption cannot authorize it.
+  const journal = shadow.current
+  const reviewEpoch = materialEpoch.current
+  const marking = !!(capture.current && state.startsWith('正在收音') && panelOpen && !editing && !correction)
+  const tracking = infinite && mode === 'on' && !error && (marking || !!reviewRequest)
+  const reviewInputs = useMemo(() => ({
+    session, projection, shadow:journal, hearing, notes:sourceNotes, epoch:reviewEpoch,
+  }), [session, projection, journal, hearing, sourceNotes, reviewEpoch])
+  const targets = useMemo(() => tracking ? reviewTargets(reviewInputs) : new Map(), [tracking, reviewInputs])
+  const held = currentReview(reviewRequest?.pin, targets) ? reviewRequest.pin : null
+  const pinRow = React.useCallback((row, index) => {
+    if (!marking || !capture.current || current.current !== session || shadow.current !== journal ||
+        materialEpoch.current !== reviewEpoch || session?.records[index] !== row) return
+    const pin = targets.get(row)
+    if (pin?.index !== index || !currentReview(pin, reviewTargets(reviewInputs))) return
+    setReviewRequest(old => currentReview(old?.pin, targets) && old.pin.index === index
+      ? null : { pin, phase:'waiting' })
+  }, [marking, targets, session, journal, reviewEpoch, reviewInputs])
+  const pinning = marking && targets.size ? { targets, pinRow, index:held?.index } : null
+  const reviewIdle = !blocked && !checking && !capture.current && !doing.current && !turn.current.length &&
+    !queue.current.length && !session?.pendingBatches?.length && !error && !correction && !draft && !editing
+
+  // Only offer a comparison after capture, inside an existing correction.
+  // The live graph never receives a proposed spelling.
+  const mayCompare = !!(correction && panelOpen && infinite && mode === 'on' && !blocked &&
+    !checking && !error && !artBlocked && !picture && !archive && !editing && !draft &&
+    !session?.pendingBatches?.length)
+  const spelling = useMemo(() => mayCompare ? spellingClue(reviewInputs, correction) : null,
+    [mayCompare, reviewInputs, correction])
+  function trySpelling() {
+    if (!mayCompare || !spelling || capture.current || doing.current || queue.current.length ||
+        turn.current.length || current.current !== session || shadow.current !== journal ||
+        materialEpoch.current !== reviewEpoch || leaving.current) return
+    return applySpellingClue(reviewInputs, correction, spelling)
+  }
+
+  function startReview(explicit = false) {
+    if (!held || !reviewIdle || current.current !== session || shadow.current !== journal ||
+        reviewEpoch !== materialEpoch.current || leaving.current) return false
+    const panel = reviewNotice.current?.closest('.transcript')
+    const presenter = panelOpen && !artBlocked && !archive && !picture && panel?.isConnected &&
+      panel.getClientRects().length > 0 && document.visibilityState === 'visible' && document.hasFocus() &&
+      !document.fullscreenElement && !panel.closest('.presenting, .audience, [inert], [aria-hidden="true"]') &&
+      !document.querySelector('dialog[open], [aria-modal="true"]')
+    const atEnd = el => el && el.scrollHeight - el.scrollTop - el.clientHeight < 46
+    const following = !canvasView && !section?.manual && !sound.playing && !replay?.playing &&
+      !closing.active && !browsing.current && jumpTo.current == null && !recordNodes.current?.filtered &&
+      !document.activeElement?.matches('input, textarea, select, [contenteditable="true"]') &&
+      document.getSelection()?.isCollapsed !== false &&
+      (listening ? panel?.dataset.following === 'true' :
+        atEnd(panel?.querySelector('.record-scroll')) && atEnd(panel?.querySelector('.studio-body')))
+    const selected = reviewDraft(held, reviewTargets(reviewInputs), { idle:reviewIdle, presenter, following, explicit })
+    if (!selected) return false
+    jumpTo.current = null
+    setReviewRequest({ pin:held, phase:'open' })
+    showRecords()
+    correct(selected)
+    return true
+  }
+  React.useLayoutEffect(() => {
+    if (!reviewRequest) return
+    if (!held || (reviewRequest.phase === 'open' && !correction)) return forgetReview()
+    if (reviewRequest.phase !== 'waiting' || blocked || checking || capture.current || doing.current) return
+    // One attempt at the stop boundary. Never jump later on refocus, closing
+    // a dialog, returning from history, or finishing an unrelated edit.
+    if (!startReview()) setReviewRequest({ pin:held, phase:'manual' })
+  })
   const speakerChecks = useMemo(
     () => session?.records.flatMap((r, i) => (r.speakerReview ? [i] : [])) ?? [],
     [session?.records],
@@ -2464,27 +2787,50 @@ export function useStudio({
   useEffect(() => {
     const target = jumpTo.current
     if (target == null) return
-    if (typeof target === 'object' && !sameSpeakerCheck(current.current, target)) {
+    if (typeof target === 'object' && (target.forName
+      ? !currentNameReview(current.current, projection?.graph, sourceNotes, target)
+      : !sameSpeakerCheck(current.current, target))) {
       jumpTo.current = null
       return
     }
     if (recordNodes.current) {
-      if (typeof target === 'object') recordNodes.current.jump(target.first, true)
+      if (target?.forName) recordNodes.current.jump(target.index, true)
+      else if (typeof target === 'object') recordNodes.current.jump(target.first, true)
       else recordNodes.current.jump(target)
       jumpTo.current = null
     }
   })
+  function suggestedText(note, row, live) {
+    if (note.local && (sourceNotes?.has(row) || projection?.failed ||
+        projection?.blocked?.has(live?.records.indexOf(row)))) return
+    return reviewText(note, row, live, materialEpoch.current, activeMaterials.current)
+  }
   function inspectTerm(row, note) {
     const live = current.current
     if (!live || live !== session || blocked || correction || capture.current || doing.current) return
-    const text = reviewText(note, row, live, materialEpoch.current)
+    const text = suggestedText(note, row, live)
     if (!text) return
     showRecords()
-    correct({ index: live.records.indexOf(row), speaker: row.speaker || '', text, original: row })
+    correct({ index: live.records.indexOf(row), speaker: row.speaker || '', text, original: row, termNote: note })
+  }
+  function inspectName(target) {
+    if (editing || correction || error || current.current !== session) return
+    const hit = currentNameReview(session, projection?.graph, sourceNotes, target)
+    if (!hit) return
+    if (!blocked && held?.index === hit.index) return startReview(true)
+    showRecords()
+    if (blocked || capture.current || doing.current || turn.current.length) {
+      if (recordNodes.current) recordNodes.current.jump(hit.index, true)
+      else jumpTo.current = { ...hit, forName: true }
+      return
+    }
+    const { index, row, range } = hit
+    correct({ index, original: row, text: row.text, speaker: row.speaker || '', nameRange: range })
   }
   function showRecord(index) {
     const r = current.current?.records[index]
     if (!r) return
+    if (!blocked && !correction && held?.index === index) return startReview(true)
     showRecords()
     if (edit) return say('请先完成提纲校对')
     if (correction && correction.index !== index) return say('请先完成当前发言的校对')
@@ -2502,13 +2848,16 @@ export function useStudio({
       doing.current ||
       capture.current ||
       turn.current.length ||
+      (reviewRequest?.phase === 'open' && (s !== session || shadow.current !== journal ||
+        materialEpoch.current !== reviewEpoch || !currentReview(held, reviewTargets(reviewInputs)))) ||
+      (correction.termNote && !suggestedText(correction.termNote, correction.original, s)) ||
       s?.records[correction.index] !== correction.original
     )
       throw Error('原文正在更新，请稍后重新选择')
     const before = { ...s, pendingBatches: [...queue.current] }
     const patch = confirmOnly
       ? { ...correctionUndo(before), records: [...before.records] }
-      : correctionPatch(before, correction)
+      : valueCorrectionPatch(before, correction, shadow.current?.rows)
     // Saving text, splitting and bulk renames are not attribution approvals.
     if (confirmOnly && correction.original.speakerReview) {
       const { speakerReview, ...checked } = patch.records[correction.index]
@@ -2519,7 +2868,7 @@ export function useStudio({
     queue.current = [...patch.pendingBatches]
     jumpTo.current = correction.index
     shadow.current?.sync(patch.records, [], { split: correction.second == null ? -1 : correction.index })
-    update({ ...patch, page })
+    updateCorrectedRecords({ ...patch, page })
     if (infinite && !canvasView && !artBlocked && !patch.needsReview && patch.outline !== before.outline &&
         correction.second == null && (mode === 'on' || mode === 'preview')) {
       const { records, outline } = current.current
@@ -2535,7 +2884,7 @@ export function useStudio({
         : patch.needsReview
           ? '已校对原文，原提纲保留待核对'
           : patch.outline !== before.outline
-            ? '原文、提纲和画布已同步，可撤销'
+            ? '已更新本机原文、提纲和画布，可撤销'
             : '原文已校对，可撤销',
     )
     return current.current
@@ -2584,15 +2933,30 @@ export function useStudio({
       wait(false)
     }
   }
+  function spokenNames() {
+    if (editing || correction || !hearing.size || speakerWait || session.accountPause) return null
+    const last = Array.from(hearing.values()).reduce((a, b) => a.index > b.index ? a : b)
+    if (held?.index === last.index) return null
+    const canPin = pinning?.targets.get(last.row)?.index === last.index
+    return (
+      <div className="lc-name-intro">
+        <span>听写名称 <strong>{last.name}</strong></span>
+        <button type="button" onClick={() => canPin ? pinRow(last.row, last.index) : inspectName(last)}>
+          {canPin ? held ? '改标此句' : '停收后核对' : blocked ? '查看原话' : '核对用字'}
+        </button>
+      </div>
+    )
+  }
   function termSuggestions(compact) {
     if (correction || edit || !termNotes.size) return null
-    const available = [...termNotes].filter(([row, note]) =>
-      reviewText(note, row, session, materialEpoch.current))
+    const available = [...termNotes].filter(([row, note]) => suggestedText(note, row, session))
     if (!available.length) return null
     return (compact ? available.slice(-1) : available).map(([row, note]) => (
       <div className="lc-possible-term" key={session.records.indexOf(row)} data-compact={compact}>
-        <strong>{row.at} · 句末可能漏了「{note.term}」</strong>
-        {!compact && <small>临时字幕与本场专名相近，定稿未保留。仅自己可见，需核对。</small>}
+        <strong>{row.at} · {note.conflict ? '句末用字待核' : '句末可能漏了'}「{note.term}」</strong>
+        {!compact && <small>{note.conflict ? '临时字幕与本场专名一致，定稿有一个同音字不同。'
+          : '临时字幕与本场专名相近，定稿未保留。'}仅自己可见，需核对。</small>}
+        {!compact && note.local && <small>原定稿　{row.text}</small>}
         <div>
           <button type="button" disabled={blocked} onClick={() => inspectTerm(row, note)}>
             {state ? '停收后核对' : thinking ? '整理后核对' : '预览订正'}
@@ -2608,6 +2972,58 @@ export function useStudio({
       </div>
     ))
   }
+  const input = microphoneNotes.current
+  const spoken = !!input?.spoken
+  React.useLayoutEffect(() => {
+    if (current.current === session) input?.checkRecords(session, reviewEpoch)
+  }, [input, session, reviewEpoch])
+  const issue = useMemo(() => input?.find(session?.reviews, gapVisit?.ticket, session, reviewEpoch),
+    [input, inputChange, state, session, reviewEpoch, gapVisit])
+  const gapVisible = !presenting && !editing && !correction && !session?.accountPause && !!issue
+  useEffect(() => {
+    if (!gapVisible || !panelOpen || !listening) visitGap(null)
+  }, [gapVisible, panelOpen, listening])
+  function inspectGap(ticket = issue?.ticket) {
+    if (!ticket || !gapVisible || state || capture.current || leaving.current ||
+        microphoneNotes.current !== input || current.current !== session || !input?.ended) return false
+    const match = input.find(session.reviews, ticket, session, materialEpoch.current)
+    if (match?.ticket !== ticket) return false
+    visitGap({ ticket })
+    showText()
+    return true
+  }
+  const gap = gapVisible ? { ...issue, ready: !state, visit: gapVisit, inspect: inspectGap } : null
+  const fills = localFills.current
+  const fillReady = gapVisible && input.ended && !blocked && !error && !archive && !picture &&
+    !doing.current && !queue.current.length && !turn.current.length && !capture.current
+  React.useLayoutEffect(() => {
+    fillVisit.current = fillReady && panelOpen && listening ? gapVisit : null
+    if (current.current === session) fills?.check(session, materialEpoch.current)
+  })
+  function presentFills() {
+    if (!fillReady || !fills) return
+    const epoch = materialEpoch.current
+    const currentView = () => current.current === session && microphoneNotes.current === input &&
+      fills === localFills.current && materialEpoch.current === epoch && !leaving.current &&
+      !capture.current && !doing.current && !turn.current.length && !queue.current.length
+    const selected = () => currentView() && gapVisit && gapVisit === fillVisit.current
+    return {
+      notes: fills.read(session, epoch),
+      open: fills.canEdit(session, epoch, gapVisit)
+        ? which => selected() && fills.open(session, epoch, gapVisit, which) : undefined,
+      commit(edit, value) {
+        const note = selected() && fills.commit(session, epoch, gapVisit, edit, value)
+        if (note) changeInput(n => n + 1)
+        return note
+      },
+      undo(note) {
+        if (currentView() && fills.undo(session, epoch, note)) {
+          changeInput(n => n + 1)
+          say('已撤销本轮补写，逐句定稿未改动。')
+        }
+      },
+    }
+  }
   function panel(download, topic) {
     const heading = (
       <>
@@ -2616,6 +3032,17 @@ export function useStudio({
           switchView={listening ? showRecords : showText}
           close={() => openPanel(false)}
         />
+        {held && !correction && !editing && (
+          <div className="lc-name-intro lc-review-pin" ref={reviewNotice}>
+            <span role="status">已标第 {held.index + 1} 段
+              {hearing.get(session.records[held.index])?.name &&
+                <strong>{hearing.get(session.records[held.index]).name}</strong>}
+              {blocked && (marking ? ' · 停收后核对' : ' · 等待整理')}
+            </span>
+            {reviewIdle && <button type="button" onClick={() => startReview(true)}>去核对</button>}
+            <button type="button" onClick={forgetReview}>取消标记</button>
+          </div>
+        )}
         {session.accountPause && (
           <div className="lc-budget-status" data-warning="true" role="status">
             <div><strong>账号已切换</strong>
@@ -2634,6 +3061,7 @@ export function useStudio({
           </div>
         )}
         {listening && termSuggestions(true)}
+        {listening && spokenNames()}
         {presentation && (
           <SpeakerNotes
             doc={presentation}
@@ -2659,11 +3087,24 @@ export function useStudio({
     if (listening)
       return (
         <LiveText
+          chooseOriginal={mayChooseOriginal && !session.needsReview && !session.summaryReview &&
+            !editing && !correction && !projection?.failed && !projection?.blocked?.has(session.records.length - 1) &&
+            !sourceNotes?.get(lastRecord)?.denial ? () => {
+            if (current.current?.id !== session.id || current.current?.records.at(-1) !== lastRecord ||
+                activeMaterials.current !== presentation) return
+            pick({ tab: 'presentation' })
+          } : undefined}
           heading={heading}
+          spoken={spoken}
+          gap={gap}
+          fills={presentFills()}
+          pinning={pinning}
+          sourceNotes={sourceNotes}
           minutes={minutes}
           session={session}
           hideNames={desk.hideNames}
           partial={partial}
+          reviewRemaining={finalReview?.left}
           narrating={narrating}
           clearDrafts={() => update({ interruptedDrafts: [] })}
           state={state}
@@ -2676,7 +3117,7 @@ export function useStudio({
           say={say}
           warning={
             error ||
-            warning ||
+            (gap && gapWarning.current === warning ? '' : warning) ||
             (!speakerWait && session.speech !== 'whisper-speakers' && !state && speakerChecks.length
               ? speakerChecks.length + ' 段发言人待核对，请打开「现场记录」。'
               : '')
@@ -2748,7 +3189,7 @@ export function useStudio({
             </div>
           )}
           {state.startsWith('正在收音') && vocabulary?.session === session.id && (
-            <LiveTerms run={vocabulary} hints={session.hints} update={changeVocabulary} />
+            <LiveTerms run={vocabulary} hints={session.hints} {...termOmissions} update={changeVocabulary} />
           )}
           <div className="studio-actions">
             <button onClick={() => pick(true)} disabled={!!correction}>
@@ -2756,9 +3197,10 @@ export function useStudio({
               配图
             </button>
             {state ? (
-              <button className="stop-recording" onClick={() => toggle()} disabled={state === '收尾中'}>
+              <button className="stop-recording" onClick={() => toggle()} disabled={state === '收尾中'}
+                data-input={opening && state} title={opening?.detail}>
                 <Square />
-                {state.startsWith('导入') || state === '读取中' ? '停止导入' : '停止收音'}
+                {inputAction(state)}
               </button>
             ) : (
               session.speech.startsWith('whisper') && (
@@ -2785,6 +3227,7 @@ export function useStudio({
               )
             )}
             <button
+              ref={undoButton}
               disabled={blocked || !prior || !!correction || (!!error && !prior?.records)}
               onClick={() => {
                 if (prior.records) {
@@ -2796,7 +3239,8 @@ export function useStudio({
                 const { restorePending, ...patch } = prior
                 if (restorePending) setUnpublished(before =>
                   new Map(before).set(restorePending.record, restorePending.note))
-                update(patch)
+                if (prior.records) updateCorrectedRecords(patch)
+                else update(patch)
                 if (editing) type(asNotes(prior.outline))
                 setPrior(null)
                 resetCamera()
@@ -2846,10 +3290,11 @@ export function useStudio({
               <>
                 {!session.records.length && (
                   <p>
-                    {state === '连接中'
-                      ? '正在连接麦克风和转写服务，看到「正在收音」再开始说话。'
+                    {opening
+                      ? opening.title + '。' + opening.detail
                       : state.startsWith('正在收音')
-                        ? '现在可以讲话了。说完一句稍作停顿，文字会出现在这里，随后自动整理到画布。'
+                        ? spoken ? '正在听写，等待下一句定稿。'
+                          : '现在可以讲话了。说完一句稍作停顿，文字会出现在这里，随后自动整理到画布。'
                         : session.speech.startsWith('whisper')
                           ? '可以直接收音，也可以导入录音。点已完成的句子可校对文字和发言人。'
                           : '输入发言或使用已配置的麦克风。点原文即可校对。'}
@@ -2862,16 +3307,23 @@ export function useStudio({
                     ref={recordNodes}
                     session={session}
                     rows={session.records}
-                    draft={correction}
+                    draft={reviewRequest?.phase === 'open' && !held ? null : correction}
+                    pinning={pinning}
+                    spelling={spelling}
+                    trySpelling={trySpelling}
                     change={correct}
                     save={fix}
                     blocked={blocked}
                     open={showRecord}
+                    hearing={hearing}
+                    inspectName={inspectName}
                     related={related}
                     checks={speakerChecks}
                     openSpeakerCheck={openSpeakerCheck}
                     notes={speakerNotes}
                     unpublished={sourceNotes}
+                    dismissNotice={dismissNotice}
+                    choiceApplied={prior?.restorePending?.record}
                     selectRevision={!error && !session.needsReview &&
                       (fieldWriter(session.writer) || session.writer === 'excerpt') ? selectRevision : null}
                     retryRecord={!error && !session.needsReview && fieldWriter(session.writer) ? retryRecord : null}
@@ -3012,6 +3464,40 @@ export function useStudio({
   }
   const recordsOpen = panelOpen && !listening
   const showInput = session?.speech === 'local' || editing || correction || error
+  const quickRecording = !!capture.current && state.startsWith('正在收音')
+  // The cover is a manual, one-way action. A new draft can invalidate
+  // a withdrawal ticket without taking away the presenter's cover.
+  const atLiveStage = isDesktop && quickRecording && infinite && mode === 'on' && !presenting &&
+    !animationHidden && !previewProjection && !section?.manual && !quickFocus && !error &&
+    !session?.accountPause && !leaving.current && !sound.playing
+  const posterStop = usePosterStop({
+    solo: isDesktop && quickRecording && infinite && mode === 'on' && !presenting && !artBlocked &&
+      (!desk.sceneMode || desk.sceneMode === 'talk') && !archive && !correction && !edit && !canvasView &&
+      !section?.manual && !previewProjection && !leaving.current && !sound.playing && !error,
+    materialEpoch, pauseProjection, returnToStage: () => pick(false),
+    enabled: atLiveStage && !partial && !checking && !draft,
+    pausable: atLiveStage && !artBlocked && !archive && !edit && !correction && !canvasView,
+    session, current, capture, shadow, material: activeMaterials, projection, fieldGraph, fieldPosition,
+    fieldArt, saveError, apply: updateCorrectedRecords,
+  })
+  const offerName = !panelOpen && !speakerWait && !showInput && !previewBlocked && !artBlocked &&
+    !picture && !archive && !session?.accountPause && !reviewRequest && !checking &&
+    (quickRecording || (reviewIdle && !state && !gap))
+  const quickName = useMemo(() => offerName && dockName(reviewInputs, quickRecording),
+    [offerName, reviewInputs, quickRecording])
+  function checkDockName() {
+    if (!quickName || leaving.current || current.current !== session || shadow.current !== journal ||
+        materialEpoch.current !== reviewEpoch || !!capture.current !== quickRecording) return
+    const fresh = dockName(reviewInputs, quickRecording)
+    if (!fresh || fresh.target.row !== quickName.target.row ||
+        !currentReview(quickName.pin, reviewTargets(reviewInputs))) return
+    if (quickRecording) {
+      setReviewRequest({ pin:fresh.pin, phase:'waiting' })
+      showText()
+    } else if (!doing.current && !queue.current.length && !turn.current.length) {
+      inspectName(fresh.target)
+    }
+  }
   const canEditOutline =
     !editing &&
     !correction &&
@@ -3026,15 +3512,17 @@ export function useStudio({
     <div className="dock session-controls">
       {session.speech !== 'local' && (
         <button
-          className={'confirm' + (state ? ' danger' : '')}
+          className={'confirm' + (state && !opening ? ' danger' : '')}
           onClick={() => toggle()}
           disabled={recordDisabled}
-          title={state ? '点击停止' : ''}
+          title={opening ? opening.title + '。' + opening.detail : state ? '点击停止' : ''}
+          aria-label={opening && opening.action + ' · ' + opening.title}
         >
           {state ? <Square size={13} fill="currentColor" /> : <Mic size={16} />}
-          {state.startsWith('正在收音') ? '停止收音' : state || '开始收音'}
+          {opening ? opening.short : state.startsWith('正在收音') ? '停止收音' : state || '开始收音'}
         </button>
       )}
+      {posterStop.control}
       {speakerWait && !panelOpen && !showInput && !session.accountPause && (
         <button
           type="button"
@@ -3043,6 +3531,19 @@ export function useStudio({
           onClick={inspectSpeaker}
         >
           发言人待核 {speakerWait.count}
+        </button>
+      )}
+      {quickName && (
+        <button type="button" className="action speaker-hold" onClick={checkDockName}
+          title={quickRecording ? '标记这段原话，停止收音后核对名称用字' : '打开原话并选中听写的名称'}>
+          {quickRecording ? '标记名称' : '核对名称'}
+        </button>
+      )}
+      {gap && !state && !(panelOpen && listening) && (
+        <button type="button" className="action speaker-hold" aria-label="核对声音"
+          title={gap.time + (gap.short ? ' 已有本机补听 · ' : gap.conflict ? ' 听写有分歧 · ' : gap.shortened ? ' 定稿较短 · ' : ' 未识别出文字 · ') + (gap.index != null ? '查看对应复听稿' : '查看复听情况')}
+          onClick={() => inspectGap()}>
+          核对声音{gap.count > 1 ? ' ' + gap.count : ''}
         </button>
       )}
       {!!showInput && (
@@ -3085,16 +3586,21 @@ export function useStudio({
         </button>
       )}
       {state.startsWith('正在收音') && vocabulary?.session === session.id &&
-        <LiveTerms compact run={vocabulary} hints={session.hints} update={changeVocabulary} />}
+        <LiveTerms compact run={vocabulary} hints={session.hints} {...termOmissions} update={changeVocabulary} />}
       {state.startsWith('正在收音') && <LiveBudget compact budget={session.writingBudget} pause={pauseWriting}/>}
       <button
         className="action art-mode-button"
+        ref={posterStop.anchor}
         aria-label={presentation ? '备用文档' : '即兴配图'}
-        title={presentation ? '查看讲者提纲、手动展示或编辑原图' : '选择配图方式与本场限额'}
+        aria-description={posterStop.armed ? '本次收音已开启独讲撤图'
+          : presentation && posterStop.setting ? '可在备用文档中开启独讲撤图' : undefined}
+        title={!presentation ? '选择配图方式与本场限额' : posterStop.setting
+          ? '查看讲者提纲、原图与独讲撤图设置' : '查看讲者提纲、手动展示或编辑原图'}
         onClick={() => pick({ tab: presentation ? 'presentation' : 'library' })}
       >
         <ImagePlus size={16} />
         <span>{presentation ? '备用文档' : '即兴配图'}</span>
+        {posterStop.armed && <span className="solo-flag">独讲撤图开</span>}
       </button>
       <button
         className="action ca-save-button"
@@ -3143,11 +3649,13 @@ export function useStudio({
     <Illustrate
       visuals={visuals}
       approval={editorProjection}
-      initialLabel={typeof picture === 'string' && editorProjection?.fallback.outline.some(b => b.label === picture)
-        ? picture : ''}
+      initialLabel={picture?.placement?.label || (typeof picture === 'string' &&
+        editorProjection?.fallback.outline.some(b => b.label === picture) ? picture : '')}
+      initialAnchor={picture?.placement?.anchor}
       initialTab={picture.tab || (presentation ? 'presentation' : 'apply')}
       presentation={desk.presentation}
       prepared={!!presentation}
+      spokenStop={posterStop.setting}
       locked={artBlocked}
       showPoster={presentation ? (src) => {
         pick(false)
@@ -3158,14 +3666,17 @@ export function useStudio({
         setTermNotes(new Map())
         activeMaterials.current = doc
         setDesk(old => ({ ...old, presentation: doc, presentationOff: false }))
-        const manualHints = session.manualHints ?? session.hints ?? ''
+        const manualHints = session.manualHints ?? (desk.presentation ? '' : session.hints ?? '')
         const hints = doc ? presentationHints(doc, manualHints) : manualHints
-        update({ hints, manualHints })
-        capture.current?.updateContext?.(contextPayload(current.current, hints, visuals.theme))
+        update({ hints, manualHints,
+          posterHolds: retainedPosterHolds(session.posterHolds, desk.presentation, doc) })
+        capture.current?.updateContext?.(guardedContext(current.current, hints, visuals.theme))
         if (!doc) {
           update({ autoArt: true, ...fillAccess(null) })
           pick(false)
-          say('已从本场移除备用文档，云端补图保持关闭')
+          say(['已从本场移除备用文档，云端补图保持关闭', '已发出的内容无法收回',
+            capture.current && session.speech === 'aliyun' && hints !== session.hints &&
+              '旧热词可能仍生效，点「热词」更新或等下次收音'].filter(Boolean).join(' · '))
           return
         }
         if (mode !== 'on') changeEngine('on', true)
@@ -3190,9 +3701,9 @@ export function useStudio({
           setTermNotes(new Map())
           activeMaterials.current = undefined
           setDesk(old => ({ ...old, presentation: releaseRecommendations(old.presentation), presentationOff: true }))
-          const hints = session.manualHints ?? session.hints ?? ''
+          const hints = session.manualHints ?? ''
           update({ hints })
-          capture.current?.updateContext?.(contextPayload(current.current, hints, visuals.theme))
+          capture.current?.updateContext?.(guardedContext(current.current, hints, visuals.theme))
         }
         const access = fillAccess(choices)
         const { artLimit, artGrant } = access
@@ -3203,7 +3714,9 @@ export function useStudio({
         update({ library, autoArt, ...access })
         pick(false)
         say(
-          access.canvasFill?.photos && !artLimit ? '本场优先使用素材库，实景图确认后上屏' : artLimit
+          access.canvasFill?.photos && !artLimit
+            ? access.canvasFill.photoMode === 'auto' ? '本场自动补实景，拿不准时保留原画面' : '本场实景由你手选'
+            : artLimit
             ? '本场优先使用素材库，缺图时由 ' + imageProviderName(artGrant.provider) + ' 补图'
             : autoArt
               ? '已按关键词匹配本场素材'
@@ -3245,6 +3758,7 @@ export function useStudio({
     fieldGraph,
     sessionGraph,
     section,
+    splitFocus,
     fieldResume,
     quickFocus: section?.manual ? null : quickFocus,
     quickLabel: quickFocus ? quick.term : null,
@@ -3254,6 +3768,9 @@ export function useStudio({
     desk,
     setDesk,
     saveError,
+    correctingArchive: () => !!correctionWrite.current,
+    archiveCursor,
+    openArchive,
     clearDesk: () => setDesk(deskData()),
     previewRows: (records) => {
       if (current.current?.repeatSample && current.current?.showcase) update({ records, showcase: true })
@@ -3285,8 +3802,13 @@ export function useStudio({
     bar,
     panel,
     state,
+    finishingReview: finalReview?.ticket,
+    reviewViewBusy: !!(thinking || edit || correction || archive || picture || error || browsing.current ||
+      session?.pendingBatches?.length),
+    spoken,
+    gap,
     partial,
-    warning,
+    warning: gap && !state && gapWarning.current === warning ? '' : warning,
     blocked,
     recordDisabled,
     toggle: () => toggle(),
@@ -3317,7 +3839,11 @@ export function useStudio({
     ),
     picture,
     showPresentation: () => pick({ tab: 'presentation' }),
-    showPicture: (label) => pick(label || true),
+    showPicture(label,word) {
+      const placement = inkPlacement(editorProjection,word)
+      pick(placement && (!label || label === placement.label || !editorProjection?.fallback.outline.some(b=>b.label===label))
+        ? { placement, tab:'apply' } : label || true)
+    },
     hidePicture: () => pick(false),
   }
 }

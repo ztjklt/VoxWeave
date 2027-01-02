@@ -278,15 +278,15 @@
 .atlas-showing[data-captions] .atlas-actions { padding-top: 4px }
 .atlas-voice-lane {
   position: relative;
-  flex: 0 0 clamp(62px, 12.4vh, 128px);
+  /* Preserve the page's own controls and the original small-screen lane. */
+  flex: 0 0 clamp(62px, 12.4vh, max(128px, min(6.25cqw, 13%)));
   width: 100%;
   min-width: 0;
   pointer-events: none;
   --f-paper: #f6f4ec;
   --f-ink: #1d3b31;
 }
-.atlas-voice-lane .voice-caption { justify-content: center }
-.atlas-voice-lane .voice-phrase { text-align: center }
+.atlas-voice-lane .voice-phrase { text-align: left }
 @container atlas (min-width: 1240px) and (min-height: 540px) {
   .atlas-showing[data-captions] .atlas-paper {
     --unit: max(1.52vw, min(1.87cqw, 4.12cqh));

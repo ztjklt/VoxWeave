@@ -286,6 +286,7 @@ dialog.ca-drawer {
   gap: 4px;
   margin: 2px 0;
 }
+.ca-version button.ca-review-local,
 .ca-version button.ca-restore {
   color: #214ccc;
   gap: 4px;
@@ -422,3 +423,27 @@ dialog.ca-drawer {
 .ca-drawer button.ca-backup-link:hover { text-decoration: underline; }
 .ca-backup-notice { margin: 5px 0 12px; color: #27624a; }
 .ca-heading { flex-wrap: wrap; }
+
+.ca-confirm .ca-actions { flex-wrap: wrap; }
+.ca-read summary { margin: 10px 0; cursor: pointer; }
+.ca-read img { display: block; max-width: 100%; height: auto; margin-bottom: 8px; }
+.ca-drawer .ca-read p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ca-read input { margin-top: 12px; }
+
+.ca-paused {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  overflow: auto;
+  background: #f4f7fb;
+  color: #1f344b;
+  cursor: default;
+  touch-action: pan-y;
+}
+.ca-paused section { width: min(430px, 100%); padding: 22px; }
+.ca-paused h2 { font-size: 19px; margin: 0 0 10px; }
+.ca-paused p { font-size: 14px; line-height: 1.65; }
+.ca-paused .ca-actions { flex-wrap: wrap; justify-content: flex-start; }
+.ca-paused button { background: white; color: #1f344b; border: 1px solid #dae2ed; border-radius: 10px; padding: 10px; }
+.ca-paused button:last-child { background: #234d9a; color: white; }
+.presenting .ca-paused { background: #000; color: white; }

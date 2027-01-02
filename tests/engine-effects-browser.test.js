@@ -20,8 +20,12 @@ import {projectStage} from '../src/engine/project.js'
 
 const slot=location.search.slice(1)
 const id=slot==='audience'?'success':slot
+// New sessions have an explicit grant. A legacy GPT allowance with the
+// default Gemini route must stop without sending a request to either.
+const provider=slot==='gemini'?'gemini':'openai'
+const grant=slot==='legacy'?{}:{artGrant:{provider,status:{[provider]:true}}}
 const label='海上风电',text='风机沿海岸排开'
-const session={id,theme:'ink',title:'实验记录',writer:'excerpt',artLimit:1,
+const session={id,theme:'ink',title:'实验记录',writer:'excerpt',artLimit:1,...grant,
   records:[{text:text+'。其他文字留在本地。',speaker:'测试讲者'}],
   sources:{[label]:[0]},outline:[{label,topicId:'t1',points:[text]}]}
 function Desk(){
@@ -101,7 +105,7 @@ test(
     await ctx.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
     const requests = [],
       errors = []
-    const active = ['success', 'theme', 'withdraw', 'failed', 'timeout', 'late']
+    const active = ['success', 'gemini', 'theme', 'withdraw', 'failed', 'timeout', 'late']
     let received
     const sent = new Promise((resolve) => (received = resolve))
     ctx.on('weberror', (e) => errors.push(e.error().message))
@@ -120,7 +124,7 @@ test(
     })
     const pages = {}
     await Promise.all(
-      ['success', 'audience', 'manual', 'theme', 'withdraw', 'failed', 'timeout', 'late'].map(async (id) => {
+      ['success', 'gemini', 'legacy', 'audience', 'manual', 'theme', 'withdraw', 'failed', 'timeout', 'late'].map(async (id) => {
         const p = (pages[id] = await ctx.newPage())
         p.setDefaultTimeout(7000)
         await p.goto('http://127.0.0.1:8312/?' + id)
@@ -130,11 +134,13 @@ test(
     )
     await ctx.clock.fastForward(1900)
     await Promise.all(active.map((id) => pages[id].locator('output[data-jobs="1"]').waitFor()))
+    const denied = pages.legacy.locator('output[data-enabled="0"][data-jobs="0"]')
+    await denied.filter({ hasText: '重新确认本场补图授权' }).waitFor()
     await sent
     assert.deepEqual(requests.map((r) => r.owner).sort(), active.slice().sort())
     for (const r of requests)
       assert.deepEqual(r.body, {
-        provider: 'openai',
+        provider: r.owner === 'gemini' ? 'gemini' : 'openai',
         automatic: true,
         theme: 'ink',
         placement: 'point',
@@ -149,9 +155,11 @@ test(
     await answer('failed', { status: 503, json: { error: '模拟离线' } })
     const point = await pages.success.locator('.field-node.field-note').elementHandle()
     const before = await point.boundingBox()
-    for (const id of ['success', 'late', 'theme', 'withdraw']) await answer(id)
+    for (const id of ['success', 'gemini', 'late', 'theme', 'withdraw']) await answer(id)
     await pages.success.getByText('GPT 示意图', { exact: true }).waitFor()
     await pages.success.locator('output[data-art="true"]').waitFor()
+    await pages.gemini.getByText('Gemini 示意图', { exact: true }).waitFor()
+    await pages.gemini.locator('output[data-art="true"]').waitFor()
     assert.ok(await point.evaluate((node) => node.isConnected))
     assert.deepEqual(await point.boundingBox(), before)
     for (const id of ['late', 'theme', 'withdraw']) {

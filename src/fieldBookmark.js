@@ -7,6 +7,40 @@ const address = (id) =>
   typeof id === 'string' && /^(?:photo:)?(?:t\d{1,9}|p:r\d{1,10}:\d{1,6}|(?:number|metric):r\d{1,10})$/.test(id)
 const coordinate = (n) => Number.isFinite(n) && Math.abs(n) <= 1e6
 const viewId = (id) => typeof id === 'string' && /^v[1-9]\d{0,8}$/.test(id)
+
+// An overview has no selection. Before a live split, locate only the plain
+// focus directly below it. A public number alone cannot name a destination.
+function overviewSource(id, projection, graph) {
+  if (!projection?.publicIds || projection.failed || graph?.engineVersion !== 2 ||
+      Object.hasOwn(graph.aliases || {}, id) ||
+      !graph.branches?.some(b => b.id === id || b.groups.some(g => g.items.some(p => p.id === id)))) return
+  let key
+  for (const [candidate, value] of projection.publicIds) {
+    if (value !== id) continue
+    if (key || !address(candidate) || candidate.startsWith('photo:')) return
+    key = candidate
+  }
+  const point = key && projection.knowledge?.nodes?.find(n => n.id === key)
+  if (point?.status === 'confirmed' && point.refs?.length) return point
+}
+
+function overviewRef({ sourceId, revision, start, end }) {
+  if (/^r[1-9]\d{0,9}$/.test(sourceId) && Number.isSafeInteger(revision) && revision > 0 &&
+      Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start < end)
+    return [sourceId, revision, start, end].join('/')
+}
+
+export function checkedOverviewFocus(id, prior, projection, graph) {
+  if (!viewId(id) || !projection?.sessionId || prior?.projection?.sessionId !== projection.sessionId) return
+  const old = overviewSource(id, prior.projection, prior.graph)
+  const next = old && overviewSource(id, projection, graph)
+  if (!next || next.id !== old.id) return
+  // Keep at least one unchanged proof. A withdrawal, replacement in the same
+  // slot or an edited source alone must never revive a previous target.
+  const current = new Set(next.refs.map(overviewRef).filter(Boolean))
+  if (old.refs.some(ref => current.has(overviewRef(ref)))) return id
+}
+
 // A tour may momentarily visit an earlier chapter. Saving or closing
 // during playback must not turn that stop into a permanent manual choice.
 export function selectedSection(section, view) {

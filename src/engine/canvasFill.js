@@ -4,17 +4,47 @@ import { imageCredit, isImageProvider } from '../artProvider.js'
 import { confirmedBrief } from './brief.js'
 import { evidenceIndex, validRef, refKey } from './evidence.js'
 import { hasResource } from './enrichment.js'
-import { photoTerm } from '../autoPhoto.js'
+import { localPrints } from '../inkArt.js'
+import { photoTerm, takeLivePhoto } from '../autoPhoto.js'
+import { takeComparison } from '../photoComparison.js'
 import { publicImageCredit } from '../publicMap.js'
+import { reportPending } from '../reportPolicy.js'
 
 // Permissions and the exact evidence snapshot must never be serialized.
 // A cloned/reopened job has no right to publish a pending preview.
 const heldPhotos = new WeakMap()
 const reviewSessions = new WeakMap()
+const reviewOptions = new WeakMap()
+const previewBudget = 8 * 1024 * 1024
+
+// Private and tied to the current review card. Never attach the alternate
+// to the public graph, the session's job or any persisted snapshot.
+export function photoOptions(card) {
+  return reviewOptions.get(card)
+}
+
+function rememberPreview(job, result, ticket, jobs) {
+  const view = takeComparison(result)
+  const details = {
+    access: ticket.access, id: ticket.id, visuallyChecked: result.visuallyChecked,
+    original: Object.freeze({ ...job }), cue: view?.cue || '',
+  }
+  const other = view?.other
+  if (other && other.source !== job.source && other.src !== job.src &&
+      slotImage(other.src) && publicImageCredit(other)?.author) {
+    const used = jobs.reduce((total, entry) => total + (heldPhotos.get(entry)?.other?.src.length || 0), 0)
+    if (used + other.src.length <= previewBudget) {
+      Object.assign(details, { other, otherCue: view.otherCue, otherChecked: view.otherChecked })
+    }
+  }
+  heldPhotos.set(job, details)
+}
+
 function mayReview(session, job) {
   const scope = job && heldPhotos.get(job)
   return !!scope && session?.canvasFill?.photos === true &&
-    scope.id === session.id && scope.access === session.canvasFill
+    scope.id === session.id && scope.access === session.canvasFill &&
+    Object.keys(scope.original).every(key => scope.original[key] === job[key])
 }
 
 export function fillAccess(value) {
@@ -25,7 +55,11 @@ export function fillAccess(value) {
   return {
     artGrant: generate ? grant : null,
     artLimit: generate ? limit : 0,
-    canvasFill: generate || search ? { photos: search, photoLimit: search ? photoLimit : 0, generate } : null,
+    canvasFill: generate || search ? {
+      photos: search, photoLimit: search ? photoLimit : 0, generate,
+      // An older launch approval permitted a private preview only.
+      ...(search && value.photoMode === 'auto' && { photoMode: 'auto' }),
+    } : null,
   }
 }
 
@@ -62,7 +96,9 @@ function pointSubject(p, node, context) {
     node.status !== 'confirmed' ||
     node.generated ||
     !node.refs?.length ||
-    p.image ||
+    // A generic bundled sticker is only an interim illustration. Keep
+    // originals, hand-selected library art and reviewed results intact.
+    (p.image && !(p.autoPhoto === true && localPrints.has(p.image) && !p.generated && !p.hasNotes)) ||
     p.mark ||
     p.formula ||
     p.variable ||
@@ -72,12 +108,15 @@ function pointSubject(p, node, context) {
     !p.text ||
     p.text !== node.label ||
     p.text.length > 78 ||
-    !permittedArtwork(p.text) ||
     names.some((s) => p.text.includes(s))
   )
     return
   const refs = [...node.refs, ...(node.requires || [])]
   if (!refs.every((ref) => validRef(ref, valid))) return
+  // Only a public name that already qualifies for a photo lookup may
+  // satisfy a photo request. No generator may take over on a miss.
+  const term = photoTerm(p.text)
+  if (!permittedArtwork(p.text, !!term)) return
   const indexes = refs.map((r) => order.get(r.sourceId))
   const records = session.records
   const evidence = indexes.map((i) => records[i])
@@ -85,22 +124,14 @@ function pointSubject(p, node, context) {
     evidence.some(
       (r, k) =>
         blocked?.has(indexes[k]) ||
-        !r ||
-        r.provisional ||
-        r.private ||
+        reportPending(r) ||
         r.allowArt === false ||
         r.allowUpload === false ||
-        r.speakerReview ||
-        r.draft ||
-        r.partial ||
-        r.withdrawn ||
-        r.final === false ||
         rows[indexes[k]]?.text !== r.text ||
-        !permittedArtwork(r.text),
+        !permittedArtwork(r.text, !!term),
     )
   )
     return
-  const term = photoTerm(p.text)
   // Real entities are never handed to the image generator in case of a miss.
   const scene = term || sceneObject(p.text)
   const subject = scene || sceneParticipant(p.text)
@@ -138,11 +169,16 @@ function pointSubject(p, node, context) {
   if (!brief || brief.length > 40 || !/^[\p{L} ，,、。·'-]+$/u.test(brief)) return
   const kind = term ? 'photo' : 'illustration'
   const identity = JSON.stringify([node.id, p.text, refs.map(refKey)])
-  return { identity, kind, brief, key: JSON.stringify(['slot', kind, subject]), id: p.id }
+  // Keep a short spoken lead and a short public name intact across
+  // pending, settled and failed slots. Never publish a lookup string.
+  const split = term && p.text.indexOf(term)
+  const wrapAt = split > 0 && p.text.length > 8 && split <= 8 && p.text.length - split <= 8 &&
+    /^[\p{Script=Han}，,。！!]+$/u.test(p.text) && split
+  return { identity, kind, brief, wrapAt, key: JSON.stringify(['slot', kind, subject]), id: p.id }
 }
 
 export function fillPlan({ graph, session, projection, rows, theme, hidden, allowDraw, allowPhoto, canReview = allowPhoto }) {
-  const empty = { graph, queue: [], candidates: [] }
+  const empty = { graph, queue: [], candidates: [], inserts: [] }
   if (
     !graph ||
     graph.engineVersion !== 2 ||
@@ -191,6 +227,7 @@ export function fillPlan({ graph, session, projection, rows, theme, hidden, allo
       }
     }
   const jobs = [...(session.photoJobs || []), ...(session.artJobs || [])]
+  const waiting = new Set()
   const selected = new Map(),
     used = new Set(jobs.map((j) => j.key))
   let pictures = allowPhoto && session.canvasFill?.photos
@@ -207,12 +244,24 @@ export function fillPlan({ graph, session, projection, rows, theme, hidden, allo
     const held = photo && job?.candidate === true
     const credit = photo && publicImageCredit(job)
     const ready = !held && job?.src && slotImage(job.src) && (!photo || !!credit)
-    if (held && credit && canReview && mayReview(session, job) && slotImage(job.src)) {
-      const { visuallyChecked } = heldPhotos.get(job)
-      candidates.push({ job, term: c.brief, visuallyChecked })
+    // "只留文字" is a choice about this exact point. It outlives the
+    // network grant, but never removes a subsequent hand-picked image.
+    if (photo && job?.textOnly === true && !job.src && !job.pending) {
+      selected.set(c.id, {})
+      return
+    }
+    // A completed image can be revisited. A stopped job has no further
+    // right to a placeholder or preview after its access is removed.
+    if (!ready && !(photo ? session.canvasFill?.photos : session.canvasFill?.generate)) return
+    if (held && session.canvasFill.photoMode !== 'auto' && credit && canReview && mayReview(session, job) && slotImage(job.src)) {
+      const { visuallyChecked, cue, other, otherCue, otherChecked } = heldPhotos.get(job)
+      const card = { job, term: c.brief, visuallyChecked }
+      reviewOptions.set(card, Object.freeze({ cue, other, otherCue, otherChecked }))
+      candidates.push(card)
+      waiting.add(c.id)
     }
     const state = ready ? 'ready' : job && !job.pending ? 'empty' : 'pending'
-    const slot = { kind: c.kind, state }
+    const slot = { kind: c.kind, state, ...(c.wrapAt && { wrapAt: c.wrapAt }) }
     const extra = { artSlot: slot }
     if (ready) {
       extra.image = job.src
@@ -253,6 +302,18 @@ export function fillPlan({ graph, session, projection, rows, theme, hidden, allo
         const extra = selected.get(p.id)
         if (!extra) return p
         const result = { ...p, ...extra }
+        delete result.pendingPrint
+        if (p.image) {
+          delete result.autoPhoto
+          if (extra.artSlot?.state === 'empty' && !waiting.has(p.id)) {
+            result.artSlot = { ...extra.artSlot, state: 'fallback', credit: '本机贴图' }
+          } else if (!extra.image) {
+            if (extra.artSlot?.state === 'pending' && session.canvasFill?.photoMode === 'auto' &&
+                extra.artSlot.kind === 'photo' && p.autoPhoto === true && localPrints.has(p.image))
+              result.pendingPrint = true
+            else delete result.image
+          }
+        }
         // An excerpt sometimes carries the very same sentence prefixed by its
         // visible heading. Keep genuinely different quotations in the footer.
         if (
@@ -271,15 +332,18 @@ export function fillPlan({ graph, session, projection, rows, theme, hidden, allo
 
 // The presenter may have changed the wording, selected another original,
 // revoked permission or changed session while the preview was open.
-export function decidePhoto(session, plan, job, publish) {
+export function decidePhoto(session, plan, job, publish, selection = job) {
   if (!job?.candidate || !mayReview(session, job) || reviewSessions.get(plan?.candidates) !== session ||
       !session.photoJobs?.includes(job) ||
       !plan?.candidates?.some(candidate => candidate.job === job) ||
       !slotImage(job.src) || !publicImageCredit(job) || job.pending) return null
-  const item = { ...job }
+  const { original, other } = heldPhotos.get(job)
+  if (selection !== job &&
+      (!other || selection !== other || !slotImage(other.src) || !publicImageCredit(other)?.author)) return null
+  const item = { ...original, ...(selection === job ? {} : other) }
   delete item.candidate
   const decided = publish === true ? item :
-    { key: item.key, slot: item.slot, theme: item.theme, pending: false }
+    { key: item.key, slot: item.slot, theme: item.theme, pending: false, textOnly: true }
   return { photoJobs: session.photoJobs.map(old => old === job ? decided : old) }
 }
 
@@ -312,13 +376,24 @@ export function createFillQueue({ draw, search, read, settle = 1800, timeout = 1
     lanes.delete(ticket.kind)
   }
   function finish(ticket, result) {
+    if (lanes.get(ticket.kind) !== ticket) return
     const state = read()
+    // A rejection or timeout can beat the reservation's React commit.
+    // Abort now, but settle against the next current jobs array in sync().
+    if (ticket.reserved && !state.fresh()) {
+      ticket.result = null
+      clearTimeout(ticket.deadline)
+      ticket.controller.abort()
+      return
+    }
     const name = field(ticket.kind)
     const jobs = state.session?.[name]
-    const accepted = current(ticket, state) && slotImage(result?.src)
-    if (lanes.get(ticket.kind) !== ticket) return
+    const automatic = ticket.kind === 'photo' && ticket.access?.photoMode === 'auto'
+    const accepted = current(ticket, state) && slotImage(result?.src) &&
+      (!automatic || (!state.paused && state.fresh() && !result.candidate &&
+        takeLivePhoto(result, ticket.brief, ticket.id, ticket.controller.signal)))
     cancel(ticket)
-    if (!ticket.reserved || !jobs?.includes(ticket.reserved)) return
+    if (state.session?.id !== ticket.id || !ticket.reserved || !jobs?.includes(ticket.reserved)) return
     const completed = { ...ticket.reserved, pending: false }
     if (accepted) {
       completed.src = result.src
@@ -327,9 +402,7 @@ export function createFillQueue({ draw, search, read, settle = 1800, timeout = 1
         Object.assign(completed, { credit, source, title, license, author })
         if (result.candidate === true) {
           completed.candidate = true
-          heldPhotos.set(completed, {
-            access: ticket.access, id: ticket.id, visuallyChecked: result.visuallyChecked,
-          })
+          rememberPreview(completed, result, ticket, jobs)
         }
       }
     }
@@ -337,7 +410,13 @@ export function createFillQueue({ draw, search, read, settle = 1800, timeout = 1
   }
   async function begin(ticket) {
     const state = read()
-    if (!current(ticket, state) || state.paused || !state.fresh()) return cancel(ticket)
+    if (!current(ticket, state) || state.paused) return cancel(ticket)
+    // A new final or the other lane's reservation can precede its layout
+    // commit. The delay has elapsed, but only a fresh plan may spend.
+    if (!state.fresh()) {
+      ticket.start = null
+      return
+    }
     const { session } = state
     const photo = ticket.kind === 'photo',
       name = field(ticket.kind),
@@ -358,7 +437,8 @@ export function createFillQueue({ draw, search, read, settle = 1800, timeout = 1
     const signal = ticket.controller.signal
     try {
       const result = photo
-        ? await search({ term: ticket.brief, sessionId: ticket.id, photoLimit: limit, signal })
+        ? await search({ term: ticket.brief, sessionId: ticket.id, photoLimit: limit, signal,
+            ...(ticket.access?.photoMode === 'auto' && { photoMode: 'auto' }) })
         : {
             src: await draw(
               {
@@ -384,7 +464,10 @@ export function createFillQueue({ draw, search, read, settle = 1800, timeout = 1
       const state = read()
       for (const t of [...lanes.values()]) {
         if (!current(t, state) || (!t.reserved && state.paused)) finish(t, null)
-        else if ('result' in t && state.fresh()) finish(t, t.result)
+        else if (!t.reserved && t.start === null && state.fresh()) {
+          // Leave the layout effect before dispatch and recheck in begin().
+          t.start = setTimeout(() => begin(t), 0)
+        } else if ('result' in t && state.fresh()) finish(t, t.result)
       }
       if (state.paused || !state.fresh()) return
       for (const item of state.items) {

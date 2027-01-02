@@ -154,8 +154,27 @@ function replay(events, age, mayRetire) {
     // Time passing is not a second utterance in favour of promotion.
     update(step, false, position + step)
   }
-  if (low >= 3 && mayRetire) core = false
-  return { score, core: !!core }
+  const couldRetire = low >= 3 && !!core
+  if (couldRetire && mayRetire) core = false
+  return { score, core: !!core, couldRetire }
+}
+
+// Only valid for the exact same content, time, decisions and access grants.
+// A camera move can change rank through retirement or coverage, never the
+// evidence itself. Missing indices (e.g. restored snapshots) must recompute.
+export function sameRankProtection(rank, { activeId, aliases }, publicIds, selected) {
+  if (!rank || !publicIds || !aliases) return false
+  const next = new Set([activeId])
+  if (selected.length) {
+    const keys = new Set(selected)
+    for (const [id, key] of publicIds) {
+      if (keys.has(key)) next.add(Object.hasOwn(aliases, id) ? aliases[id] : id)
+    }
+  }
+  for (const [id, item] of rank) {
+    if (item.guarded != null && item.guarded !== next.has(id)) return false
+  }
+  return true
 }
 
 // Relational neighbors and votes are distinct. More edges from a single
@@ -236,7 +255,6 @@ export function rankNodes({ nodes, edges, signals, rows, protectedIds, pins, now
     const key = JSON.stringify([events, age, mayRetire])
     const old = previous?.get(id)
     const result = old?.key === key ? old.result : replay(events, age, mayRetire)
-    cache.set(id, { key, result })
     const sustained =
       role === 'topic' && !node.generated && sources.length >= 5 && !/^片段\s*\d+$/u.test(node.label)
         ? coverage(node.label, sources, votes, rows, ordinal)
@@ -245,6 +263,10 @@ export function rankNodes({ nodes, edges, signals, rows, protectedIds, pins, now
       role === 'topic' && !node.generated && !node.mathematical && !/^片段\s*\d+$/u.test(node.label)
         ? recentWindow(node, sources, votes, rows, ordinal, approved, now)
         : null
+    // Keep this conservative. Even a protected pinned topic recomputes if
+    // its coverage might otherwise expire. This bit stays in the private index.
+    const sensitive = (elapsedMs >= 15000 && result.couldRetire) || sustained || window?.quiet
+    cache.set(id, { key, result, guarded: sensitive ? protectedIds.has(id) : undefined })
     if (sustained || window) node.coverage = sustained || window
     const recent =
       sustained &&

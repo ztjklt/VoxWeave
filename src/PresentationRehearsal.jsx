@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Mic, Square } from 'lucide-react'
 import { microphone } from './studioMicrophone.js'
+import { inputNotice } from './inputStartup.js'
 import { beginRehearsal } from './presentationRehearsal.js'
 import { presentationHints } from './presentationMaterials.js'
 
@@ -9,6 +10,8 @@ export function Rehearsal({ doc, manualHints, services, busy, wait, value, chang
   const [provider, select] = useState('whisper')
   const [approval, approve] = useState()
   const [phase, setPhase] = useState('')
+  const [input, setInput] = useState('连接中')
+  const opening = inputNotice(input)
   const [notice, note] = useState('')
   const [heard, raw] = useState('')
   const [draft, partial] = useState('')
@@ -43,6 +46,7 @@ export function Rehearsal({ doc, manualHints, services, busy, wait, value, chang
     approve()
     wait('麦克风预检中')
     setPhase('connecting')
+    setInput('连接中')
     actual(true)
     change('')
     let final = '',
@@ -51,6 +55,7 @@ export function Rehearsal({ doc, manualHints, services, busy, wait, value, chang
       service: provider,
       hints,
       open: microphone,
+      onInput: setInput,
       approved: agreed,
       report(item) {
         if (item.state) setPhase(item.state)
@@ -129,7 +134,7 @@ export function Rehearsal({ doc, manualHints, services, busy, wait, value, chang
                   disabled={phase !== 'listening'}
                 >
                   <Square size={13} />
-                  {phase === 'listening' ? '停止收音' : phase === 'connecting' ? '连接中…' : '等待定稿…'}
+                  {phase === 'listening' ? opening?.action || '停止收音' : phase === 'connecting' ? '连接中…' : '等待定稿…'}
                 </button>
                 <button type="button" onClick={cancel}>
                   取消试音
@@ -150,7 +155,8 @@ export function Rehearsal({ doc, manualHints, services, busy, wait, value, chang
             </label>
           )}
           {phase === 'listening' && (
-            <p role="status">{draft ? '临时听写 · ' + draft : '正在收音，请说一句…'}</p>
+            <p role="status">{opening ? opening.title + '。' + opening.detail
+              : draft ? '临时听写 · ' + draft : '可以讲话了，请说一句…'}</p>
           )}
           {words && <p>百炼已连接 · 本次即时热词 {words.join('、') || '无'}</p>}
           {heard && <p>原始听写 · {heard}</p>}

@@ -1,7 +1,10 @@
 import { cloudProgress } from './liveRecovery.js'
 import { localFrameReceipts } from './captionTiming.js'
 import { accountScope, accountChanged, requestAccounts } from './accountScope.js'
+import { createHintScope } from './engine/hintScope.js'
 import { publicHints } from './terms.js'
+import { withholdNextScreen } from './withdrawal.js'
+import { reportLivePacket } from './engine/posterTiming.js'
 
 function versionQuery(scope) {
   return scope.token ? '&accountVersion=' + encodeURIComponent(scope.token) : ''
@@ -29,7 +32,19 @@ export function transcribeFile(
   finish,
   { review = false, trial = false, animation = false, title = '', speakers = [], confirmedUpload = false, contextPayload } = {},
 ) {
-  let pacing
+  const hintScope = createHintScope(hints)
+  let pacing, scope, opened = false
+  function updateContext(payload) {
+    if (closed || typeof payload?.hints !== 'string') return
+    if (scope && !scope.valid()) return close(accountChanged)
+    hints = publicHints(payload.hints)
+    const removed = hintScope.update(hints)
+    if (!opened || (stopping && !removed)) return
+    const minimal = { hints: stopping ? '' : hints }
+    if (sendContext(socket, stopping ? minimal : hintScope.filter({ ...payload, hints }))) return
+    if (removed && !sendContext(socket, minimal))
+      close('未能撤销旧文字提示，已停止导入。已发出的内容无法收回。')
+  }
   let closed = false,
     socket,
     stopping = false
@@ -46,7 +61,7 @@ export function transcribeFile(
     if (service === 'aliyun' && !confirmedUpload) return close('请先确认将这份录音发送至百炼转写')
     if (file.size > 100 * 1024 * 1024) return close('单个录音最大 100 MB')
     try {
-      const scope = accountScope.capture(requestAccounts('prepare', { provider: service }))
+      scope = accountScope.capture(requestAccounts('prepare', { provider: service }))
       const decoder = new OfflineAudioContext(1, 1, 24000)
       const audio = await decoder.decodeAudioData(await file.arrayBuffer())
       if (audio.duration > 1800) return close('请将录音切分成 30 分钟以内的片段')
@@ -69,6 +84,7 @@ export function transcribeFile(
         if (closed) return
         if (!scope.valid()) return close(accountChanged)
         socket.send(publicHints(hints) || ' ')
+        opened = true
         socket.send(animation ? 'animation:1' : 'animation:0')
       }
       socket.onclose = () => close('录音转写已中断')
@@ -95,7 +111,8 @@ export function transcribeFile(
         }
         if (item.end || item.error) return close(item.error)
         report(item)
-        if (!stopping && contextPayload && (item.ready || item.final)) sendContext(socket, contextPayload())
+        if (!stopping && contextPayload && (item.ready || item.final)) updateContext(contextPayload())
+        if (closed) return
         if (trial && item.ready) {
           const step = () => {
             if (closed || stopping || socket.readyState !== 1) return
@@ -123,6 +140,7 @@ export function transcribeFile(
   }
   Promise.resolve().then(() => !closed && run())
   return {
+    updateContext,
     stop() {
       if (socket?.readyState === 1 && !stopping) {
         stopping = true
@@ -168,10 +186,14 @@ export function microphoneLink({
   // Only an explicit presenter action may split a paid stream. The boundary
   // is the next whole 100 ms block. Frames before it never re-enter the queue.
   const canSwitch = service === 'aliyun' && !rehearsal
+  const singleTrack = canSwitch && !speakers.length
+  let measuredStream = true
   const progress = canSwitch ? cloudProgress(report) : null
+  const hintScope = createHintScope(hints)
   let access
   let socket, timer, drainTimer, overload
   let switching = '', sentCloud = 0, generation = 0
+  let holdScreen = false
   const unsent = []
   const switchError = '热词切换中断，已保留定稿。切换附近的声音可能缺失，请核对后重新开始收音。'
   let running = false,
@@ -226,6 +248,11 @@ export function microphoneLink({
     if (!access.valid()) return close(accountChanged)
     if (socket?.readyState !== 1) return close('语音连接已中断，已保留定稿，末段可能不完整')
     try {
+      // Only the actual 24 kHz / 16-bit / 100 ms binary blocks can
+      // advance the clock used for hands-free removal. Preserve transport
+      // behaviour for all other inputs, but withhold their live witness.
+      if (!(data instanceof ArrayBuffer || ArrayBuffer.isView(data)) || data.byteLength !== 4800)
+        measuredStream = false
       socket.send(data)
       sentCloud++
       if (!switching && !stopping) progress?.frame()
@@ -256,6 +283,10 @@ export function microphoneLink({
       return lost(socket)
     }
     const ws = socket
+    // The new task has its own clock and its own permission boundary.
+    // Its offset comes only from complete blocks sent on earlier tasks.
+    const live = singleTrack && Object.freeze({ originMs: sentCloud * 100 })
+    let waitingForScreen = false
     let openingHints
     offset = sent = local ? base : sentCloud
     pacing = false
@@ -278,6 +309,8 @@ export function microphoneLink({
         return close('语音服务响应无效')
       }
       if (!item || typeof item !== 'object' || Array.isArray(item)) return close('语音服务响应无效')
+      const limited = item.limitedPrefix === true
+      delete item.limitedPrefix
       if (item.error) return close(switching ? item.error + '。' + switchError : item.error)
       if (item.end && switching === 'finish') {
         clearTimeout(timer)
@@ -293,8 +326,29 @@ export function microphoneLink({
         return open()
       }
       if (item.end) return close(switching ? switchError : undefined)
-      if (item.ready) {
+      if (Object.hasOwn(item, 'reviewRemaining')) {
+        if (Object.keys(item).length === 1) {
+          if (stopping && ready && local && !switching && Number.isInteger(item.reviewRemaining) &&
+              item.reviewRemaining > 0 && item.reviewRemaining <= 6) report(item)
+          return
+        }
+        // A mixed message cannot request a view change, but its normal
+        // final, privacy signal or warning must still be processed.
+        delete item.reviewRemaining
+      }
+      const accepted = item.screenAccepted === true && Object.keys(item).length === 1
+      if (waitingForScreen && !ready && !accepted) return
+      if (item.ready || accepted) {
         if (ready) return
+        // A vocabulary switch or local reconnect is still this capture.
+        // Never replay a sentence, speaker, or capability into a fresh relay.
+        // A stale connection and a duplicate "ready" cannot release audio.
+        if (accepted && !waitingForScreen) return
+        if (holdScreen && !accepted) {
+          waitingForScreen = true
+          try { ws.send('screen:next') } catch { lost(ws) }
+          return
+        }
         clearTimeout(timer)
         ready = true
         // A withdrawal can race the provider's opening handshake. Its
@@ -345,6 +399,7 @@ export function microphoneLink({
       if (local && Number.isInteger(item.ack)) {
         const next = offset + item.ack
         if (next > base && next <= sent) {
+          if (item.replayed && item.private && item.screenNext === false) item.screenDrained = true
           // Single-speaker Whisper may omit 'to'. The validated receipt is
           // absolute across local reconnects. Keep it out of transcript time.
           if (service === 'whisper' && item.final && !item.replayed && !item.private &&
@@ -355,12 +410,18 @@ export function microphoneLink({
           retries = 0
         }
       }
+      if (typeof item.screenNext === 'boolean' && 'final' in item) holdScreen = item.screenNext
+      else if (item.final && !item.replayed)
+        holdScreen = withholdNextScreen(item.final) || withholdNextScreen(item.heard)
       if (generation && item.id != null) item.id = 'stream-' + generation + '-' + item.id
       for (const key of ['at', 'to', 'elapsed']) {
         if (offset && Number.isFinite(item[key])) item[key] = local
           ? (offset + Math.round(item[key] * 10)) / 10
           : Math.round(offset * 100 + item[key] * 1000) / 1000
       }
+      if (live && access.token && measuredStream && running && ready && !switching && !stopping &&
+          item.id && (item.partial || item.final))
+        return reportLivePacket(item, live, sentCloud * 100, limited, report)
       report(item)
     }
   }
@@ -375,7 +436,8 @@ export function microphoneLink({
   return {
     changeVocabulary,
     updateContext(payload) {
-      if (closed || (stopping && !switching)) return
+      if (closed) return
+      let removed = false
       if (access && !access.valid()) return close(accountChanged)
       // A local reconnect sends the hints before its first audio frame.
       // A withdrawal can happen during backoff, with no socket to update.
@@ -387,9 +449,20 @@ export function microphoneLink({
         if (typeof next !== 'string' || next.length > 600 ||
             /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(next)) return
         hints = publicHints(next)
+        removed = hintScope.update(hints)
         if (hints !== next) payload = { ...payload, hints }
       }
-      if (ready && !switching) sendContext(socket, payload)
+      if (!ready || switching === 'open') return
+      // A draining decoder may still have an outstanding correction.
+      // Allow only revocation on it, never a new grant or more context.
+      const draining = stopping || switching === 'finish'
+      if (draining && !removed) return
+      const minimal = { hints: draining ? '' : hints }
+      if (sendContext(socket, draining ? minimal : hintScope.filter(payload))) return
+      // A vocabulary withdrawal isn't an advisory refresh. Retry only
+      // the permissions, on this same connection, before any more audio.
+      if (typeof payload?.hints !== 'string' || sendContext(socket, minimal)) return
+      if (removed) close('未能撤销旧文字提示，已停止收音。已发出的内容无法收回，请核对末段。')
     },
     frame(data) {
       if (closed || stopping || !running) return

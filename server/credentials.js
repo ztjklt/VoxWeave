@@ -102,11 +102,15 @@ export function keyStore(base, entries, { prepareOnly = false, desktop } = {}) {
   }
   function restore(p) {
     deferred.delete(p)
-    if (p === 'aliyun') env.DASHSCOPE_WORKSPACE = base.DASHSCOPE_WORKSPACE || ''
+    // A locked, damaged or unavailable profile cannot silently select a
+    // different account inherited from its host, even before lazy loading.
+    const fallback = desktop && desktop.state !== 'ready' ? {} : base
+    if (p === 'aliyun') env.DASHSCOPE_WORKSPACE = fallback.DASHSCOPE_WORKSPACE || ''
     const field = names[p]
-    env[field] = base[field] || ''
+    env[field] = fallback[field] || ''
     source[p] = env[field] ? 'env' : 'none'
   }
+  if (desktop) for (const p of Object.keys(names)) restore(p)
   let inventory = []
   async function load(discovered = null) {
     // A missing inventory is never permission to try all passwords.
@@ -219,8 +223,9 @@ export function keyStore(base, entries, { prepareOnly = false, desktop } = {}) {
       }),
     )
   }
-  async function change({ provider: p, action, secret, persist, workspace }) {
-    if (!Object.hasOwn(names, p)) throw Error('请选择支持的服务商')
+  async function change(command, checkAccount) {
+    const { provider: p, action, secret, persist, workspace } = command
+    if (typeof p !== 'string' || !Object.hasOwn(names, p)) throw Error('请选择支持的服务商')
     if (desktop && (desktop.state !== 'ready' || restoring))
       throw Error('请先解锁已保存的本机配置。')
     const field = names[p]
@@ -254,7 +259,18 @@ export function keyStore(base, entries, { prepareOnly = false, desktop } = {}) {
     }
     const input = typeof secret === 'string' ? secret.trim() : ''
     if (input && !/^[!-~]{12,1024}$/.test(input)) throw Error('密钥格式不正确，请粘贴完整的 API Key')
-    if (action === 'test' && !input) await unlock(p, { retry: true })
+    if (action === 'test') {
+      // Only an omitted field means "test the saved account". A cleared
+      // draft must never open a prompt or test another credential.
+      if (!input && Object.hasOwn(command, 'secret')) throw Error('请输入新密钥后再测试。')
+      // A pending read or a prompt can yield to a replacement. Check the
+      // original lease after each wait, before selecting or sending a key.
+      checkAccount?.()
+      if (!input) {
+        await unlock(p, { retry: true })
+        checkAccount?.()
+      }
+    }
     const space = input ? workspace : env.DASHSCOPE_WORKSPACE
     const api = p === 'aliyun' ? 'https://' + dashHost(space) + '/api/v1/models' : endpoints[p]
     if (action === 'test') {

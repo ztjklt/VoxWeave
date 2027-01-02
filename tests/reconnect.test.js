@@ -38,6 +38,22 @@ function mock(service = 'whisper-speakers') {
   return { link, sockets, events, ended }
 }
 
+test('only a stopped local microphone accepts a count, never a mixed or cloud packet', () => {
+  for (const service of ['whisper-speakers', 'whisper', 'aliyun']) {
+    const { link, sockets:[ws], events } = mock(service)
+    ws.reply({ reviewRemaining: 5 })
+    link.stop()
+    for (const count of [7,0,4.5,'2',-1,null]) ws.reply({ reviewRemaining: count })
+    ws.reply({ reviewRemaining: 3, final:'末句保留' })
+    ws.reply({ reviewRemaining: 2 })
+    ws.reply({ end:true })
+    ws.reply({ reviewRemaining: 1 })
+    assert.deepEqual(events.filter(e => 'reviewRemaining' in e),
+      service === 'aliyun' ? [] : [{ reviewRemaining: 2 }])
+    assert.ok(events.some(e => e.final === '末句保留'))
+  }
+})
+
 test('a local reconnect replays only the unconfirmed suffix and drains on stop, ignoring stale replies', async () => {
   const { link, sockets, events, ended } = mock()
   for (let i = 0; i < 50; i++) link.frame(i)

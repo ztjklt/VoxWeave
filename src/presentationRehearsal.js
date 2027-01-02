@@ -1,6 +1,6 @@
 // Reuse the live ASR path without creating a canvas, enabling animation,
 // retaining audio or sending the editable document to an outline model.
-export function beginRehearsal({ open, service, approved = false, hints, report, finish }) {
+export function beginRehearsal({ open, service, approved = false, hints, report, finish, onInput }) {
   if (!['whisper', 'aliyun'].includes(service) || (service === 'aliyun' && approved !== true))
     throw Error('请先确认本次收音使用的服务')
   let connection,
@@ -49,7 +49,7 @@ export function beginRehearsal({ open, service, approved = false, hints, report,
       undefined,
       () => ({ hints, recent: [], outline: [] }),
       false,
-      { rehearsal: true },
+      { rehearsal: true, ...(onInput && { onInput: state => !done && onInput(state) }) },
     )
   } catch {
     clearTimeout(timer)

@@ -1,4 +1,5 @@
 import { RepairDesk } from './RepairDesk'
+import { inputAction, inputNotice } from './inputStartup.js'
 import { ModalLayer } from './ModalLayer'
 import { useArtMist } from './useArtMist.js'
 import { ThemeMark } from './ThemeMark.jsx'
@@ -122,6 +123,8 @@ export function Director({
   demo,
   recording,
   partial,
+  spoken,
+  reviewGap,
   warning,
   stop,
 }) {
@@ -285,6 +288,7 @@ export function Director({
   const sampleCard = !id && scene ? cueKey(scene) : undefined
   const curated = !!route
   const capturing = !!recording
+  const opening = inputNotice(recording)
   useLayoutEffect(() => {
     if (!id && !demo && !sample) return
     rememberDesk({
@@ -461,9 +465,11 @@ export function Director({
             </button>
           )}
           {recording && (
-            <button className="dr-stop" disabled={recording === '收尾中'} onClick={stop}>
+            <button className="dr-stop" disabled={recording === '收尾中'} onClick={stop}
+              data-input={opening && recording} title={opening?.detail}
+              aria-label={opening && opening.action + ' · ' + opening.title}>
               <Square size={12} fill="currentColor" />
-              停止{recording.startsWith('导入') ? '导入' : '收音'}
+              {opening ? opening.short : inputAction(recording)}
             </button>
           )}
           <button aria-label="演示回放" title="回放及导出已确认的画面" onClick={() => open('history')}>
@@ -573,7 +579,8 @@ export function Director({
                   {partial ? (
                     <em>{partial}</em>
                   ) : (
-                    !tail && <span>{recording ? '等待语音输入…' : '收音已停止'}</span>
+                    !tail && <span>{opening?.title || (recording && recording.startsWith('正在收音')
+                      ? spoken ? '正在听写，等待下一句' : '可以讲话了' : recording ? '等待语音输入…' : '收音已停止')}</span>
                   )}
                   {bookmark?.recording && !recording && <small>页面已恢复，收音或导入已停止。</small>}
                   {warning && <small>{warning}</small>}
@@ -600,6 +607,10 @@ export function Director({
                     {saveState}
                   </small>
                 </>
+              )}
+              {speechMode && reviewGap && (
+                <button type="button" className="gap-link" title={reviewGap.time + (reviewGap.short ? ' 已有本机补听' : reviewGap.conflict ? ' 听写有分歧' : ' 未识别出文字') + ' · 查看复听情况'}
+                  onClick={reviewGap.inspect}>核对声音</button>
               )}
             </div>
           </section>

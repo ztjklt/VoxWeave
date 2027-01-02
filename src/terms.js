@@ -1,3 +1,8 @@
+import { hiddenSpeech } from './speechRelations.js'
+import { printRestriction } from './materialPrivacy.js'
+import { explicitRemoval } from './withdrawal.js'
+import { disputedName, personalName, readingOwners } from './nameReading.js'
+
 const riverSpellings = /^(?:河冲|合冲|合葱|河葱|核充|核葱|核冲)$/u
 const horizontalSpace = /[\p{Zs}\t]+/gu
 
@@ -78,7 +83,8 @@ const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export const privateTerm = value => typeof value !== 'string' ||
   /保密|机密|不公开|仅自己|仅限内部|内部(?:专用|资料)|个人隐私|私密|私人|不(?:可|要|得)(?:上传|发送|分享|展示|公开)|密码|密钥|秘钥|口令|验证码|手机号|电话号|身份证|银行卡|账号|账户|联系方式|住址|邮箱|\d{5}|(?:\d[ ._-]*){7}|@|(?:https?|file):|(?:^|\s)(?:api[ _-]?key|access[ _-]?key|private[ _-]?key|auth[ _-]?token|password|passcode|secret|bearer|confidential|private)(?:\b|[0-9_:=-])|(?:^|[\s=])(?:sk[-_]|AKIA)[a-z0-9_-]{8,}/iu
     .test(value.normalize('NFKC')) ||
-  /\d{5}/u.test(value.normalize('NFKC').replace(/[\s\p{Cf}「」“”‘’]/gu, ''))
+  /联系人|联络人|工号|学号|证件号|病历号|护照号|家庭地址|收件地址|通讯地址|患者姓名|[\p{Nd}零〇幺一二两三四五六七八九]{5}/u
+    .test(value.normalize('NFKC').replace(/[\s\p{Cf}「」“”‘’]/gu, ''))
 
 // Picker queries can contain public names and model numbers. Reject a
 // sensitive value as a whole before either the model or Commons sees it.
@@ -91,15 +97,35 @@ export function privatePhotoTerm(value) {
     /不外传|不对外|私下说|仅供内部|请勿|收件地址|家庭地址|通讯地址|联系人|电话号码|电话是|开户行|证件号|\p{Nd}{5}|(?:\p{Nd}[._‐‑–—-]*){7}/u.test(compact)
 }
 
+// Apply a refusal to the whole entry, including its local aliases, before
+// both preview and transmission. 识别 and 分别 are not refusals on their own.
+const veto = /(?:不(?:得|许|准|可(?:以)?|能|要|再|允许|同意)?|严禁|禁止|拒绝|切?勿|(?<!分|特|识|辨|区|级|类|个|鉴|差|判|性)别)/u
+const purpose = /(?:用于|用来|用?作|做|作为|加入|添加到|设为|当作)(?:即时|语音|听写|识别)?(?:识别|听写|转写|热词|提词|提示词?|关键词|词表)/u
+const denyHint = new RegExp(veto.source + '(?:再|继续|直接)?(?:[把将][^,，、;；=]{1,24})?' +
+  '(?:授权|识别|记录|上传|发送|发给|外发|扩散|对外|传输|发$|使用$|用$|' + purpose.source + ')', 'u')
+const localOnly = /(?:只|仅)(?:限|供|在|给)?(?:本机|本地|内部|本人|讲者|自己|我看)/u
+const denyEnglish = /\b(?:(?:do\s*not|don['’]?t|never)\s*(?:send|upload|share|use|recognize|transcribe|publish|record)|(?:no|not\s+for)\s+(?:upload|sharing|recognition|transcription|display|asr|hotwords?)|internal\s+only|not\s+(?:a\s+)?hotword)\b/iu
+function deniedHint(value) {
+  const normal = value.normalize('NFKC').replace(/\p{Cf}/gu, '')
+  const compact = normal.replace(/\s+/gu, '')
+  return printRestriction(normal) || denyHint.test(compact) || localOnly.test(compact) ||
+    denyEnglish.test(normal.replace(/[_-]/gu, ' '))
+}
+const restrictedHint = value => privateTerm(value) || hiddenSpeech(value) || deniedHint(value) ||
+  /(?:忽略|绕过).{0,15}规则/u.test(value) || explicitRemoval.test(value.trim())
+export const privateHint = value => restrictedHint(value) ||
+  (/[=＝]/u.test(value) && value.split(/[=＝\/／]/u).some(restrictedHint))
+
 export function publicHints(value = '') {
   if (typeof value !== 'string') return ''
-  if (value.length <= 600 && !value.split(/[,，、;；\r\n]/u).some(privateTerm)) return value
+  value = value.replace(/[\u2028\u2029]/gu, ',')
+  if (value.length <= 600 && !value.split(/[,，、;；\r\n]/u).some(privateHint)) return value
   const kept = []
   for (const part of value.matchAll(/[^,，、;；\r\n]+/gu)) {
     // Apply the launch sheet's boundary before omission. Removing an entry
     // cannot silently promote another one or cut it into a different name.
     if (part.index + part[0].length > 600) break
-    if (!privateTerm(part[0])) kept.push(part[0])
+    if (!privateHint(part[0])) kept.push(part[0])
   }
   return kept.join(',')
 }
@@ -122,19 +148,29 @@ export function termBudget(hints = '') {
   const terms = [],
     hotwords = [],
     excluded = []
-  let used = 0
-  for (const match of String(hints).matchAll(/[^,，、;；\r\n]+/gu)) {
-    if (privateTerm(match[0])) {
-      excluded.push({ term: '已隐藏', reason: '疑似私密内容，仅保留在本机' })
+  let used = 0, position = 0
+  for (const match of String(hints).matchAll(/[^,，、;；\r\n\u2028\u2029]+/gu)) {
+    if (!match[0].trim()) continue
+    position++
+    if (privateHint(match[0])) {
+      excluded.push({ term: '已隐藏', reason: '第 ' + position + ' 项含限用提示或疑似私密内容，仅保留在本机' })
       continue
     }
     const term = spelling(match[0].split(/[=＝]/u)[0])
-    if (!term || terms.includes(term)) continue
+    if (!term) {
+      excluded.push({ term: '第 ' + position + ' 项', reason: '等号前缺少标准写法' })
+      continue
+    }
+    if (terms.includes(term)) continue
     const reason =
       match.index + match[0].length > 600
         ? '超出 600 字输入范围'
         : !validTerm(term)
-          ? '格式无效或长度不在 2–24 字内'
+          ? term.length > 24 || term.length < 2
+            ? '每项需 2–24 字'
+            : /\p{Script=Latin}\p{M}/u.test(term.normalize('NFD'))
+              ? '暂不支持带声调或重音的字母，拼音可改用无声调写法'
+              : '格式无效，请检查符号和空格'
           : terms.length >= 24
             ? '超过 24 项'
             : used + term.length > 160
@@ -145,27 +181,100 @@ export function termBudget(hints = '') {
       terms.push(term)
       used += term.length
       if (term.length <= 15) hotwords.push(term)
-      else excluded.push({ term, reason: '超过 15 字，仅用作文本提示' })
+      else excluded.push({ term, reason: '超过 15 字，仅作文字提示', textOnly: true })
     }
   }
   return { terms, hotwords, excluded }
 }
 
+// A Han clause may abut an English name on either side. Do not replace a
+// fragment of another Latin word or model number. Punctuation only joins
+// an identifier when there is another component beyond it.
+const identifierPart = /[\p{Script=Latin}\p{N}\p{M}\p{Pc}\p{Cf}+#@]/u
+const identifierJoin = /[.·'’/‐‑‒–−．／－-]/u
+function touchesIdentifier(text, at, step) {
+  if (identifierJoin.test(text[at] || '')) at += step
+  // Inspect only the neighbouring code point. A styled digit can occupy
+  // two UTF-16 units. Compatibility folding is for this check only.
+  if (step < 0 && /[\uDC00-\uDFFF]/u.test(text[at] || '')) at--
+  const point = text.codePointAt(at)
+  return point !== undefined && identifierPart.test(String.fromCodePoint(point).normalize('NFKC'))
+}
+
+export function insideIdentifier(text, offset, part) {
+  // A space need not delimit a name from its version or model suffix.
+  const tail = text.slice(offset + part.length, offset + part.length + 40).normalize('NFKC')
+  if (/[零〇一二两三四五六七八九十百千\d]$/u.test(part) &&
+      /^[零〇一二两三四五六七八九十百千]/u.test(tail)) return true
+  if (/^[ \t]+[A-Z][A-Za-z0-9]+/u.test(tail)) return true
+  if (/^\s*(?:第?[零〇一二两三四五六七八九十百]+(?:号|型|代|版|系)|(?:中文|英文|专业|升级|试用|测试|正式)版)/u.test(tail)) return true
+  if (/^[A-Za-z]/u.test(part) && /[A-Z][A-Za-z0-9]+[ \t]+$/u.test(text.slice(Math.max(0, offset - 32), offset))) return true
+  if (/^\s*(?:[-‐‑–−./]\s*)?(?:v(?:er(?:sion)?)?\.?\s*)?\d/iu.test(tail) ||
+      (/[\p{Script=Han}]$/u.test(part) && /^[A-Za-z]/u.test(tail)) ||
+      /^(?:[ \t]+|[-‐‑–−/]\s*)(?:Pro|Max|Plus|Lite|Ultra|Mini|Studio|Edition|(?:alpha|beta|rc)\d*|[A-Z]+[0-9]+)\b/iu.test(tail)) return true
+  return (
+    (/^[A-Za-z0-9]/u.test(part) && touchesIdentifier(text, offset - 1, -1)) ||
+    (/[A-Za-z0-9]$/u.test(part) && touchesIdentifier(text, offset + part.length, 1))
+  )
+}
+
+// A chapter or term list is not evidence that a name was said. Check
+// every literal occurrence against the same boundary used for spellings.
+export function containsTerm(text, name) {
+  if (!name) return false
+  for (let i = text.indexOf(name); i !== -1; i = text.indexOf(name, i + 1)) {
+    if (!insideIdentifier(text, i, name)) return true
+  }
+  return false
+}
+
+export function spokenTerms(hints, text) {
+  return termBudget(hints).terms.filter(name => containsTerm(text, name))
+}
+
+export function conflictingFacts(word, name) {
+  // A complete product alias can be a pronunciation. Conflicting written
+  // versions or quantities cannot be alternate spellings.
+  const digits = s => s.match(/\d+(?:\.\d+)*/gu)?.join('/') || ''
+  const a = digits(word), b = digits(name)
+  if (a && b && a !== b) return true
+  const stem = s => s.replace(/[\s._+-]*v?\d+(?:\.\d+)*/giu, '').toLowerCase()
+  if (a !== b && stem(word) === stem(name)) return true
+  // Different spellings of a stem must not hide a changed serial.
+  const edition = s => s.match(/[零〇一二两三四五六七八九十百千\d]+[号型代版]?$/u)?.[0]
+  const from = edition(word), to = edition(name)
+  if (from && to && from !== to) return true
+  const numbers = /[零〇一二两三四五六七八九十百千万亿]+/gu
+  if (word.replace(numbers, '#') === name.replace(numbers, '#') && word !== name) return true
+  for (const pair of [/同意|拒绝|批准|禁止|允许|反对|赞成|支持|否决/gu,
+    /增长|下滑|增加|减少|升高|降低|上涨|下降|收入|支出|收到|发出/gu, /[东西南北左右]/gu]) {
+    const x = word.match(pair), y = name.match(pair)
+    if (x && y && x.join() !== y.join()) return true
+  }
+  const quantity = /[零〇一二两三四五六七八九十百千万亿\d]+(?:元|人|个|次|台|套|件|款|年|月|日|版|号|米|克|吨|倍|组|分|秒)$/u
+  return quantity.test(word) || quantity.test(name)
+}
+
 export function glossary(input = '') {
-  const items = String(input)
-    .slice(0, 600)
-    .split(/[,，、;；\n]/)
+  const items = publicHints(String(input)).split(/[,，、;；\r\n]/u)
   const aliases = new Map()
-  const names = new Set()
+  const names = new Set(termBudget(input).terms)
+  const canonical = new Set()
+  const { claim, unique } = readingOwners()
   for (const entry of items) {
-    if (privateTerm(entry)) continue
     const [name, variants = ''] = entry.split(/[=＝]/, 2).map(spelling)
     if (!validTerm(name)) continue
-    names.add(name)
+    canonical.add(name)
+    claim(name, name)
     for (const variant of variants.split(/[\/／]/).map(spelling)) {
       if (!validTerm(variant) || name === variant) continue
+      claim(variant, name)
       aliases.set(variant, aliases.has(variant) && aliases.get(variant) !== name ? null : name)
     }
+  }
+  for (const [word, name] of aliases) {
+    if (!name || !names.has(name) || canonical.has(word) || !unique(word, name) ||
+        !unique(name) || conflictingFacts(word, name)) aliases.set(word, null)
   }
   const keys = [...aliases.keys()]
     .filter((k) => !names.has(k) && aliases.get(k))
@@ -173,12 +282,13 @@ export function glossary(input = '') {
   const guarded = keys.filter((word) => landscapeAlias(word, aliases.get(word)))
   const pattern = keys.length
     ? new RegExp(
-        [...new Set([...keys, ...names])]
+        [...new Set([...aliases.keys(), ...canonical])]
           .sort((a, b) => b.length - a.length)
           .map((word) => {
             // Protect longer approved names that contain the same split token.
             const spaced =
-              guarded.includes(word) || (names.has(word) && guarded.some((part) => word.includes(part)))
+              guarded.includes(word) || /^[A-Z]{3,8}$/u.test(word) ||
+              (canonical.has(word) && guarded.some((part) => word.includes(part)))
             return spaced ? [...word].map(escapeRegExp).join('[\\p{Zs}\\t]*') : escapeRegExp(word)
           })
           .join('|'),
@@ -190,10 +300,18 @@ export function glossary(input = '') {
     aliases,
     prompt: [...names].join('、'),
     correct: (text) =>
-      pattern && text
+      pattern && text && !disputedName(text)
         ? text.replace(pattern, (value, offset) => {
             const word = aliases.has(value) || names.has(value) ? value : value.replace(horizontalSpace, '')
-            if (names.has(word)) return value
+            if (canonical.has(word) || !aliases.get(word) || insideIdentifier(text, offset, value)) return value
+            const left = text.slice(0, offset), right = text.slice(offset + value.length)
+            if (personalName(left, right)) return value
+            // Only expand split letters in a direct naming statement. Do
+            // not change their case or guess what the acronym stands for.
+            if (word !== value && !guarded.includes(word) &&
+                (!/^(?:[A-Z][\p{Zs}\t]+){2,7}[A-Z]$/u.test(value) ||
+                 !/(?:项目|平台|产品|应用|软件|系统|工具|设备|品牌)(?:的)?(?:名称|全称|简称)?(?:叫[做作]?|名为|为|是)[：:，,\s]*$/u.test(left) ||
+                 !/^\s*(?:$|[。！,.!，、；;])/u.test(right))) return value
             if (
               guarded.includes(word) &&
               !landscapeContext(word, text.slice(0, offset), text.slice(offset + value.length))

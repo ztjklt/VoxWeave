@@ -1,0 +1,46 @@
+.pen-stamp:not(.field-art,.album-original) {
+  display: block;
+  flex-shrink: 0;
+  pointer-events: none;
+  width: 100%;
+  height: auto;
+}
+.ms-score[data-stamp] > .pen-stamp {
+  width: 44%;
+  max-height: 99%;
+}
+.field-root[data-simple-motion] .ms-score[data-stamp] {
+  padding-inline: 29px;
+  gap: 11px;
+}
+@keyframes pen-trace {
+  from { stroke-dashoffset: 1.001; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes pen-tone {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes pen-contact {
+  from { stroke-dashoffset: 0; opacity: 0; }
+  9%, 78% { opacity: .98; }
+  to { stroke-dashoffset: -.999; opacity: 0; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .field-root[data-simple-motion][data-motion='true'] .field-layer .field-node[data-drawing='play'] .pen-stamp[data-sketch],
+  .pen-gallery [data-playing] .pen-stamp {
+    & .pen-trace {
+      stroke-dasharray: 1 2;
+      animation: pen-trace var(--lift) var(--touch) cubic-bezier(.33,.22,.67,.78) both !important;
+    }
+    & .pen-point {
+      display: inline;
+      animation: pen-contact var(--lift) var(--touch) cubic-bezier(.33,.22,.67,.78) both !important;
+    }
+    & .pen-spot {animation: pen-tone var(--lift) var(--touch) ease-in both !important;}
+    & .pen-wash {animation: pen-tone 56ms calc(var(--touch) + var(--lift)) ease-in-out both !important;}
+    & .pen-weight {animation: pen-tone 39ms calc(var(--touch) + var(--lift)*.86) ease-in both !important;}
+  }
+}
+
+.ms-score[data-stamp] .ms-phrase .ms-after { color:var(--ms-cream); }

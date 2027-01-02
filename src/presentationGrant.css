@@ -72,6 +72,30 @@
   font-size: 13px;
   color: var(--accent);
 }
+.pd-grant-batch,
+.pd-grant-batch strong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--accent);
+}
+.pd-grant-batch {
+  justify-content: space-between;
+}
+.dialog.image-picker .pd-grant-batch button {
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--accent);
+  background: var(--pd-soft);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .pd-suggested-terms {
   display: flex;
   flex-wrap: wrap;
@@ -105,6 +129,12 @@
   flex: none;
   border-radius: 8px;
 }
+/* Centre the action on the thumbnail even when a cue wraps. At the top
+   of the pane the scroll position cannot absorb an upward shift. */
+.pd-card-choice .pd-choice {
+  align-self: flex-start;
+  margin-top: calc(8px + (52px - 34px) / 2);
+}
 .pd-proposed [data-off='true'] .pd-choice {
   color: var(--accent);
 }
@@ -125,6 +155,7 @@
 .pd-suggested-cards .pd-enlarge {
   display: flex;
   flex: 1;
+  align-self: stretch;
   min-width: 0;
   gap: 10px;
   font: inherit;
@@ -141,6 +172,7 @@
 }
 .pd-enlarge small { display: block; }
 .pd-suggested-cards .pd-grant-thumb {
+  align-self: flex-start;
   width: min(64px, 35%);
   height: 52px;
   object-fit: contain;
@@ -152,6 +184,7 @@
   height: min(850px, 92dvh);
   min-height: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   border-radius: 16px;
   background: var(--pd-paper);
@@ -183,6 +216,17 @@
   padding: 6px 9px;
   gap: 4px;
   white-space: nowrap;
+}
+/* The longer zoom label must not push the close button off a narrow
+   screen. Keep the full controls together when text is enlarged. */
+@media (max-width: 420px) {
+  .pd-view-head {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .pd-view-head strong {
+    flex-basis: 100%;
+  }
 }
 .pd-view-image {
   min-width: 0;
@@ -219,6 +263,7 @@
   white-space: nowrap;
   min-height: 40px;
 }
+.dialog.image-picker .pd-grant-actions .pd-prompt-use,
 .dialog.image-picker .pd-grant-actions .pd-regular-use:not(.confirm) {
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -246,6 +291,43 @@
   }
   .pd-grant-preview strong {
     font-size: 13px;
+  }
+}
+/* Both the initial choice and an addition to an active document can
+   have three buttons. Keep permission and fee text above all three. */
+.dialog.image-picker .cta.pd-grant-actions:has(> button:nth-of-type(3)) > p {
+  flex: 1 0 100%;
+}
+/* In landscape, use the available width before taking any more height
+   from the scrollable review. Keep the original type size and hit areas. */
+@media (min-width: 600px) and (max-height: 510px) {
+  .dialog.image-picker[data-pane='presentation'] {
+    width: min(960px, 95vw);
+    max-height: 98dvh;
+    padding: 8px 12px;
+  }
+  .dialog.image-picker[data-pane='presentation'] > .side-title {
+    padding-bottom: 3px;
+  }
+  .dialog.image-picker[data-pane='presentation'] > .tabs {
+    margin-bottom: 4px;
+  }
+  .dialog.image-picker[data-pane='presentation'] .tabs button {
+    padding-block: 3px;
+    min-height: 32px;
+  }
+  .dialog.image-picker .cta.pd-grant-actions {
+    gap: 5px;
+    margin-top: 6px;
+    padding-top: 5px;
+  }
+  .dialog.image-picker .cta.pd-grant-actions > p {
+    line-height: 1.35;
+  }
+  .dialog.image-picker .cta.pd-grant-actions > button {
+    min-height: 44px;
+    padding: 4px 6px;
+    line-height: 1.22;
   }
 }
 @media (max-width: 440px) {

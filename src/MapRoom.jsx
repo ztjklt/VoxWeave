@@ -3,9 +3,10 @@ import QRCode from 'qrcode'
 import { QrCode, X } from 'lucide-react'
 import { ModalLayer } from './ModalLayer'
 import { audienceMap } from './engine/audienceMap.js'
+import { coverMapRoom } from './mapCover.js'
 import './mapRoom.css'
 
-export function useMapRoom({ sessionId, shadow }) {
+export function useMapRoom({ sessionId, shadow, onUnconfirmed, copy }) {
   const room = useRef(null)
   const [status, set] = useState({})
   const [visible, setVisible] = useState(false)
@@ -13,9 +14,12 @@ export function useMapRoom({ sessionId, shadow }) {
   const [show, project] = useState(false)
   const stop = useCallback(() => {
     const old = room.current
+    if (old?.cover) return old.cover.cancel()
     room.current = null
-    if (old?.ws.readyState === 1) old.ws.send(JSON.stringify({ type: 'revoke' }))
-    old?.ws.close()
+    try {
+      if (old?.ws.readyState === 1) old.ws.send(JSON.stringify({ type: 'revoke' }))
+    } catch {}
+    try { old?.ws.close() } catch {}
     set({})
     project(false)
   }, [])
@@ -28,7 +32,17 @@ export function useMapRoom({ sessionId, shadow }) {
       if (room.current) stop()
     }
   }, [sessionId, stop])
+  function protect(signal, mask, finish) {
+    const state = room.current
+    return coverMapRoom(state, signal, mask, message => {
+      if (room.current !== state) return
+      stop()
+      set({ error: message, unconfirmed: true })
+      onUnconfirmed(message)
+    }, globalThis, finish)
+  }
   function start() {
+    if (room.current?.cover) return
     stop()
     if (!sessionId) return
     set({ connecting: true })
@@ -38,9 +52,10 @@ export function useMapRoom({ sessionId, shadow }) {
     const state = { sessionId, ws, version: 0 }
     room.current = state
     ws.onmessage = async (e) => {
-      if (room.current !== state) return
+      if (room.current !== state || state.ws.readyState !== 1) return
       const m = JSON.parse(e.data)
       if (m.pulse) return ws.send(JSON.stringify({ type: 'pulse', version: state.version }))
+      if (m.clearance) return state.cover?.accept(m.clearance)
       if (m.paint) {
         shadow.current?.mapTiming('mobile-paint', m.paint.version, m.paint.ms)
         return
@@ -48,34 +63,45 @@ export function useMapRoom({ sessionId, shadow }) {
       if (m.error) return set((s) => ({ ...s, error: m.error }))
       if (m.link) {
         state.ready = true
+        state.expiresAt = m.expiresAt
         let qr
         try {
           qr = await QRCode.toDataURL(m.link, { width: 448, margin: 3, color: { dark: '#143d36' } })
         } catch {
-          if (room.current === state) {
+          if (room.current === state && state.ready) {
             stop()
             set({ error: '二维码生成失败，请重新开启' })
           }
           return
         }
-        if (room.current === state)
+        if (room.current === state && state.ready)
           set((s) => ({ ...s, link: m.link, qr, code: m.code, expiresAt: m.expiresAt, connecting: false }))
       }
-      if ('members' in m && room.current === state) set((s) => ({ ...s, members: m.members }))
+      if ('members' in m && room.current === state && state.ready) set((s) => ({ ...s, members: m.members }))
     }
     ws.onclose = () => {
       if (room.current === state) {
-        room.current = null
+        if (state.cover) return state.cover.cancel()
+        state.ready = false
+        state.graph = state.focus = undefined
+        // Retain only the unresolved obligation, not the old public map.
+        // A vanished publisher must not become "no room" on the next write.
+        if (!state.exposed) room.current = null
         project(false)
-        set((s) => ({ error: s.error || '本场浏览已结束，请重新开启' }))
+        set((s) => ({ error: state.exposed
+          ? '手机分享已断开，离线设备的显示状态未知。可重新开启分享。'
+          : s.error || '本场浏览已结束，请重新开启' }))
       }
     }
-    ws.onerror = () =>
-      set((s) => (room.current === state ? { ...s, error: '无法开启，请使用本机工作台' } : s))
+    ws.onerror = () => {
+      if (room.current !== state) return
+      if (state.cover) return state.cover.cancel()
+      set((s) => ({ ...s, error: '手机分享连接失败，请检查网络后重新开启' }))
+    }
   }
   function publish(frame) {
     const state = room.current
-    if (!state?.ready || state.sessionId !== sessionId || state.ws.readyState !== 1) return
+    if (!state?.ready || state.cover || state.sessionId !== sessionId || state.ws.readyState !== 1) return
     const graph = frame?.infinite?.graph,
       focus = frame?.infinite?.view?.focusId || frame?.infinite?.view?.anchor?.primaryId
     if (state.version && state.graph === graph && state.focus === focus && state.black === !!frame?.blackout)
@@ -92,6 +118,7 @@ export function useMapRoom({ sessionId, shadow }) {
       set((s) => ({ ...s, error: err }))
     }
     const version = ++state.version
+    if (map) state.exposed = true
     state.ws.send(JSON.stringify(map ? { type: 'publish', version, map } : { type: 'blackout', version }))
     if (map) shadow.current?.mapTiming('mobile-publish', version)
   }
@@ -137,7 +164,7 @@ export function useMapRoom({ sessionId, shadow }) {
               <input type="checkbox" checked={show} onChange={(e) => project(e.target.checked)} />
               在大屏右下角展示二维码
             </label>
-            <p>扫码后可自由缩放和查看公开节点。黑屏会同步到手机，关闭此面板后分享继续。</p>
+            <p>扫码后可自由浏览公开节点。关闭面板后分享继续。清空回执仅表示在线页面已移除画布，离线设备和实体屏状态未知。</p>
             <div className="cta">
               <button
                 className="secondary"
@@ -163,6 +190,7 @@ export function useMapRoom({ sessionId, shadow }) {
         ) : (
           <>
             <QrCode size={48} />
+            {copy && <p><strong>当前是副本。</strong>原链接无法查看这里的内容。开启后，请观众重新扫码。</p>}
             <p>同一可信局域网内，最多 100 人浏览这张公开画布。每个人可以独立探索，也可以跟随讲者。</p>
             <label>
               <input
@@ -188,7 +216,8 @@ export function useMapRoom({ sessionId, shadow }) {
       </section>
     </ModalLayer>
   )
-  return { trigger, dialog, publish, qr: show && sessionId ? status.qr : undefined }
+  return { trigger, dialog, publish, protect, sharing: !!status.link, unconfirmed: status.unconfirmed,
+    qr: show && sessionId ? status.qr : undefined }
 }
 
 export function MapBadge({ qr }) {

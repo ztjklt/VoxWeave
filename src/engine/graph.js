@@ -2,7 +2,7 @@ import { hiddenSpeech } from '../speechRelations.js'
 import { disavowedTurn, evidenceIndex, introducedScope, refFor, uniqueRefs, validRef, resolveRefs, refKey, versionKey } from './evidence.js'
 import { proposalRef, validateProposals, relationLabels } from './proposals.js'
 import { concept, nameIndex, statements } from './relations.js'
-import { rankNodes } from './rank.js'
+import { rankNodes, sameRankProtection } from './rank.js'
 import { claimReader } from './claimRelations.js'
 import { formulaTopics, attachFormulas } from './formulas.js'
 import { contentRole } from './contentRoles.js'
@@ -22,15 +22,15 @@ function add(map, key, item) {
 }
 
 function roleOf(point, index) {
-  if (roles.has(point.role)) return point.role
   if (point.refs?.length === 1) {
     const ref = point.refs[0]
     const source = index.get(typeof ref === 'string' ? ref : ref?.sourceId)
     if (source) {
       const role = contentRole(point.text, source.text)
-      if (role) return role
+      if (role === 'reported' || (role && !roles.has(point.role))) return role
     }
   }
+  if (roles.has(point.role)) return point.role
   if (/[？?]$/u.test(point.text)) return 'question'
   if (/^(?:决定|决议|最终决定|确定采用)/u.test(point.text)) return 'decision'
   if (/^(?:待办|负责人|执行|行动项)/u.test(point.text)) return 'action'
@@ -130,10 +130,11 @@ function seed(topics, index, actions, rejected) {
 // depends on its immediate predecessor; a hidden turn breaks that chain.
 function read(rows, index, nodes, previous) {
   const base = nameIndex(nodes.values())
-  const old = previous?.names || new Map()
-  const renamed = distinct([...base.names.keys(), ...old.keys()]).filter(
-    (n) => old.get(n) !== base.names.get(n),
-  )
+  const renamed = []
+  if (previous) {
+    for (const [name, id] of base.names) if (previous.names.get(name) !== id) renamed.push(name)
+    for (const name of previous.names.keys()) if (!base.names.has(name)) renamed.push(name)
+  }
   const cache = new Map(),
     goals = new Map(),
     focus = new Map()
@@ -141,12 +142,16 @@ function read(rows, index, nodes, previous) {
     if (!index.has(row.sourceId) || introducedScope(rows,i) || disavowedTurn(rows,i)) continue
     const id = row.sourceId,
       prior = rows[i - 1]
-    const stamp = JSON.stringify([row.revision, row.text, row.speaker, prior?.sourceId, prior?.revision])
+    // Snapshot primitive values, not the mutable journal row. Text can
+    // change in place even before an upstream revision is advanced.
+    const { revision, text, speaker } = row
+    const priorId = prior?.sourceId, priorRevision = prior?.revision
     const last = previous?.cache.get(id)
-    const reuse = last?.stamp === stamp && !renamed.some((s) => row.text.includes(s))
-    const hits = reuse ? last.hits : base.mentions(row.text)
+    const reuse = last && last.revision === revision && last.text === text && last.speaker === speaker &&
+      last.priorId === priorId && last.priorRevision === priorRevision && !renamed.some((s) => text.includes(s))
+    const hits = reuse ? last.hits : base.mentions(text)
     const signal = reuse ? last.signal : concept(row, hits)
-    cache.set(id, { stamp, hits, signal })
+    cache.set(id, { revision, text, speaker, priorId, priorRevision, hits, signal })
     if (!signal) continue
     let target = base.names.get(signal.label)
     if (target === null) continue
@@ -206,13 +211,26 @@ function read(rows, index, nodes, previous) {
   return { names: base.names, cache, goals, focus, reparsed, dictionary }
 }
 
+// Index only on demand, in node order. Rebuild after retractions and
+// formula attachment before resolving proposals. Several spans of the
+// same point in a source still identify a single point, not a tie.
+function pointsBySource(nodes, single) {
+  const points = new Map()
+  for (const n of nodes.values()) {
+    if (!n.owner || (single && n.refs.length !== 1)) continue
+    for (const { sourceId } of n.refs)
+      if (points.get(sourceId)?.at(-1) !== n.id) add(points, sourceId, n.id)
+  }
+  return points
+}
+
 function collect(input, index, seeded, parsed) {
   const { nodes, resolve, cases } = seeded
   const facts = [...cases],
     signals = [],
     groups = [],
     withdrawn = new Set()
-  let activeId
+  let activeId, stancePoints
   const history = [],
     retired = new Map(),
     retractedEdges = new Set(),
@@ -283,9 +301,8 @@ function collect(input, index, seeded, parsed) {
     if (result.stance) {
       const { kind, to, ref } = result.stance
       const owner = nodes.get(to)?.owner || to
-      let from = [...nodes.values()].find(
-        (n) => n.owner && n.id !== to && n.refs.length === 1 && n.refs[0].sourceId === id,
-      )?.id
+      stancePoints ??= pointsBySource(nodes, true)
+      let from = stancePoints.get(id)?.find((point) => point !== to)
       if (!from) {
         from = 'stance:' + id
         if (!nodes.has(from))
@@ -358,6 +375,7 @@ function consider(proposals, anchors, index, parsed, claims, rejected) {
   const evidence = new Map()
   for (const f of claims.facts) add(evidence, f.ref.sourceId, f)
   const checked = []
+  let sourcePoints
   for (let pos = 0; pos < proposals.length; pos += 40) {
     const batch = proposals.slice(pos, pos + 40)
     const result = validateProposals(batch, { rows: index.values(), ids: allowed })
@@ -368,9 +386,16 @@ function consider(proposals, anchors, index, parsed, claims, rejected) {
     if (p.op === 'formula') continue
     const reject = (reason) => rejected.push({ index: offset, reason })
     const row = index.get(p.ref)
-    const reading = parsed.cache.get(p.ref).result
-    const ref = proposalRef(p, row)
+    // A later final can disavow the quoted line or one of its premises
+    // without changing either revision. Both remain in the journal, but
+    // read() excludes them as evidence for a late suggestion.
+    const reading = parsed.cache.get(p.ref)?.result
     const requires = (p.requires || []).map((key) => versions.get(key))
+    if (!reading || requires.some((r) => !parsed.cache.has(r.sourceId))) {
+      reject('unasserted')
+      continue
+    }
+    const ref = proposalRef(p, row)
     if (claims.withdrawn.has(p.ref) || requires.some((r) => claims.withdrawn.has(r.sourceId))) {
       reject('withdrawn')
       continue
@@ -390,14 +415,13 @@ function consider(proposals, anchors, index, parsed, claims, rejected) {
     let from = resolve(p.from),
       to = resolve(p.to || p.target)
     if (p.target) {
-      const points = Array.from(nodes.values()).filter(
-        (n) => n.owner && n.refs.some((r) => r.sourceId === p.ref),
-      )
-      if (points.length !== 1) {
+      sourcePoints ??= pointsBySource(nodes, false)
+      const points = sourcePoints.get(p.ref)
+      if (points?.length !== 1) {
         reject('source_point')
         continue
       }
-      from = points[0].id
+      from = points[0]
     }
     if (from === to || !nodes.has(from) || !nodes.has(to)) {
       reject('endpoints')
@@ -550,6 +574,11 @@ function materialize(result, previous, indices) {
   return result
 }
 
+export function sameCameraRank({ knowledge, publicIds }, selected) {
+  const rank = knowledge?.[internal]?.rank
+  return !!rank && sameRankProtection(rank, knowledge, publicIds, selected)
+}
+
 export function knowledgeStats(state) {
   const info = state?.[internal]
   return { reparsed: info?.reparsed || 0, affected: state.changed.length, sources: info?.cache.size || 0 }
@@ -598,6 +627,8 @@ export function buildKnowledge(input, previous = null) {
       rejected,
     },
     previous,
-    { ...parsed, rank },
+    // The dictionary closes over the provisional node set used during
+    // parsing. Only retain the resolved names and live per-row results.
+    { names: parsed.names, cache: parsed.cache, goals: parsed.goals, reparsed: parsed.reparsed, rank },
   )
 }

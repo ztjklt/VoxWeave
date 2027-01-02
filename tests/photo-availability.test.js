@@ -20,7 +20,12 @@ test('a second rate limit never shortens server-requested wait and a normal resp
   gate.observe(new Response('',{status:429,headers:{'Retry-After':new Date(t+45000).toUTCString()}}))
   assert.equal(gate.remaining(),45000)
 })
-test('during Commons back-off no further paid intent is initiated',async()=>{
+test('during Commons back-off no further paid intent is initiated',async t=>{
+  // Exercise both calls on a fresh real gate without leaving a two-minute
+  // cooldown on unrelated tests that run in the same process.
+  const gate=photoAvailability()
+  t.mock.method(commonsAccess,'observe',gate.observe)
+  t.mock.method(commonsAccess,'remaining',gate.remaining)
   let billed=0
   const work = () => findAutomaticPhoto({sessionId:'talk',term:'Tower Bridge'},{
     request:async()=>{billed++; return {subject:'Tower Bridge',kind:'place',query:'Tower Bridge',exclude:[]}},

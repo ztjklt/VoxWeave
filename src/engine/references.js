@@ -1,5 +1,5 @@
 import { refFor, validRef, evidenceIndex } from './evidence.js'
-import { publicTerms } from './publicTerms.js'
+import { pointTerms } from './publicTerms.js'
 
 // Navigation only. Never score, infer a stance, or create a parent from a
 // repeated term. Both distinct sources must contain the printed term verbatim.
@@ -91,7 +91,7 @@ export function commonReferences(nodes, edges, rows, actions = []) {
     const speech = row.text.slice(r.start, r.end)
     if (/不是|不再|无关|撤回|更正|口误|别提|不要|保密|私下|不公开|据说|可能|假设/u.test(speech)) continue
     let added = false
-    for (const term of publicTerms(node.label)) {
+    for (const term of pointTerms(node, node.label)) {
       const start = speech.indexOf(term)
       if (start < 0) continue
       const ref = refFor(row, r.start + start, r.start + start + term.length)

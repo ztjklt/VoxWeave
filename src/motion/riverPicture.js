@@ -1,3 +1,5 @@
+import { picturePlates } from './picturePlates.js'
+
 // A moving landscape for a 480 × 400 opening in the paper. Every stroke
 // depends only on the local performance clock. Pausing, revisiting and
 // printing the picture therefore use exactly the same geometry.
@@ -241,7 +243,6 @@ const palettes = [
 // Keep only the unchanging ink plates. Composite the sun, mists, water,
 // boat and loose leaves afresh. The vector fallback works on contexts
 // with no scratch surface, including recorder contexts.
-const plates = new WeakMap()
 function plate(g, id, x, y, w, h, k, draw) {
   const Surface =
     typeof OffscreenCanvas !== 'undefined'
@@ -250,8 +251,7 @@ function plate(g, id, x, y, w, h, k, draw) {
         ? g.canvas.constructor
         : null
   if (!Surface || !g.drawImage) return draw(g)
-  if (!plates.has(Surface)) plates.set(Surface, new Map())
-  const cache = plates.get(Surface)
+  const cache = picturePlates(Surface).river
   if (!cache.has(id)) {
     const img = new Surface(w * k, h * k)
     const ctx = img.getContext('2d')

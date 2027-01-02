@@ -1,8 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { AudioLines, ChevronDown, ExternalLink, Image, Network, ShieldCheck, Workflow } from 'lucide-react'
+import {
+  AudioLines, ChevronDown, CirclePause, ExternalLink, Image, KeyRound, LoaderCircle,
+  LockKeyhole, Network, RefreshCw, ShieldCheck, TriangleAlert, Workflow,
+} from 'lucide-react'
 import { api, isDesktop, providerFor, routeDefaults, vendors } from './ai'
 import { group2, groupProviders } from './modelGroup.js'
-import { stageProviders } from './accountScope.js'
+import {
+  connectionReceipt, connectionState, currentPreparationNotice, keyIdentity, keyReadiness,
+  preparationResult, preparationState,
+} from './keyActions.js'
 import './keySettings.css'
 
 const managed = import.meta.env.MODE === 'railway'
@@ -50,6 +56,7 @@ function KeyForm({ id, meta, busy, cancel, connect, clear }) {
   const [ready, setReady] = useState(false)
   const [rejected, setRejected] = useState(false)
   const [persist, keep] = useState(!!meta.canPersist)
+  const storageId = React.useId()
   const storage = meta.storeLabel || '系统凭据库'
   const source = { env: '环境变量', memory: '本次服务', keychain: storage }[meta.source]
   useEffect(() => {
@@ -117,7 +124,7 @@ function KeyForm({ id, meta, busy, cancel, connect, clear }) {
         </label>
       </div>
       <div className="key-options">
-        <label className="persist">
+        <label className="persist" id={storageId}>
           <input
             type="checkbox"
             checked={persist}
@@ -125,8 +132,8 @@ function KeyForm({ id, meta, busy, cancel, connect, clear }) {
             onChange={(e) => keep(e.target.checked)}
           />
           {meta.canPersist
-            ? '保存到 ' + storage + (persist ? '' : '（仅本次有效）')
-            : storage + '不可用，仅本次服务有效'}
+            ? '保存到 ' + storage + (persist ? '' : '（未勾选，仅本次有效）')
+            : storage + '不可用，仅本次有效，重启服务后失效'}
         </label>
         {meta.enabled && meta.source !== 'env' && (
           <button
@@ -154,7 +161,7 @@ function KeyForm({ id, meta, busy, cancel, connect, clear }) {
         >
           {busy === 'test' ? '测试中…' : '测试连接'}
         </button>
-        <button className="key-save" disabled={!!busy || !ready || rejected}>
+        <button className="key-save" aria-describedby={storageId} disabled={!!busy || !ready || rejected}>
           {busy === 'save' ? '保存中…' : '保存密钥'}
         </button>
       </div>
@@ -162,21 +169,34 @@ function KeyForm({ id, meta, busy, cancel, connect, clear }) {
   )
 }
 
-function KeyState({ meta }) {
+const connectionLabels = {
+  untested: ['未测', '本次打开设置后尚未测试当前密钥的连接'],
+  connected: ['已连通', '本次成功读取模型列表，余额和实际调用权限仍需确认'],
+  partial: ['有缺项', '已连通，服务商的列表未列出全部候选模型'],
+  failed: ['待重试', '上次连接测试未通过，请检查服务或网络后重试'],
+}
+
+function KeyState({ meta, id, connection }) {
   const locked = meta.deferred
-  const label = meta.invalid ? '需更新' : locked
-    ? '待授权'
-    : !meta.enabled
-      ? '未配置'
-      : meta.source === 'memory'
-        ? '本次有效'
-        : '已配置'
+  const state = meta.invalid ? 'invalid' : locked ? 'pending' : !meta.enabled ? 'missing' :
+    meta.source === 'memory' ? 'temporary' : meta.source === 'keychain' ? 'saved' : 'configured'
+  const label = {
+    invalid: '需更新', pending: '待授权', missing: '未配置',
+    temporary: '本次有效', saved: '已保存', configured: '已配置',
+  }[state]
   const source = { env: '环境变量', memory: '服务内存', keychain: meta.storeLabel || '系统凭据库' }[
     meta.source
   ]
   return (
-    <div className="key-state" data-ok={meta.enabled && !locked && !meta.invalid} title={source}>
-      <span>{label}</span>
+    <div className="key-state" id={id} data-state={state}
+      data-ok={meta.enabled && !locked && !meta.invalid} title={source}>
+      <div className="key-condition">
+        <span>{label}</span>
+        {connection && <span className="key-connection" data-connection={connection}
+          title={connectionLabels[connection][1]} aria-label={connectionLabels[connection][1]}>
+          {connectionLabels[connection][0]}
+        </span>}
+      </div>
       {meta.enabled && (meta.tail ? <code>•••• {meta.tail.slice(-4)}</code> : <span>{source}</span>)}
     </div>
   )
@@ -190,13 +210,23 @@ export function KeySettings({ status, initial, update }) {
   })
   const [busy, wait] = useState(null)
   const [feedback, show] = useState(null)
+  const [receipts, setReceipts] = useState({})
+  const connecting = useRef(null)
+  React.useLayoutEffect(() => () => {
+    connecting.current?.abort()
+    connecting.current = null
+  }, [])
   const triggers = useRef({})
+  const prefix = React.useId()
   const defaults = routeDefaults(status)
   const rows = Object.keys(services).map((id) => ({ id, usage: assignments(id, defaults) }))
   const primary = rows.filter((row) => row.usage)
   const other = rows.filter((row) => !row.usage)
-  const [expanded, expand] = useState(() => primary.length < 3 || other.some(({ id }) => id === initial))
-  const ready = primary.filter(({ id }) => status.credentials[id].enabled && !status.credentials[id].invalid).length
+  // A locked profile has no usable routes yet. Honor manual expansion or
+  // collapse across refreshes, otherwise follow the available defaults.
+  const [expandedChoice, expand] = useState(null)
+  const expanded = expandedChoice ?? (primary.length < 3 || other.some(({ id }) => id === initial))
+  const { loaded, waiting } = keyReadiness(status, primary.map(row => row.id))
 
   useEffect(() => {
     if (initial) triggers.current[initial]?.focus()
@@ -207,11 +237,23 @@ export function KeySettings({ status, initial, update }) {
     requestAnimationFrame(() => triggers.current[id]?.focus({ preventScroll: true }))
   }
   async function connect(id, action, draft) {
-    if (busy) return
+    if (busy || connecting.current) return
+    const job = new AbortController()
+    connecting.current = job
     wait({ id, action })
     show(null)
+    const saveReceipt = result => {
+      if (action !== 'test' || draft) return
+      const receipt = connectionReceipt(status, id, result, draft)
+      setReceipts(old => ({ ...old, [id]: receipt }))
+    }
     try {
-      const next = await api('credentials', { provider: id, action, ...draft })
+      // Let a submitted write report its new version even if this panel closes.
+      const next = await api('credentials', { provider: id, action, ...draft },
+        action === 'test' ? job.signal : undefined, status)
+      if (job.signal.aborted) return false
+      if (action === 'test') saveReceipt(next)
+      else setReceipts(old => ({ ...old, [id]: undefined }))
       update(next)
       if (action !== 'test') finish(id)
       if (action === 'remove') expand(true)
@@ -226,22 +268,32 @@ export function KeySettings({ status, initial, update }) {
             : next.credentials[id].enabled
               ? '已移除，已恢复原有配置。'
               : '密钥已移除。'
-      show({ id, ok: true, text, checks: next.checks })
+      show({ id, identity: keyIdentity(next.accountVersion, id), ok: true, text, checks: next.checks })
       return true
     } catch (e) {
+      if (job.signal.aborted) return false
+      saveReceipt()
       show({
         id,
+        identity: keyIdentity(status.accountVersion, id),
         text: action === 'test' && draft ? e.message + '。新密钥未保存，请修改后再试或重新测试。' : e.message,
       })
       return false
     } finally {
-      wait(null)
+      if (connecting.current === job) {
+        connecting.current = null
+        wait(null)
+      }
     }
   }
 
   function row({ id, usage }) {
     const meta = status.credentials[id]
+    const identity = keyIdentity(status.accountVersion, id)
     const Icon = services[id].icon
+    const serviceId = prefix + '-' + id
+    const stateId = serviceId + '-state'
+    const describedBy = serviceId + ' ' + stateId
     const active = editing === id
     return (
       <div className="key-row" data-provider={id} role="group" aria-label={vendors[id]} key={id}>
@@ -251,21 +303,23 @@ export function KeySettings({ status, initial, update }) {
               <Icon size={21} strokeWidth={1.9} />
             </span>
             <div>
-              <strong>{vendors[id]}</strong>
+              <strong id={serviceId}>{vendors[id]}</strong>
               <span>{usage || services[id].usage}</span>
             </div>
           </div>
-          <KeyState meta={meta} />
+          <KeyState meta={meta} id={stateId} connection={busy?.id === id ? undefined : connectionState(status, id, receipts[id])} />
           {!active && (
             <div className="key-controls">
               {meta.enabled && (
-                <button disabled={!!busy} onClick={() => connect(id, 'test')}>
-                  {busy?.id === id ? '测试中…' : '测试连接'}
+                <button aria-describedby={describedBy} disabled={!!busy} onClick={() => connect(id, 'test')}>
+                  {busy?.id === id ? '测试中…' :
+                    status.keyPreparation && meta.deferred ? '授权并测试连接' : '测试连接'}
                 </button>
               )}
               {!managed && (
                 <button
                   className={meta.enabled ? 'key-outline' : 'key-save'}
+                  aria-describedby={describedBy}
                   ref={(el) => {
                     triggers.current[id] = el
                   }}
@@ -283,6 +337,7 @@ export function KeySettings({ status, initial, update }) {
         </div>
         {active && (
           <KeyForm
+            key={identity}
             id={id}
             meta={meta}
             busy={busy?.action}
@@ -294,8 +349,8 @@ export function KeySettings({ status, initial, update }) {
             connect={(action, draft) => connect(id, action, draft)}
           />
         )}
-        {feedback?.id === id && (
-          <div role="status" className={feedback.ok ? 'ai-ok' : 'ai-error'}>
+        {feedback?.id === id && feedback.identity === identity && (
+          <div role="status" aria-atomic="true" className={feedback.ok ? 'ai-ok' : 'ai-error'}>
             {feedback.text}
             {!!feedback.checks?.length && (
               <div className="check-list">
@@ -320,9 +375,10 @@ export function KeySettings({ status, initial, update }) {
         <>
           <div className="key-heading">
             <h3>默认模型使用的密钥</h3>
-            <span>
-              已配置 {ready} / {primary.length}
-            </span>
+            <div>
+              <span>{waiting ? '已载入' : '已配置'} {loaded} / {primary.length}</span>
+              {waiting > 0 && <span className="key-waiting"> · {waiting} 项待授权</span>}
+            </div>
           </div>
           <div className="key-list">{primary.map(row)}</div>
         </>
@@ -365,33 +421,65 @@ export function KeySettings({ status, initial, update }) {
   )
 }
 
+const accessIcons = {
+  ready: ShieldCheck, pending: KeyRound, locked: LockKeyhole, busy: LoaderCircle,
+  paused: CirclePause, changed: RefreshCw, invalid: TriangleAlert,
+}
+
+// Scope errors and declined prompts need distinct guidance. An unrecognised
+// failure must never be styled as a success or attributed to the user.
+function warningState(text) {
+  if (/^服务(?:配置|账号)已变更/.test(text)) return 'changed'
+  if (/^(?:未获钥匙串授权|未解锁本机配置)/.test(text)) return 'paused'
+  return 'invalid'
+}
+
 function ProfileAccess({ status, update }) {
+  const messageId = React.useId()
   const [busy, setBusy] = useState(false)
   const [message, report] = useState('')
+  const current = useRef(null)
   const locked = status.desktopProfile === 'locked'
+  React.useLayoutEffect(() => {
+    setBusy(false)
+    report('')
+    return () => {
+      current.current?.abort()
+      current.current = null
+    }
+  }, [status.accountVersion, locked])
   const alternative = status.whisper ? '也可选本机听写。' : '也可粘贴文字生成画布。'
   async function unlock() {
-    if (busy) return
+    if (!locked || busy || current.current) return
+    const job = new AbortController()
+    current.current = job
+    report('')
     setBusy(true)
     try {
-      await api('stage-keys', { provider: 'desktop', approved: true })
-      update(await api('status'))
+      await api('stage-keys', { provider: 'desktop', approved: true }, job.signal, status)
+      const next = await api('status', {}, job.signal)
+      if (!job.signal.aborted) update(next)
     } catch (error) {
-      report(error.message)
+      if (!job.signal.aborted) report(error.message)
     } finally {
-      setBusy(false)
+      if (current.current === job) {
+        current.current = null
+        setBusy(false)
+      }
     }
   }
+  const state = busy ? 'busy' : message ? warningState(message) : locked ? 'locked' : 'invalid'
+  const Icon = accessIcons[state]
   return (
-    <div className="stage-access">
-      <ShieldCheck size={18} aria-hidden="true" />
-      <div role="status">
-        <strong>{locked ? 'Mac 钥匙串未解锁' : '本机配置暂不可用'}</strong>
-        <small>{message || (locked
-          ? '解锁一次即可载入已保存的服务。' + alternative
+    <div className="stage-access" data-state={state}>
+      <Icon size={19} aria-hidden="true" />
+      <div id={messageId} role="status" aria-live="polite" aria-atomic="true">
+        <strong>{busy ? '正在解锁本机配置' : locked ? 'Mac 钥匙串未解锁' : '本机配置暂不可用'}</strong>
+        <small>{busy ? '请在系统窗口确认，或取消本次解锁。' : message || (locked
+          ? '解锁后可载入已保存的服务。' + alternative
           : '已保留原配置，请检查钥匙串和应用安装。' + alternative)}</small>
       </div>
-      {locked && <button type="button" disabled={busy} onClick={unlock}>
+      {locked && <button type="button" aria-describedby={messageId} disabled={busy} onClick={unlock}>
         {busy ? '请在 Mac 上确认' : '解锁本机配置'}
       </button>}
     </div>
@@ -402,17 +490,18 @@ function ProfileAccess({ status, update }) {
 // Choosing a provider here never confirms an upload or spends a model call.
 export function KeyPreparation({ status, ids, update, compact = false, reveal, onRepair }) {
   const [busy, setBusy] = useState('')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState(null)
   const current = useRef(null)
   const message = useRef(null)
+  const messageId = React.useId()
   const preparedHere = useRef(false)
-  const services = stageProviders(status, ids)
-  const pending = services.filter(id => status.credentials[id].deferred)
-  const invalid = pending.filter(id => status.credentials[id].invalid)
-  const needsUpdate = invalid.length > 0
-  const permission = [status?.accountVersion, ...services].join(':')
+  const { services, pending, invalid, permission } = preparationState(status, ids)
+  const active = currentPreparationNotice(notice, status, permission)
+  const stopped = active?.removed || active?.replaced
+  const needsUpdate = !stopped && invalid.length > 0
+  const warning = active?.text || ''
   useEffect(() => {
-    setNotice('')
+    setNotice(value => currentPreparationNotice(value, status, permission))
     setBusy('')
     return () => {
       current.current?.abort()
@@ -436,33 +525,38 @@ export function KeyPreparation({ status, ids, update, compact = false, reveal, o
       preparedHere.current = next.desktopProfile === 'ready'
       update(next)
     }} />
-  if (!services.length) return null
+  if (!services.length && !stopped) return null
   const desktop = status?.desktopProfile === 'ready'
   async function prepare() {
-    if (current.current || !pending.length) return
+    if (current.current || stopped || !pending.length) return
     const job = new AbortController()
     current.current = job
     preparedHere.current = false
-    setNotice('')
+    let failure = ''
+    setNotice(null)
     try {
       for (const provider of desktop ? pending.slice(0, 1) : pending) {
         if (job.signal.aborted) return
         setBusy(provider)
-        await api('stage-keys', { provider, approved: true }, job.signal)
+        await api('stage-keys', { provider, approved: true }, job.signal, status)
       }
     } catch (error) {
-      if (!job.signal.aborted) setNotice(error.message || '未完成授权，可重新准备。')
+      if (!job.signal.aborted) {
+        failure = error.message || '未完成授权，可重新准备。'
+        setNotice({ permission, text: failure })
+      }
     } finally {
       if (!job.signal.aborted) {
         try {
           const next = await api('status', {}, job.signal)
           if (!job.signal.aborted) {
-            preparedHere.current = pending.every(id => next.credentials?.[id]?.enabled &&
-              !next.credentials[id].deferred)
+            const result = preparationResult(status, next, ids, failure)
+            preparedHere.current = result.prepared
+            setNotice(result.notice)
             update(next)
           }
         } catch {
-          if (!job.signal.aborted) setNotice('状态未刷新，请重新打开模型设置。')
+          if (!job.signal.aborted) setNotice({ permission, text: '状态未刷新，请重新打开模型设置。' })
         }
       }
       if (current.current === job) {
@@ -471,29 +565,35 @@ export function KeyPreparation({ status, ids, update, compact = false, reveal, o
       }
     }
   }
-  const list = (busy ? [busy] : needsUpdate ? invalid : pending.length ? pending : services).map(id => vendors[id]).join('、')
+  const subjects = stopped || (busy ? [busy] : needsUpdate ? invalid : pending.length ? pending : services)
+  const list = subjects.map(id => vendors[id]).join('、')
   const appName = status.runtime === 'trial' ? '织语试用版' : '织语'
+  const state = stopped ? 'changed' : busy ? 'busy' : needsUpdate ? 'invalid' : warning ? warningState(warning) :
+    pending.length ? 'pending' : 'ready'
+  const Icon = accessIcons[state]
+  const title = stopped ? '已停止准备' : busy ? (desktop ? '正在授权' : '正在准备 ' + (pending.indexOf(busy) + 1) + ' / ' + pending.length) :
+    needsUpdate ? '请核对已保存的密钥' : state === 'changed' ? '请重新确认' : state === 'paused' ? '授权已暂停' :
+    warning ? '未完成准备' : pending.length ? '待授权' : desktop ? '已自动载入' : '本次打开期间已就绪'
   return (
-    <div className="stage-access" data-ready={!pending.length} data-compact={compact}>
-      <ShieldCheck size={18} aria-hidden="true"/>
-      <div ref={message} tabIndex={-1} role="status" aria-live="polite">
-        <strong>{busy ? (desktop ? '正在授权' : '正在准备 ' + (pending.indexOf(busy) + 1) + ' / ' + pending.length) :
-          needsUpdate ? '请核对已保存的密钥' : pending.length ? '开场前准备密钥' :
-            desktop ? '已自动载入' : '本次打开期间已就绪'} · {list}</strong>
+    <div className="stage-access" data-state={state} data-ready={state === 'ready'} data-compact={compact}>
+      <Icon size={19} aria-hidden="true" />
+      <div id={messageId} ref={message} tabIndex={-1} role="status" aria-live="polite" aria-atomic="true">
+        <strong>{title} · {list}</strong>
         {needsUpdate && !busy ? (
           <small>这项配置不完整，已停止准备。{onRepair ? '替换时会保留其他服务。' : '请选择下方对应的「替换密钥」。'}</small>
-        ) : notice && pending.length ? <small>{notice}</small> : pending.length ? (
-          desktop ? <small>旧密钥需要单独确认。这次只处理 {vendors[pending[0]]}，保存后下次自动载入。</small> :
+        ) : busy ? <small>请在系统窗口确认，或取消本次授权。</small> :
+          warning ? <small>{warning}</small> : pending.length ? (
+          desktop ? <small>旧密钥逐项确认。本次只保存{vendors[pending[0]]}，不调用模型。</small> :
           status.localWebKeys ? <small>只读本机钥匙串，不调用模型。仅在你刚启动的本地网页中按需授权，请勿长期信任通用运行程序。</small> :
           <small>只读本机钥匙串，不调用模型。首次可能逐项询问，认准「{appName}」后可选「始终允许」。</small>
-        ) : !compact && <small>演示时不会再为这些服务弹出授权。需要核对网络时可单独测试连接。</small>}
+        ) : !compact && <small>可逐项测试连接。余额和调用权限请向服务商确认。</small>}
       </div>
       {needsUpdate && onRepair && !busy && (
-        <button type="button" onClick={() => onRepair(invalid[0])} aria-haspopup="dialog">
+        <button type="button" aria-describedby={messageId} onClick={() => onRepair(invalid[0])} aria-haspopup="dialog">
           更新{vendors[invalid[0]]}
         </button>
       )}
-      {pending.length > 0 && (!needsUpdate || (!desktop && !onRepair)) && <button type="button" disabled={!!busy} onClick={prepare}>
+      {!stopped && pending.length > 0 && (!needsUpdate || (!desktop && !onRepair)) && <button type="button" aria-describedby={messageId} disabled={!!busy} onClick={prepare}>
         {busy ? '请在 Mac 上确认' : desktop ? '授权并保存 ' + vendors[pending[0]] : '一键准备'}
       </button>}
     </div>

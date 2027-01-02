@@ -1,6 +1,7 @@
 // Writer acceptance is a second input boundary. Server filtering alone
 // cannot protect retries, older producer versions and restored results.
 import { anchored } from './dictated.js'
+import { assertsCause, exchangeRole, oralReport, quotedAt, supportedAssertion } from './claimScope.js'
 import { disavowedTurn, evidenceScope, introducedScope, quotedScope, unframedAdvice, validRef } from './evidence.js'
 import { compact, describeAmount, measures, sameFact, timeOf } from './spokenValues.js'
 import { disputed, isQuestion, unreliable } from '../statementChecks.js'
@@ -8,7 +9,9 @@ import { reportPending, reportText } from '../reportPolicy.js'
 import { nameBoundary, spokenExcerpt } from '../spokenExcerpt.js'
 import { projectionPolicy } from '../stageRelations.js'
 import {
+  alteredAttribution,
   containedExample,
+  directReply,
   contentRole,
   declaredBody,
   isTransition,
@@ -228,12 +231,23 @@ export function priorRoleSubject(live, rows, blocked, label, point, at) {
   })
 }
 
+// An example can stand on its own with its original role and evidence.
+// That exception belongs to the body only. A title is read without the role.
+function supportedBody(point, local) {
+  return supportedAssertion(point, local) || containedExample(point, local)
+}
+
 export function headingRisk(label, point, source, saved = false) {
   if (!saved && label === '发言要点' && source && !source.includes(label) && framing.test(source)) return 'scope'
-  if (!label || !source || neutral.test(label)) return
+  if (!label || !source) return
   const here = source.indexOf(point)
   const row = (here >= 0 && here === source.lastIndexOf(point)
     ? neighbourhood(source, here, here + point.length) : source).trim()
+  if (assertsCause(label) && !supportedAssertion(label, row)) return 'scope'
+  if (saved && (assertsCause(point) || (here >= 0 && oralReport(row))) &&
+      (quotedAt(source, here) || (!supportedBody(point, row) && !directReply(point, source) &&
+        !exchangeRole(point, source)))) return 'scope'
+  if (neutral.test(label)) return
   if (label === row.replace(/[。！!]+$/u, '')) return
   const start = row.indexOf(label)
   const stop = start + label.length
@@ -265,8 +279,9 @@ export function headingRisk(label, point, source, saved = false) {
     return 'cut'
 }
 function safeClaim(point, text, start, stop) {
-  if (quotedScope(text, point, start, stop)) return false
+  if (quotedScope(text, point, start, stop) || alteredAttribution(point, text)) return false
   const excerpt = text.slice(start, stop)
+  if (quotedAt(text, start + Math.max(0, excerpt.indexOf(point)))) return false
   const scope = neighbourhood(text, start, stop)
   const self = /^(?:依我看|在我看来|我的(?:结论|意见|建议|看法)|我(?:们)?(?:认为|主张|声明|决定|建议|反对|坚持|不同意))/u
   // "My own view is …" following a complete, independent "…'s
@@ -275,7 +290,8 @@ function safeClaim(point, text, start, stop) {
     scopedWords(scope, point).trim().replace(/[。！!]$/u, '') === point &&
     /(?:建议|意见|主张|提议|看法|设想|提案)[。!！；;\n]\s*$/u.test(scope.slice(0, scope.indexOf(point))) &&
     !/(?:如果|假如|假设|一旦|除非|只要|难道|反例|错误|[“「『])/u.test(scope)
-  const context = evidenceScope(independent ? point : scope)
+  const exchange = directReply(point, text) || exchangeRole(point, text)
+  const context = evidenceScope(independent || exchange ? point : scope)
   if (context === 'rhetorical') return false
   if (
     context &&
@@ -283,7 +299,11 @@ function safeClaim(point, text, start, stop) {
     !(context === 'example' && containedExample(point, scope))
   )
     return false
-  if (!qualifiedClaim(point, scope.includes(point) ? scopedWords(scope, point) : scope)) return false
+  const local = scope.includes(point) ? scopedWords(scope, point) : scope
+  if (!qualifiedClaim(point, local)) return false
+  if (!exchange && !supportedBody(point, local)) return false
+  if (!excerpt.includes(point) && (assertsCause(point) || oralReport(point)) &&
+      !supportedAssertion(point, excerpt)) return false
   if (isQuestion(scope) && !isQuestion(point)) return false
   if (clauses(scope).some((s) => opposite(compact(s), compact(point)))) return false
   if (!numericSupport(point, excerpt)) return false

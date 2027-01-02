@@ -1,3 +1,4 @@
+import { materialError } from './materialHint.js'
 import { indexPageRender } from './pagePhrases.js'
 import { maxSections } from './presentationMaterials.js'
 
@@ -14,8 +15,10 @@ async function drawPage(pdf, n, createCanvas) {
 }
 
 export async function indexPdfPages(pdf, createCanvas = () => document.createElement('canvas')) {
+  if (!Number.isSafeInteger(pdf.numPages) || pdf.numPages < 1)
+    throw materialError('PDF 没有可读取的页面，请重新选择完整的 PDF 文件。')
   if (pdf.numPages > maxSections)
-    throw Error('共 ' + pdf.numPages + ' 页，请拆成每批不超过 ' + maxSections + ' 页。')
+    throw materialError('共 ' + pdf.numPages + ' 页，请拆成每批不超过 ' + maxSections + ' 页。')
   const sections = [],
     warnings = []
   for (let page = 1; page <= pdf.numPages; page++) {

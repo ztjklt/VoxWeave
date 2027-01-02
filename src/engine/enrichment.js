@@ -1,6 +1,6 @@
 // The presenter owns the evidence index and the cache. Cards are decorations
 // on public nodes, never new evidence, new relations, or scoring inputs.
-import { evidenceIndex, refKey, validRef } from './evidence.js'
+import { evidenceIndex, refKey, validRef } from './transcript.js'
 import { hiddenSpeech } from '../speechRelations.js'
 
 const reviewed = Date.UTC(2026, 11, 14)
